@@ -223,6 +223,47 @@ Log.d(&quot;probe&quot;, &quot;loader=&quot; + m.getDeclaringClass().getClassLoa
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>让 hook 生效的那一步，恰恰是把目标方法&#x27;声明成 native&#x27;</strong>。很多人以为框架在偷偷改 Java 字节码，其实它反过来利用了 ART 对 JNI 方法最完备的参数封送逻辑——因为只有这条路径能保证任意签名的方法都能被完整接住。代价是 <code>getModifiers()</code> 会如实汇报，于是&#x27;想藏&#x27;和&#x27;想稳&#x27;在这里天然冲突。</div></aside>
 <p>把这套&#x27;替身 + 蹦床&#x27;的结构与第三部 F06 的 Frida 默认 Hook 对读，会发现两者只是取入口的层次不同：Frida 在 <code>ArtMethod</code> 之上用 <code>implementation</code> 换掉整段行为，LSPosed 在 <code>ArtMethod</code> 之内换掉入口指针。第四部 M03 讲 Text Shadow 时那句&#x27;保留一份可执行原件、把跳转改到影子页&#x27;，与这里的 backup 是同一个思路搬到了 EL1。训练营 T02 要求从一个陌生 App 里挖出算法，第一件事往往就是先照出这张字段表，判断自己面对的是哪一种 hook 形态。</p>
+
+<h2>深入：LSPlant 的 trampoline 与调用原方法</h2>
+<p>替换 <code>entry_point</code> 只是第一步。hook 实现里常常需要“先调原方法，再处理返回值”，这就要求我们能找回原来的入口。LSPlant 的做法是：<strong>保存原入口指针</strong>，并生成一小段 trampoline 桩代码作为中转。</p>
+<p>调用发生时，控制流进入 hook 实现；需要调原方法时，经 trampoline 跳回保存的原入口。trampoline 的意义在于把“调用原方法”这件事变成一个稳定的可调用目标，而不必在 hook 代码里直接持有裸地址。</p>
+<div class="tbl"><table>
+<thead><tr><th>步骤</th><th>动作</th><th>目的</th></tr></thead><tbody>
+<tr><td>保存原入口</td><td>记下 entry_point 原值</td><td>以后还能调原方法</td></tr>
+<tr><td>分配 trampoline</td><td>生成可执行桩代码</td><td>提供稳定的回调入口</td></tr>
+<tr><td>替换入口</td><td>entry_point 指向 hook</td><td>接管调用</td></tr>
+<tr><td>回调原入口</td><td>跳回保存的地址</td><td>执行原始逻辑</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>trampoline 需要可执行内存。Android 上 W^X 策略严格，分配时要走框架提供的可执行内存接口，否则会直接触发 SELinux 拒绝。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_trampoline">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">LSPlant trampoline：替换入口后怎么调用原方法</span>
+  </div>
+  <p class="anim-sub">入口指针指向 trampoline，trampoline 再跳回原代码</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_trampoline/f00.png" alt="LSPlant trampoline：替换入口后怎么调用原方法 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>保存 ArtMethod 原本的 entry_point 指针</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 保存 ArtMethod 原本的 entry_point 指针</button>
+    <button type="button" data-i="1">2. 为 hook 分配一段可执行的 trampoline 桩代码</button>
+    <button type="button" data-i="2">3. 把 ArtMethod 的 entry_point 替换为 hook 实现</button>
+    <button type="button" data-i="3">4. 调用发生时进入 hook，先执行前后的处理逻辑</button>
+    <button type="button" data-i="4">5. 需要调原方法时，经 trampoline 跳回保存的原入口</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_trampoline.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["保存 ArtMethod 原本的 entry_point 指针", "为 hook 分配一段可执行的 trampoline 桩代码", "把 ArtMethod 的 entry_point 替换为 hook 实现", "调用发生时进入 hook，先执行前后的处理逻辑", "需要调原方法时，经 trampoline 跳回保存的原入口"]</script>
+
 </article>
 <div class="pager"><a href="l01-zygisk.html"><span class="dir">上一讲</span>L01 LSPosed 总体设计与进程进入</a><a href="l03-hookitem.html" style="text-align:right"><span class="dir">下一讲</span>L03 多模块回调与去优化</a></div>
 </main>

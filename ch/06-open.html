@@ -235,6 +235,46 @@ adb shell setprop debug.ld.all &#x27;&#x27;</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>同一个 so 被 `dlopen` 两次，构造函数只会跑一次</strong>。linker 靠 <code>solist</code> 缓存＋引用计数把第二次调用变成「加一，返回同一个句柄」。所以「加载成功」并不等于「走完了整条链」，而报错里点名的那个库，往往也不是你亲手 load 的那个——它是被 <code>DT_NEEDED</code> 递归拖进来的某一环。</div></aside>
 <p>这条「mmap → 依赖 → 重定位 → init_array → JNI_OnLoad」的顺序，第 09 章会直接拿来选 hook 位置：GOT hook 改的是第 6 拍填好的表项，inline hook 改的是第 4 拍映射出来的代码页；第 11 章查 <code>solist</code> 里空 soname 的节点，查的正是第 2 拍留下的账本；第三部讲自定义 linker 时，会把本章这八拍全部自己实现一遍。</p>
+
+<h2>深入：PLT 与 GOT —— 为什么第一次调用特别慢</h2>
+<p>把 so 映射进内存，只是让代码“在场”；真正让调用跑起来的是<strong>符号解析</strong>。Android 用的 bionic linker 默认开启<strong>懒绑定（lazy binding）</strong>：第一次调用某个外部函数时，PLT 桩会跳到一个解析器桩，由动态链接器查符号表、算出真实地址，再把地址<strong>写回 GOT</strong>。从第二次起，调用就只多一次间接跳转。</p>
+<p>这个设计是为了启动速度：一个 so 往往引用了几百个外部符号，但一次运行真正用到的可能只有十几个。把解析推迟到“用的时候”，启动时就省下了大量查表与重定位。</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>发生了什么</th><th>代价</th></tr></thead><tbody>
+<tr><td>第一次调用</td><td>PLT → resolver → 查符号 → 回填 GOT</td><td>慢，但只发生一次</td></tr>
+<tr><td>后续调用</td><td>PLT → 读 GOT → 直接跳到真实函数</td><td>多一次间接跳转</td></tr>
+<tr><td>绑定失败</td><td>符号找不到，进程直接 abort</td><td>表现为启动即崩</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>调试“某个 so 加载后崩在奇怪位置”时，先看 <code>LD_DEBUG=bindings</code> 或 linker 日志里是哪个符号没解析到。PLT/GOT 这一层的问题，报错往往不在调用点，而在第一次触碰它的地方。</div></aside>
+<figure class="anim" data-delay="820" data-n="5" data-key="a_plt">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">PLT 与 GOT：懒绑定是怎么省掉启动时间的</span>
+  </div>
+  <p class="anim-sub">第一次调用才解析符号，解析完把地址写回 GOT，之后直接跳</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_plt/f00.png" alt="PLT 与 GOT：懒绑定是怎么省掉启动时间的 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>call puts@plt：调用方跳进 PLT 桩</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. call puts@plt：调用方跳进 PLT 桩</button>
+    <button type="button" data-i="1">2. GOT 项还是初始值，间接跳到解析器桩</button>
+    <button type="button" data-i="2">3. 动态链接器查符号，找到 libc 中的真实 puts</button>
+    <button type="button" data-i="3">4. 把真实地址写回 GOT，再跳到 puts 执行</button>
+    <button type="button" data-i="4">5. 下一次调用直接经 GOT 进真实函数，零解析开销</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_plt.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["call puts@plt：调用方跳进 PLT 桩", "GOT 项还是初始值，间接跳到解析器桩", "动态链接器查符号，找到 libc 中的真实 puts", "把真实地址写回 GOT，再跳到 puts 执行", "下一次调用直接经 GOT 进真实函数，零解析开销"]</script>
+
 </article>
 <div class="pager"><a href="05-zygote.html"><span class="dir">上一讲</span>05 Android App 启动过程</a><a href="07-ptrace.html" style="text-align:right"><span class="dir">下一讲</span>07 Android ptrace 原理</a></div>
 </main>

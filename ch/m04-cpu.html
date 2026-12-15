@@ -233,6 +233,46 @@ cat /proc/demo/stats
 <p>判据要落在数字上，而不是落在“感觉变慢了”上。<code>count</code> 与 <code>limit</code> 相等说明开关在正确位置关闭，<code>dropped=0</code> 说明双缓冲扛住了峰值，<code>mdscr_restored=1</code> 说明你没有把调试寄存器留给下一个使用者。三项缺一项，这份轨迹都不能拿来做结论。</p>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：单步改变的不是 CPU 速度，而是<strong>被观测那段代码的行为</strong>。每条指令一次异常往返，会让超时判断、自旋等待、加密轮数、心跳间隔走上完全不同的分支；你辛辛苦苦记下来的轨迹，恰恰是没被观测时不会发生那条路径。所以“先用 kprobe 粗定位，再对一小段开单步”不是省事技巧，而是让结论还成立的唯一办法。</div></aside>
 <p>Frida 部 F07 讲 Stalker 时，用“逐块翻译 + 事件投递”把开销摊到基本块上；LSPosed 部 L09 讲侧信道与结构差分检测时，明确把“时序形变”当成一类可抓的信号。M04 正好夹在两者之间：它给出最细的精度，也给出最明显的形变——读懂这三章，就读懂了“观测者效应”在用户态与内核态各长什么样。</p>
+
+<h2>深入：单步追踪的代价与适用场景</h2>
+<p>单步追踪的原理很直接：在目标线程的 PSTATE 里置位单步标志，CPU 每执行完一条指令就陷入一次调试异常。处理器读 PC 与寄存器，记录轨迹，再放行下一条。</p>
+<p>代价也很直接：<strong>每条指令都要陷入一次</strong>。一段几百条指令的函数，就会产生几百次异常；高频函数上根本跑不动。所以单步适合“短路径、看得细”的场景：确认某几条指令的实际执行顺序，或者验证一个分支到底走没走。</p>
+<div class="tbl"><table>
+<thead><tr><th>场景</th><th>是否适合单步</th><th>原因</th></tr></thead><tbody>
+<tr><td>验证几条指令的执行顺序</td><td>适合</td><td>路径短，异常次数可控</td></tr>
+<tr><td>追踪一个高频函数</td><td>不适合</td><td>异常开销压垮性能</td></tr>
+<tr><td>定位分支走向</td><td>适合</td><td>只需看 PC 序列</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>单步期间目标线程处于被调试状态，其他线程可能继续运行。要得到干净的轨迹，得先确认其他线程不会干扰目标状态，否则读到的 PC 序列会夹杂噪声。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_singlestep">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">内核单步：为什么一条指令要停一次</span>
+  </div>
+  <p class="anim-sub">设置单步标志后，每条指令执行完都触发一次异常</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_singlestep/f00.png" alt="内核单步：为什么一条指令要停一次 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>在目标线程的 PSTATE 中设置单步标志位</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 在目标线程的 PSTATE 中设置单步标志位</button>
+    <button type="button" data-i="1">2. CPU 正常取指并执行一条指令</button>
+    <button type="button" data-i="2">3. 每条指令执行完都会立即触发一次调试异常</button>
+    <button type="button" data-i="3">4. 异常处理器读取 PC 与寄存器，记录下这条指令的轨迹</button>
+    <button type="button" data-i="4">5. 追踪结束后清除单步标志，恢复正常执行</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_singlestep.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["在目标线程的 PSTATE 中设置单步标志位", "CPU 正常取指并执行一条指令", "每条指令执行完都会立即触发一次调试异常", "异常处理器读取 PC 与寄存器，记录下这条指令的轨迹", "追踪结束后清除单步标志，恢复正常执行"]</script>
+
 </article>
 <div class="pager"><a href="m03-trampoline.html"><span class="dir">上一讲</span>M03 ARM64 指令 Hook 与 Text Shadow</a><a href="m05-inherit.html" style="text-align:right"><span class="dir">下一讲</span>M05 硬件断点 Hook 与 Perf 生命周期</a></div>
 </main>

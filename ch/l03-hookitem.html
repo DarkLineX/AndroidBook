@@ -224,6 +224,46 @@ Log.d(&quot;probe&quot;, &quot;p50=&quot; + ts[1000] + &quot; p95=&quot; + ts[19
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>去优化造成的&#x27;突然变慢&#x27;，比任何特征串都更像检测信号</strong>。反调试不必知道你用了哪个框架，只要发现&#x27;这个原本 200 纳秒的函数某一刻起变成 2 微秒，过一会儿又恢复&#x27;，就能推断附近发生过入口改写。你在修功能，对方在读时序——这是 L09 结构差分里最难消掉的一项。</div></aside>
 <p>回调发布时机与第三部 F03 的 <code>Java.perform</code> 是同一类问题：都要求&#x27;在正确的线程与正确的时刻&#x27;改动 ART 状态，只是 Frida 靠排队、LSPosed 靠 COW 集合。去优化与 F07 的 Stalker 挂起线程再改执行流也能对读——一个针对解释器与 JIT，一个针对翻译后的代码，共同前提是&#x27;别在别人跑着的时候改&#x27;。训练营 T03 那轮&#x27;隐藏 → 检测 → 改进&#x27;，最容易漏改进的就是这条时延曲线。</p>
+
+<h2>深入：为什么 hook 之后必须 deopt</h2>
+<p>ART 会把热点方法 JIT 编译成机器码，调用点里可能已经<strong>内联了旧的入口地址</strong>。这时你改了 <code>ArtMethod</code> 的 <code>entry_point</code>，但已编译的调用点并不会自动跟着变——它还是跳向旧代码。</p>
+<p>所以修改入口之后要触发 <strong>deopt（去优化）</strong>：标记这个方法需要回退，ART 丢弃已编译的机器码，让它回到解释执行。下一次调用经解释器重新解析入口，才会走进新的 hook 实现。</p>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>原因</th><th>处理</th></tr></thead><tbody>
+<tr><td>hook 已装但没生效</td><td>调用点内联了旧入口</td><td>触发 deopt</td></tr>
+<tr><td>部分调用走了 hook</td><td>有的调用点已编译、有的没</td><td>确认 deopt 覆盖到</td></tr>
+<tr><td>首次调用正常、后续失效</td><td>方法又被 JIT 编译</td><td>禁用编译或重复 deopt</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>“hook 没生效”不一定是 hook 写错了，先确认<strong>目标方法是不是已经被 JIT 编译过</strong>。在 hook 前后对比一下 <code>entry_point</code> 的实际值与调用走向，比反复改代码更快定位。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_deopt">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">去优化 deopt：为什么 hook 之后要把 JIT 代码丢掉</span>
+  </div>
+  <p class="anim-sub">已编译的代码里内联了旧入口，必须让 ART 回到解释执行</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_deopt/f00.png" alt="去优化 deopt：为什么 hook 之后要把 JIT 代码丢掉 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>方法已被 JIT 编译，调用点内联了旧的入口地址</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 方法已被 JIT 编译，调用点内联了旧的入口地址</button>
+    <button type="button" data-i="1">2. hook 替换了 ArtMethod 的 entry_point</button>
+    <button type="button" data-i="2">3. 标记该方法需要去优化，通知 ART 处理</button>
+    <button type="button" data-i="3">4. 丢弃已编译的机器码，回退到解释执行</button>
+    <button type="button" data-i="4">5. 再次调用时经解释器进入新的 hook 实现</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_deopt.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["方法已被 JIT 编译，调用点内联了旧的入口地址", "hook 替换了 ArtMethod 的 entry_point", "标记该方法需要去优化，通知 ART 处理", "丢弃已编译的机器码，回退到解释执行", "再次调用时经解释器进入新的 hook 实现"]</script>
+
 </article>
 <div class="pager"><a href="l02-artmethod.html"><span class="dir">上一讲</span>L02 LSPlant Java Hook 原理</a><a href="l04-sharedmemory.html" style="text-align:right"><span class="dir">下一讲</span>L04 模块 ClassLoader 与 DEX 生命周期</a></div>
 </main>

@@ -205,6 +205,45 @@ print(json.dumps(base, ensure_ascii=False))</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>“降到 0”往往意味着你改过头了</strong>。每一项观测都有自然波动，把线程数硬压到与基线一模一样、把 maps 条目抠成整数对齐，反而造出一个“太干净”的样本——检测方只要看方差就能发现。真正的目标不是零差异，是“没有任何单项特别突出”；所以最后两条留着并写进清单，是工程判断，不是没做完。</div></aside>
 <p>这张验收表会一路带到 LSPosed 部 <strong>L09 侧信道与结构差分检测</strong> 与 <strong>L10 验证矩阵与工程交付</strong>：L09 讲清为什么“看结构比看特征”更难对付，L10 把“验证脚本 + 基线数据 + 已知限制清单”定为交付标准；KPM 部 <strong>M02 内核观察面与基础检测处理</strong> 则是同一个验收的 EL1 版本——你在用户态过滤掉的 maps，内核从 VMA 链表里仍能原样读出来，这提醒我们：所谓“隐藏后”，永远要写清楚是相对哪一层观察者而言。</p>
+
+<h2>深入：maps 隐藏要处理哪些项</h2>
+<p>隐藏 maps 不是改一行字符串。陌生 so、带特征的路径、可执行的匿名映射段，都是检测方会重点看的地方。处理时既要让可疑项消失，也要让剩下的内容<strong>逻辑自洽</strong>——地址范围、权限、偏移之间不能互相矛盾。</p>
+<div class="tbl"><table>
+<thead><tr><th>项</th><th>为什么可疑</th><th>处理思路</th></tr></thead><tbody>
+<tr><td>陌生 so</td><td>不在系统白名单</td><td>改名或合并进合理映射</td></tr>
+<tr><td>特征路径</td><td>路径里带工具名</td><td>抹掉路径来源</td></tr>
+<tr><td>匿名可执行段</td><td>来源不明的可执行内存</td><td>让其来源可解释</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>验证时要换多种读取方式：<code>/proc/self/maps</code>、<code>dl_iterate_phdr</code>、系统调用直读。只处理一种读取路径，另一种照样暴露。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_maps_hide">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">maps 隐藏：哪些项要处理</span>
+  </div>
+  <p class="anim-sub">陌生 so、特征路径、匿名可执行段，都是要抹掉的痕迹</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_maps_hide/f00.png" alt="maps 隐藏：哪些项要处理 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>读取进程原始的 /proc/self/maps 全部映射项</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 读取进程原始的 /proc/self/maps 全部映射项</button>
+    <button type="button" data-i="1">2. 标记可疑项：陌生 so 与带特征的路径</button>
+    <button type="button" data-i="2">3. 检查可执行的匿名映射段，确保其来源合理</button>
+    <button type="button" data-i="3">4. 对读取方返回处理后的 maps 内容</button>
+    <button type="button" data-i="4">5. 用多种读取方式复查，确认输出一致</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_maps_hide.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["读取进程原始的 /proc/self/maps 全部映射项", "标记可疑项：陌生 so 与带特征的路径", "检查可执行的匿名映射段，确保其来源合理", "对读取方返回处理后的 maps 内容", "用多种读取方式复查，确认输出一致"]</script>
+
 </article>
 <div class="pager"><a href="f10-bionic.html"><span class="dir">上一讲</span>F10 Frida 线程结构体处理</a><a href="m01-kpm.html" style="text-align:right"><span class="dir">下一讲</span>M01 KPM 模块设计、装载与生命周期</a></div>
 </main>

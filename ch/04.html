@@ -229,6 +229,46 @@ diff clean_maps.txt after_maps.txt                     # 差出来的就是新�
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>一份「什么都没检出」的报告，可能是最坏的消息</strong>。它只说明对手的痕迹没落在你查的那几层里，不代表进程干净。同理，单条规则命中也几乎不能说明任何问题——真正有说服力的，是两条来自不同层、互相独立、而且在时序上同时出现的偏差。</div></aside>
 <p>这套「先基线、再差分、按层去重」的做法，第 11 章会展开成六个具体观测面，把每一层该看哪些字段逐一列全；第 09 章与第 12 章讲的 GOT / inline / Java Hook 留下的字节变化，正是本章 CRC 与页权限两项要抓的输入。换句话说，<strong>后面几章在制造痕迹，这一章在定义怎么认出它们</strong>。</p>
+
+<h2>深入：root 检测的四类线索</h2>
+<p>App 判断设备是否 root，从来不是只看一个文件。它会把多条<strong>弱信号</strong>凑到一起：路径是否存在、系统属性是否异常、进程列表里有没有可疑进程、挂载表里有没有额外挂载。单独一条都可能是误报，凑齐几条就很难解释成正常设备了。</p>
+<div class="tbl"><table>
+<thead><tr><th>线索</th><th>具体查什么</th><th>误报来源</th></tr></thead><tbody>
+<tr><td>路径</td><td>su、magisk、busybox 是否可执行</td><td>某些 ROM 自带 su 占位</td></tr>
+<tr><td>属性</td><td>ro.debuggable、ro.secure</td><td>工程机本来就是这样</td></tr>
+<tr><td>进程</td><td>/proc 下的已知 root 进程</td><td>同名进程可能无关</td></tr>
+<tr><td>挂载</td><td>mountinfo 中的 overlay / bind</td><td>容器化环境也有</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>对抗检测的关键不是“把某一项藏掉”，而是<strong>让多条信号一致地指向“正常”</strong>。只藏路径、属性照旧，检测方换一条线索就绕回去了。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_rootdetect">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">root 检测：一个 App 到底在查什么</span>
+  </div>
+  <p class="anim-sub">路径、属性、进程、挂载点，四类线索拼出设备画像</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_rootdetect/f00.png" alt="root 检测：一个 App 到底在查什么 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>检测方先检查常见 root 路径是否存在或可执行</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 检测方先检查常见 root 路径是否存在或可执行</button>
+    <button type="button" data-i="1">2. 读取系统属性，看是否处于可调试或非安全状态</button>
+    <button type="button" data-i="2">3. 扫描 /proc 下的进程列表，寻找已知的 root 进程</button>
+    <button type="button" data-i="3">4. 检查挂载信息，寻找可疑的 overlay 或 bind 挂载</button>
+    <button type="button" data-i="4">5. 把多条弱信号加权汇总，得出设备的风险评分</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_rootdetect.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["检测方先检查常见 root 路径是否存在或可执行", "读取系统属性，看是否处于可调试或非安全状态", "扫描 /proc 下的进程列表，寻找已知的 root 进程", "检查挂载信息，寻找可疑的 overlay 或 bind 挂载", "把多条弱信号加权汇总，得出设备的风险评分"]</script>
+
 </article>
 <div class="pager"><a href="03-tee.html"><span class="dir">上一讲</span>03 Android 硬件证明</a><a href="05-zygote.html" style="text-align:right"><span class="dir">下一讲</span>05 Android App 启动过程</a></div>
 </main>

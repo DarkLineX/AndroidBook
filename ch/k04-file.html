@@ -248,6 +248,47 @@ ls -l /proc/self/map_files/ | head -10
 <p>四条命令要<strong>一起</strong>看才有意义：单看 <code>stat</code> 只能证明身份没变，单看 <code>mountinfo</code> 只能证明当前 namespace 干净。真正的证据是<strong>身份、内容、挂载树三者之间出现不能同时成立的关系</strong>。这也是 seq_file 分段读的副作用：如果数据源在两次 <code>read</code> 之间被换掉，前半页和后半页会自相矛盾——那种不一致本身就是线索。</p>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>/proc 里文件大小是 0，却不是空文件；而 st_ino 一样，内容也未必一样</strong>。procfs 的 inode 是内核造出来的门牌号，<code>read</code> 时才现写内容；反过来，<code>mount --bind</code> 能让门牌号不变而内容全变。于是用大小判断有没有内容、用 inode 判断是不是同一个文件，在 Android 上都不可靠——可靠的是把身份、内容、挂载树交叉比对。</div></aside>
 <p>把这条结论带走：<strong>隐藏一个文件，改的是某个 namespace 里的一次路径解析，不是改文件本身</strong>。第四部 M02 把 <code>/proc</code>、<code>/sys</code> 当成内核观察面逐项收口时，用的就是这里这张表；第三部 F09 自定义 linker 要绕开 <code>map_files</code> 与 fd 的交叉校验，靠的也是对这条对象链的理解；第五部 L06 把 Binder、FD、linker 三本账一起收口，本质上就是在回答谁打开过什么、现在还指不指向它。</p>
+
+<h2>深入：一次 open 的路径查找过程</h2>
+<p>用户态调用 <code>open("/data/local/tmp/x")</code>，内核要做的第一件事是<strong>把路径字符串变成一个 inode</strong>。这个过程叫路径解析：从根目录出发，按 <code>/</code> 拆出每个分量，逐级查 dentry。</p>
+<p>每一级都先查 <strong>dentry cache</strong>。命中就直接拿到下一级的 dentry，不必访问文件系统；未命中才去调用具体文件系统的查找方法，并把结果放回缓存。走到最后一级，dentry 指向 inode，内核据此创建 <code>struct file</code> 并分配 fd。</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>做什么</th><th>代价</th></tr></thead><tbody>
+<tr><td>逐级下钻</td><td>按 / 拆分路径分量</td><td>路径越深越慢</td></tr>
+<tr><td>查 dentry 缓存</td><td>命中复用，未命中查文件系统</td><td>冷路径要走磁盘</td></tr>
+<tr><td>取 inode</td><td>dentry → inode</td><td>可能触发读盘</td></tr>
+<tr><td>创建 file</td><td>分配 fd 并返回</td><td>受 fd 上限约束</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>为什么删掉文件后空间没释放？因为进程还拿着 <code>struct file</code>，inode 引用计数没归零。路径解析和引用计数是两套东西：路径没了，inode 还在。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_vfs">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">VFS 路径查找：open 一个路径到底走了多少步</span>
+  </div>
+  <p class="anim-sub">从根目录逐级查 dentry 缓存，最后落到 inode 与 file 对象</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_vfs/f00.png" alt="VFS 路径查找：open 一个路径到底走了多少步 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>系统调用拿到路径字符串 /data/local/tmp/x</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 系统调用拿到路径字符串 /data/local/tmp/x</button>
+    <button type="button" data-i="1">2. 路径解析器从根目录开始，按 / 逐级下钻</button>
+    <button type="button" data-i="2">3. 每一级先查 dentry cache，命中就不用访问文件系统</button>
+    <button type="button" data-i="3">4. 找到目标 dentry 后取得对应 inode</button>
+    <button type="button" data-i="4">5. 创建 struct file 并分配 fd，返回给调用方</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_vfs.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["系统调用拿到路径字符串 /data/local/tmp/x", "路径解析器从根目录开始，按 / 逐级下钻", "每一级先查 dentry cache，命中就不用访问文件系统", "找到目标 dentry 后取得对应 inode", "创建 struct file 并分配 fd，返回给调用方"]</script>
+
 </article>
 <div class="pager"><a href="k03-vector.html"><span class="dir">上一讲</span>K03 ARM64 异常、中断与信号</a><a href="k05-printk.html" style="text-align:right"><span class="dir">下一讲</span>K05 Linux 内核调试与追踪</a></div>
 </main>

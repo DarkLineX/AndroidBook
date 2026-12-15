@@ -217,6 +217,46 @@ print(&#x27;ALL PASS&#x27;)</code></pre>
 <h2 id="sec-11">交付物清单（缺一项就不算完成）</h2>
 <ol><li><strong>样本表</strong>：至少五组「原始输入 → 签名输出」，标注每组只改了哪一个字段，附抓包原文与 Frida 的 <code>in</code>/<code>out</code> 日志片段。</li><li><strong>类型判断记录</strong>：写清你排除了哪些可能（例如「长度 32，先疑 MD5；hook 到 Mac.init 有 key，改判 HMAC-MD5」），以及每一步依据的观测。</li><li><strong>复现脚本</strong>：Python 或其他语言实现，含对五组样本的逐条断言，且必须包含一个「故意算错」的反例断言。</li><li><strong>汇聚点说明</strong>：你最终站在哪个函数上、为什么它一定被经过、如果算法挪到 native 你会换到哪。</li><li><strong>一段说明</strong>：从「不知道」到「确定」中间排除了哪些可能性，哪一步差点让你下错结论。</li></ol>
 <p>把这份「先看事实、再下结论」的记录留好。T03 里你会用同样的手法去量四个指标，只不过对象从签名值换成了 maps 条目数、线程数、FD 数；而 D01 那条采样时间线，本质上也是同一个动作——不猜它怎么想，只看它实际读了什么、什么时候读。</p>
+
+<h2>深入：挖算法的核心是建立输入输出对应</h2>
+<p>面对陌生 App 里的算法，先定位处理输入的函数入口，再收集多组输入输出样本做对照，反推中间每一步的变换，用脚本实现并比对结果。最后用新输入验证预测值与实测值一致——这一步通过，才算真正还原。</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>做什么</th><th>产出</th></tr></thead><tbody>
+<tr><td>定位入口</td><td>找处理输入的函数</td><td>hook 点</td></tr>
+<tr><td>抓样本</td><td>多组输入输出</td><td>对照数据</td></tr>
+<tr><td>还原</td><td>反推变换步骤</td><td>算法描述</td></tr>
+<tr><td>验证</td><td>新输入比对</td><td>预测 = 实测</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>样本要覆盖边界：空输入、超长输入、特殊字符。只测“正常值”，很容易得出一个看似正确、实则不完整的算法。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_training2">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">训练营二：从陌生 App 里挖出一个算法</span>
+  </div>
+  <p class="anim-sub">定位入口 → 抓输入输出 → 还原逻辑 → 验证</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_training2/f00.png" alt="训练营二：从陌生 App 里挖出一个算法 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>定位处理输入的核心函数入口</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 定位处理输入的核心函数入口</button>
+    <button type="button" data-i="1">2. 收集多组输入与输出的对照样本</button>
+    <button type="button" data-i="2">3. 反推中间每一步的变换逻辑</button>
+    <button type="button" data-i="3">4. 用脚本实现还原出的逻辑并比对结果</button>
+    <button type="button" data-i="4">5. 用新输入验证预测值与实测值一致</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_training2.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["定位处理输入的核心函数入口", "收集多组输入与输出的对照样本", "反推中间每一步的变换逻辑", "用脚本实现还原出的逻辑并比对结果", "用新输入验证预测值与实测值一致"]</script>
+
 </article>
 <div class="pager"><a href="t01.html"><span class="dir">上一讲</span>T01 训练营一：给自写靶场 App 加一道检测，再绕过它</a><a href="t03.html" style="text-align:right"><span class="dir">下一讲</span>T03 训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a></div>
 </main>

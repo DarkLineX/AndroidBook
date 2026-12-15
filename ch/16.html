@@ -236,6 +236,47 @@ Java.perform(function () {
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>「这个算法是 MD5」这种结论，只有配上一个能把它推翻的实验才算数</strong>。把已知输入输出丢进标准实现，对不上就承认假设错了——这比在混淆代码里找出一段「看起来像 MD5」的循环可靠得多。同理，<code>assert</code> 失败不是实验搞砸了，而是实验终于给了你一条真信息：拼接顺序或 salt 跟你以为的不一样。</div></aside>
 <p>到这里，第一部的十六章走完了一整圈：第 01、02 章从 boot.img 与启动链拿到内核执行能力，第 05、06 章看清进程与 so 怎么落地，第 07~10 章把注入与 hook 装进去，第 04、11 章转过身来定义怎么发现它们，第 12~14 章下探到 ART 与 dex，最后两章把工具收成方法论。<strong>本章这个「先定边界、再找汇聚点、用可证伪实验收口」的顺序，会在第二部挖内核、第三部解剖 Frida、第四部写 KPM、第五部拆 LSPosed 时被原样复用</strong>——换的只是被观测的对象，不换的是这条把猜测逼成证据的路。</p>
+
+<h2>深入：一个 hook 脚本的最小骨架</h2>
+<p>不管脚本多复杂，骨架都是这五步：<code>Java.perform</code> 等运行时 → <code>Java.use</code> 拿类 → <code>overload</code> 取方法 → <code>implementation</code> 替换 → 调用原方法并返回。先跑通骨架，再往里填业务逻辑，比一上来堆满代码更容易定位问题。</p>
+<div class="code"><pre><code>Java.perform(function () {
+  var Cls = Java.use("com.example.Target");
+  Cls.check.implementation = function (a, b) {
+    console.log("arg:", a, b);
+    var r = this.check(a, b);   // 调用原逻辑
+    return true;                // 修改返回值
+  };
+});</code></pre><button class="copy">复制</button></div>
+<aside class="note"><span class="note-tag">要点</span><div>在 <code>implementation</code> 里调用 <code>this.check(...)</code> 要小心：不传对参数签名会递归到自身。用 <code>overload</code> 明确签名，或先保存原始实现再调用。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_hookscript">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">一个基础 hook 脚本的骨架</span>
+  </div>
+  <p class="anim-sub">定位类 → 拿方法 → attach → 打印 → 改返回</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_hookscript/f00.png" alt="一个基础 hook 脚本的骨架 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>用 Java.perform 等 Java 运行时就绪</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 用 Java.perform 等 Java 运行时就绪</button>
+    <button type="button" data-i="1">2. 用 Java.use 拿到目标类的引用</button>
+    <button type="button" data-i="2">3. 用 overload 指定参数签名，取出目标方法</button>
+    <button type="button" data-i="3">4. 用 implementation 替换方法实现</button>
+    <button type="button" data-i="4">5. 在替换里调用原方法，并返回修改后的结果</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_hookscript.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["用 Java.perform 等 Java 运行时就绪", "用 Java.use 拿到目标类的引用", "用 overload 指定参数签名，取出目标方法", "用 implementation 替换方法实现", "在替换里调用原方法，并返回修改后的结果"]</script>
+
 </article>
 <div class="pager"><a href="15-scrcpy.html"><span class="dir">上一讲</span>15 Android 自动化</a><a href="k01-fork.html" style="text-align:right"><span class="dir">下一讲</span>K01 Linux 进程、线程与调度</a></div>
 </main>

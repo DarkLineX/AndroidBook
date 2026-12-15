@@ -281,6 +281,46 @@ openssl verify -CAfile google-root.pem attest.pem # 验链是否追到信任根<
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>证书里最值钱的不是任何一个字段，而是「签名发生在 TEE 里」这个事实本身</strong>。普通世界能拿到证书全文、能逐字读出每个字段，就是改不动一个比特——一改，签名就对不上。所以攻击者真正动手的地方，往往不是证书内容，而是把整张证书「换掉」的那条返回路径。</div></aside>
 <p>把「TEE 只读不改、证书可整包替换」这组对立记牢。第 04 章会接着讲检测方怎么从「看结果」转向「看一致性」——既然单张证书能被换，就把证书里的型号、补丁、耗时拿去和运行时事实逐项对；第 01 章里那句「改了 boot 就丢 STRONG」，到这里才闭环：<code>verifiedBootState</code> 正是被 TEE 签进这张证书的那一项。</p>
+
+<h2>深入：一次 Key Attestation 的完整验证链</h2>
+<p>Key Attestation 要回答的问题只有一个：<strong>“这把密钥，是不是真的长在一台未被篡改的设备上？”</strong> 它的做法是把设备状态编码进证书，再用一条可信的证书链把这个声明签出来。</p>
+<p>验证方拿到证书链后，从 Google 根证书开始逐级验签，确认中间证书确实由厂商签发，再检查叶子证书里的 challenge、设备锁定状态与指纹信息是否与预期一致。任何一级对不上，整条链就失去意义。</p>
+<div class="tbl"><table>
+<thead><tr><th>层级</th><th>谁持有私钥</th><th>验证方关心什么</th></tr></thead><tbody>
+<tr><td>Google 根</td><td>Google</td><td>是否来自可信根</td></tr>
+<tr><td>厂商 Attestation Key</td><td>OEM / TEE 厂商</td><td>是否被吊销、是否覆盖该机型</td></tr>
+<tr><td>设备叶子证书</td><td>设备 TEE</td><td>challenge 是否匹配、状态位是否可信</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>验证方真正信任的不是“证书看起来对”，而是<strong>根证书 + 逐级验签 + challenge 绑定</strong>三件事同时成立。缺了 challenge，旧证书可以被重放。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_tee">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">TEE 与 Key Attestation：证书链是怎么被签出来的</span>
+  </div>
+  <p class="anim-sub">私钥在 TEE 里生成，永不离开；证书由厂商密钥逐级签发</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_tee/f00.png" alt="TEE 与 Key Attestation：证书链是怎么被签出来的 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>App 请求在 TEE 内生成一对密钥，私钥永不离开安全世界</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. App 请求在 TEE 内生成一对密钥，私钥永不离开安全世界</button>
+    <button type="button" data-i="1">2. 构造 attestation challenge，把公钥与设备状态一起编码</button>
+    <button type="button" data-i="2">3. 厂商的 Attestation Key 对请求签名，生成设备叶子证书</button>
+    <button type="button" data-i="3">4. 叶子证书与厂商证书、Google 根证书串成完整证书链</button>
+    <button type="button" data-i="4">5. 服务器逐级验签，并核对 challenge 与设备锁定状态</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_tee.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["App 请求在 TEE 内生成一对密钥，私钥永不离开安全世界", "构造 attestation challenge，把公钥与设备状态一起编码", "厂商的 Attestation Key 对请求签名，生成设备叶子证书", "叶子证书与厂商证书、Google 根证书串成完整证书链", "服务器逐级验签，并核对 challenge 与设备锁定状态"]</script>
+
 </article>
 <div class="pager"><a href="02-abl.html"><span class="dir">上一讲</span>02 Android 手机启动过程</a><a href="04.html" style="text-align:right"><span class="dir">下一讲</span>04 Android root 检测</a></div>
 </main>

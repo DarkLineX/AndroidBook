@@ -225,6 +225,45 @@ jvmti-&gt;Deallocate((unsigned char*)classes);
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>最难修的不是崩溃，是&#x27;零报错的静默失效&#x27;</strong>。改错了包装对象、缓存了失效索引，所有写操作都落在合法内存上，ART 一点意见都没有，只是永远不走你的回调。所以遇到新版本不工作，第一动作永远是 dump 真实结构，而不是猜 API、更不是翻偏移表——先确认&#x27;我改的是不是那个对象&#x27;，再谈怎么改。</div></aside>
 <p>这套方法论与第三部 F11 的&#x27;当前工程隐藏与兼容处理总表&#x27;是同一条线：F11 汇总了 Frida 侧的版本差异处理，本章把它落成了 ART 侧的可执行流程。L08 会进一步把这些多路径实现收进一个适配层；第二部 K06 讲 BTF 取 offset 时那句&#x27;不要硬编码结构&#x27;，在这里换成了&#x27;不要硬编码版本&#x27;。训练营 T02 从陌生 App 里挖算法，遇到加固后的动态生成类，靠的正是这一拍 JVMTI 枚举。</p>
+
+<h2>深入：先分清接口变更还是行为变更</h2>
+<p>Android 版本升级后出问题，第一步是分类：是<strong>接口不存在了</strong>（符号、导出没了），还是<strong>行为变了</strong>（返回值、调用时序不同）。两者修法完全不同：前者要加兼容分支，后者要重新对齐逻辑。</p>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>根因</th><th>修法</th></tr></thead><tbody>
+<tr><td>符号找不到</td><td>接口变更</td><td>按版本选不同符号</td></tr>
+<tr><td>返回值不同</td><td>行为变更</td><td>对齐新语义</td></tr>
+<tr><td>时序不同</td><td>行为变更</td><td>调整等待时机</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>先把问题稳定复现，再动代码。没有稳定复现就改，改完也无法确认是否真的修好。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_jvmti">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Android 16 ART / JVMTI：根因定位</span>
+  </div>
+  <p class="anim-sub">先确认是接口变化还是行为变化，再决定适配层</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_jvmti/f00.png" alt="Android 16 ART / JVMTI：根因定位 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>在目标 Android 版本上稳定复现问题</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 在目标 Android 版本上稳定复现问题</button>
+    <button type="button" data-i="1">2. 检查相关符号与导出接口是否存在</button>
+    <button type="button" data-i="2">3. 观察返回值与调用时序是否发生变化</button>
+    <button type="button" data-i="3">4. 判断根因属于接口变更还是行为变更</button>
+    <button type="button" data-i="4">5. 按版本分支加上适配层</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_jvmti.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["在目标 Android 版本上稳定复现问题", "检查相关符号与导出接口是否存在", "观察返回值与调用时序是否发生变化", "判断根因属于接口变更还是行为变更", "按版本分支加上适配层"]</script>
+
 </article>
 <div class="pager"><a href="l06-bridge.html"><span class="dir">上一讲</span>L06 Binder、FD 与 linker 账本收口</a><a href="l08-moving.html" style="text-align:right"><span class="dir">下一讲</span>L08 Android 14 / 16 分层适配</a></div>
 </main>

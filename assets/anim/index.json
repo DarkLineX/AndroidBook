@@ -224,5 +224,593 @@
     "title": "VMP：一段指令是怎么被“解释”出来的",
     "sub": "dispatcher 循环 + handler 表，五帧看懂自定义字节码",
     "delay": 820
+  },
+  "a_plt": {
+    "key": "a_plt",
+    "n": 5,
+    "labels": [
+      "call puts@plt：调用方跳进 PLT 桩",
+      "GOT 项还是初始值，间接跳到解析器桩",
+      "动态链接器查符号，找到 libc 中的真实 puts",
+      "把真实地址写回 GOT，再跳到 puts 执行",
+      "下一次调用直接经 GOT 进真实函数，零解析开销"
+    ],
+    "title": "PLT 与 GOT：懒绑定是怎么省掉启动时间的",
+    "sub": "第一次调用才解析符号，解析完把地址写回 GOT，之后直接跳",
+    "delay": 820
+  },
+  "a_ptrace": {
+    "key": "a_ptrace",
+    "n": 5,
+    "labels": [
+      "PTRACE_ATTACH 让目标线程停住，ptrace 关系建立",
+      "借目标进程调用 remote mmap，拿到一块可执行内存",
+      "把一段很小的 shellcode 写进这块内存",
+      "改目标寄存器：PC 指向 shellcode，参数指向 so 路径",
+      "shellcode 调 dlopen 后返回，恢复现场，PTRACE_DETACH"
+    ],
+    "title": "ptrace 注入：attach 之后每一步在做什么",
+    "sub": "让目标进程“替你”执行 mmap 与 dlopen，最后恢复现场",
+    "delay": 860
+  },
+  "a_zygisk": {
+    "key": "a_zygisk",
+    "n": 5,
+    "labels": [
+      "zygote 在 socket 上收到启动 App 的请求",
+      "fork 出子进程，继承 zygote 预加载的全部内容",
+      "子进程进入 specialize 之前，Zygisk 回调 preAppSpecialize",
+      "模块的 so 被 dlopen 进子进程，完成 native hook 注册",
+      "specialize 完成，进入 Java 世界，hook 已生效"
+    ],
+    "title": "Zygisk：在 fork 之后、Java 之前插一脚",
+    "sub": "preAppSpecialize 回调是模块唯一能安全动手的窗口",
+    "delay": 860
+  },
+  "a_art": {
+    "key": "a_art",
+    "n": 5,
+    "labels": [
+      "Java 层发起一次 invoke-virtual 调用",
+      "ART 找到对应的 ArtMethod 结构体",
+      "读取 entry_point_from_quick_compiled_code 入口指针",
+      "指针指向 quick 编译代码或解释器桥，开始执行",
+      "Hook 框架替换这个入口指针，调用就被接管"
+    ],
+    "title": "ARTMethod：一次 Java 调用怎么找到要执行的代码",
+    "sub": "Java Hook 的落点，就在这个结构体的入口指针上",
+    "delay": 860
+  },
+  "a_kaslr": {
+    "key": "a_kaslr",
+    "n": 5,
+    "labels": [
+      "bootloader 把内核镜像加载到内存",
+      "内核启动早期选择一个随机偏移作为基址",
+      "按重定位表把绝对地址逐个修正到新位置",
+      "最终每个符号的运行地址 = 随机基址 + 固定偏移",
+      "只要泄漏一个内核指针，就能反推出整个基址"
+    ],
+    "title": "KASLR：每次开机，内核地址都不一样",
+    "sub": "随机基址 + 重定位修正，让写死的地址全部失效",
+    "delay": 860
+  },
+  "a_btf": {
+    "key": "a_btf",
+    "n": 5,
+    "labels": [
+      "编译内核时打开 CONFIG_DEBUG_INFO_BTF，生成 .BTF 段",
+      "BTF 段记录了所有结构体、成员名和偏移",
+      "内核启动时解析 BTF 并做校验",
+      "模块或 eBPF 按类型名查询目标结构体",
+      "得到成员偏移后，就能按字段名读写内核数据"
+    ],
+    "title": "BTF：内核自己给自己写一份类型说明",
+    "sub": "有了类型信息，才能按名字访问结构体字段",
+    "delay": 860
+  },
+  "a_arm64exc": {
+    "key": "a_arm64exc",
+    "n": 5,
+    "labels": [
+      "用户态执行 svc 指令，触发同步异常",
+      "CPU 查 VBAR_EL1 指向的异常向量表",
+      "把寄存器现场保存到内核栈",
+      "进入 el1_sync，分诊并执行系统调用处理",
+      "eret 恢复现场，回到 EL0 继续执行"
+    ],
+    "title": "ARM64 异常向量：svc 之后 CPU 去了哪",
+    "sub": "从 EL0 陷入 EL1，再 eret 回到用户态",
+    "delay": 860
+  },
+  "a_kpm": {
+    "key": "a_kpm",
+    "n": 5,
+    "labels": [
+      "用户态 loader 读取 .kpm 文件",
+      "校验模块头、段表与内核版本是否匹配",
+      "在内核地址空间分配内存并拷贝各段",
+      "对未解析符号逐个填入内核函数真实地址",
+      "调用 kpm_init，注册 hook，模块开始工作"
+    ],
+    "title": "KPM 模块的一生：从 .kpm 文件到 hook 生效",
+    "sub": "装载、重定位、初始化，每一步都可能失败",
+    "delay": 860
+  },
+  "a_hwbp": {
+    "key": "a_hwbp",
+    "n": 5,
+    "labels": [
+      "把目标地址写入 DBGBVR，并在 DBGBCR 中使能断点",
+      "CPU 执行到目标地址时命中硬件断点",
+      "触发断点异常，进入内核异常处理器",
+      "处理器识别槽位，把控制权转交给模块回调",
+      "回调处理完，恢复现场继续执行原指令"
+    ],
+    "title": "硬件断点：一个字节都不改的 hook",
+    "sub": "靠 CPU 的调试寄存器触发异常，再转交回调",
+    "delay": 860
+  },
+  "a_classloader": {
+    "key": "a_classloader",
+    "n": 5,
+    "labels": [
+      "PathClassLoader 指向 APK 或 DEX 文件路径",
+      "打开 DexFile，解析 dex 头与各类索引表",
+      "按类名在 class_def 表中定位类定义",
+      "校验字节码并链接，准备对应的 ArtMethod",
+      "返回 Class 对象，类正式进入运行时"
+    ],
+    "title": "ClassLoader：一个类是怎么被加载进来的",
+    "sub": "从 APK 里的 classes.dex 到内存里的 Class 对象",
+    "delay": 860
+  },
+  "a_scrcpy": {
+    "key": "a_scrcpy",
+    "n": 5,
+    "labels": [
+      "主机通过 adb 连接设备，推送并启动 scrcpy-server",
+      "server 创建虚拟显示或镜像真实屏幕，拿到画面 Surface",
+      "MediaCodec 把画面编码成 H.264/H.265 码流",
+      "编码后的码流经 adb 通道实时传回主机",
+      "主机解码渲染到窗口，同时可把键鼠事件回传设备"
+    ],
+    "title": "scrcpy：手机屏幕怎么跑到电脑上",
+    "sub": "adb 通道 + 设备端编码 + 主机端解码显示",
+    "delay": 860
+  },
+  "a_tee": {
+    "key": "a_tee",
+    "n": 5,
+    "labels": [
+      "App 请求在 TEE 内生成一对密钥，私钥永不离开安全世界",
+      "构造 attestation challenge，把公钥与设备状态一起编码",
+      "厂商的 Attestation Key 对请求签名，生成设备叶子证书",
+      "叶子证书与厂商证书、Google 根证书串成完整证书链",
+      "服务器逐级验签，并核对 challenge 与设备锁定状态"
+    ],
+    "title": "TEE 与 Key Attestation：证书链是怎么被签出来的",
+    "sub": "私钥在 TEE 里生成，永不离开；证书由厂商密钥逐级签发",
+    "delay": 860
+  },
+  "a_vfs": {
+    "key": "a_vfs",
+    "n": 5,
+    "labels": [
+      "系统调用拿到路径字符串 /data/local/tmp/x",
+      "路径解析器从根目录开始，按 / 逐级下钻",
+      "每一级先查 dentry cache，命中就不用访问文件系统",
+      "找到目标 dentry 后取得对应 inode",
+      "创建 struct file 并分配 fd，返回给调用方"
+    ],
+    "title": "VFS 路径查找：open 一个路径到底走了多少步",
+    "sub": "从根目录逐级查 dentry 缓存，最后落到 inode 与 file 对象",
+    "delay": 860
+  },
+  "a_ftrace": {
+    "key": "a_ftrace",
+    "n": 5,
+    "labels": [
+      "向内核注册 kprobe，指定要探测的函数地址",
+      "在函数入口写入断点指令，并保存被替换的原指令",
+      "CPU 执行到入口时命中，触发调试异常",
+      "异常处理器调用注册的 pre_handler，可读取寄存器与参数",
+      "单步执行原指令后恢复现场，函数继续正常执行"
+    ],
+    "title": "ftrace 与 kprobe：内核里的“断点”怎么下",
+    "sub": "kprobe 在函数入口写一条断点指令，命中后走回调再恢复执行",
+    "delay": 860
+  },
+  "a_trampoline": {
+    "key": "a_trampoline",
+    "n": 5,
+    "labels": [
+      "保存 ArtMethod 原本的 entry_point 指针",
+      "为 hook 分配一段可执行的 trampoline 桩代码",
+      "把 ArtMethod 的 entry_point 替换为 hook 实现",
+      "调用发生时进入 hook，先执行前后的处理逻辑",
+      "需要调原方法时，经 trampoline 跳回保存的原入口"
+    ],
+    "title": "LSPlant trampoline：替换入口后怎么调用原方法",
+    "sub": "入口指针指向 trampoline，trampoline 再跳回原代码",
+    "delay": 860
+  },
+  "a_singlestep": {
+    "key": "a_singlestep",
+    "n": 5,
+    "labels": [
+      "在目标线程的 PSTATE 中设置单步标志位",
+      "CPU 正常取指并执行一条指令",
+      "每条指令执行完都会立即触发一次调试异常",
+      "异常处理器读取 PC 与寄存器，记录下这条指令的轨迹",
+      "追踪结束后清除单步标志，恢复正常执行"
+    ],
+    "title": "内核单步：为什么一条指令要停一次",
+    "sub": "设置单步标志后，每条指令执行完都触发一次异常",
+    "delay": 860
+  },
+  "a_chrome": {
+    "key": "a_chrome",
+    "n": 5,
+    "labels": [
+      "为每个 Chrome 实例创建一个独立的 Android user profile",
+      "各自拥有独立的 CE/DE 数据目录，存储互不共享",
+      "用各自的 profile 参数启动主进程",
+      "主进程派生的渲染进程继承同一个 profile 上下文",
+      "每个实例使用不同的 CDP 调试端口，互不冲突"
+    ],
+    "title": "Chrome 多开：每个实例怎么互不打扰",
+    "sub": "独立 user profile + 独立数据目录 + 独立渲染进程",
+    "delay": 860
+  },
+  "a_gumjs": {
+    "key": "a_gumjs",
+    "n": 5,
+    "labels": [
+      "脚本被加载并编译进 QuickJS 运行时",
+      "顶层同步代码先执行完",
+      "setImmediate 把回调放入待执行队列，而不是立即调用",
+      "事件循环在当前脚本让出后取出下一个任务",
+      "回调在 JS 线程上执行，再回到事件循环"
+    ],
+    "title": "GumJS 脚本时序：setImmediate 为什么总在下一拍",
+    "sub": "脚本运行在独立线程，回调进入队列，由事件循环调度",
+    "delay": 860
+  },
+  "a_deopt": {
+    "key": "a_deopt",
+    "n": 5,
+    "labels": [
+      "方法已被 JIT 编译，调用点内联了旧的入口地址",
+      "hook 替换了 ArtMethod 的 entry_point",
+      "标记该方法需要去优化，通知 ART 处理",
+      "丢弃已编译的机器码，回退到解释执行",
+      "再次调用时经解释器进入新的 hook 实现"
+    ],
+    "title": "去优化 deopt：为什么 hook 之后要把 JIT 代码丢掉",
+    "sub": "已编译的代码里内联了旧入口，必须让 ART 回到解释执行",
+    "delay": 860
+  },
+  "a_rootdetect": {
+    "key": "a_rootdetect",
+    "n": 5,
+    "labels": [
+      "检测方先检查常见 root 路径是否存在或可执行",
+      "读取系统属性，看是否处于可调试或非安全状态",
+      "扫描 /proc 下的进程列表，寻找已知的 root 进程",
+      "检查挂载信息，寻找可疑的 overlay 或 bind 挂载",
+      "把多条弱信号加权汇总，得出设备的风险评分"
+    ],
+    "title": "root 检测：一个 App 到底在查什么",
+    "sub": "路径、属性、进程、挂载点，四类线索拼出设备画像",
+    "delay": 860
+  },
+  "a_injectdetect": {
+    "key": "a_injectdetect",
+    "n": 5,
+    "labels": [
+      "读取 /proc/self/maps，寻找不在白名单里的陌生 so",
+      "检查线程名列表，匹配 gum-js-loop 等已知特征",
+      "查看 TracerPid 是否为非零，判断是否被 ptrace",
+      "检查关键函数首字节是否被替换成断点指令",
+      "任一信号命中就标记为被注入，触发后续处置"
+    ],
+    "title": "注入检测：怎么发现“有人在看我”",
+    "sub": "maps 里的陌生模块、线程名、TracerPid、断点指令，都是痕迹",
+    "delay": 860
+  },
+  "a_fridajava": {
+    "key": "a_fridajava",
+    "n": 5,
+    "labels": [
+      "脚本被加载，native 层的初始化先执行",
+      "此时 ART 运行时还没完全就绪，不能直接操作 Java 对象",
+      "Java.perform 把回调挂到 Java 线程的待执行队列上",
+      "等待类加载器就绪，目标类已经可以被查找",
+      "在 Java 线程上执行回调，挂上 Java 层 hook"
+    ],
+    "title": "Java.perform：为什么要在类加载之后才执行",
+    "sub": "等 ART 起来、等目标类加载，再挂 Java 层 hook",
+    "delay": 860
+  },
+  "a_fridaipc": {
+    "key": "a_fridaipc",
+    "n": 5,
+    "labels": [
+      "host 通过 adb 端口连接到设备上的 frida-server",
+      "attach 到目标进程，创建一个会话",
+      "把脚本源码下发给目标进程，在 JS 线程上编译执行",
+      "脚本与 host 之间通过消息通道双向通信",
+      "会话结束时 detach，释放注入的资源与线程"
+    ],
+    "title": "Frida server IPC：脚本和注入器怎么对话",
+    "sub": "控制通道 + 会话 + 消息，组成一条双向管道",
+    "delay": 860
+  },
+  "a_fridaselinux": {
+    "key": "a_fridaselinux",
+    "n": 5,
+    "labels": [
+      "进程在某个上下文中执行了策略不允许的操作",
+      "内核在审计日志里记下一条 avc denied",
+      "读取日志中的源上下文、目标上下文、类别与权限",
+      "判断是策略缺失还是确实越权",
+      "选择补规则、切换上下文或调整访问路径"
+    ],
+    "title": "Frida 与 SELinux：avc denied 之后怎么办",
+    "sub": "先看拒绝日志定位被拦的动作，再决定是补规则还是换路径",
+    "delay": 860
+  },
+  "a_fridahook": {
+    "key": "a_fridahook",
+    "n": 5,
+    "labels": [
+      "拿到目标函数的入口地址",
+      "把入口指令改写为跳转，指向分配好的 trampoline",
+      "调用发生时先进入 JS 侧的 onEnter 回调",
+      "onEnter 返回后，经 trampoline 执行原始函数代码",
+      "原函数返回时执行 onLeave，可修改返回值"
+    ],
+    "title": "Frida 默认 Hook：Interceptor 是怎么改代码的",
+    "sub": "改写入口指令跳到 trampoline，再跳回原函数",
+    "delay": 860
+  },
+  "a_fork": {
+    "key": "a_fork",
+    "n": 5,
+    "labels": [
+      "父进程调用 fork，请求创建一个子进程",
+      "内核为子进程复制一份与父进程相同的页表",
+      "共享的物理页被标记为只读，并打上写时复制标记",
+      "任一方尝试写入时触发缺页，内核复制这一页",
+      "此后两个进程拥有各自独立的地址空间"
+    ],
+    "title": "fork：为什么子进程是父进程的复制品",
+    "sub": "页表复制 + 写时复制，子进程一开始和父进程共享物理页",
+    "delay": 860
+  },
+  "a_binder_ipc": {
+    "key": "a_binder_ipc",
+    "n": 5,
+    "labels": [
+      "客户端通过 ioctl 发起一次 Binder transact",
+      "内核按 handle 查表，找到目标 binder_node 与进程",
+      "把参数数据拷贝进目标进程的 mmap 映射区",
+      "唤醒目标进程里等待的 Binder 线程",
+      "目标处理完把结果写回，客户端继续执行"
+    ],
+    "title": "Binder 一次调用：参数怎么跨进程传过去",
+    "sub": "ioctl 进内核 → 找到目标进程 → 拷贝数据 → 唤醒线程",
+    "delay": 860
+  },
+  "a_promon": {
+    "key": "a_promon",
+    "n": 5,
+    "labels": [
+      "检测框架在启动早期完成埋点与初始化",
+      "收集环境信号：是否 root、是否被注入、是否被调试",
+      "在关键调用前后各采一次状态，做对比",
+      "观察行为特征：时序抖动、调用频率、异常调用栈",
+      "把多层信号汇总评分，达到阈值就触发处置"
+    ],
+    "title": "Promon 类检测：多层对抗的节奏",
+    "sub": "检测方先铺路，再收网；对抗方先看懂节奏，再逐层拆",
+    "delay": 860
+  },
+  "a_glibc_thread": {
+    "key": "a_glibc_thread",
+    "n": 5,
+    "labels": [
+      "Frida 创建的线程默认带有 gum-js-loop 等特征名",
+      "检测方枚举 /proc/self/task 下的 comm 文件",
+      "把线程名与已知特征列表比对",
+      "把特征线程名改写成普通名字，覆盖原值",
+      "再次枚举确认已经没有特征线程名"
+    ],
+    "title": "Frida 线程名：为什么要改名",
+    "sub": "检测方枚举 /proc/self/task/*/comm，特征名一抓一个准",
+    "delay": 860
+  },
+  "a_relocation": {
+    "key": "a_relocation",
+    "n": 5,
+    "labels": [
+      "读取 ELF 头与程序头，把模块映射进内存",
+      "递归加载它依赖的共享库",
+      "在自身与依赖的符号表里查找目标符号",
+      "用模块基址加上符号偏移，算出运行时地址",
+      "把算出的地址写回 GOT 或重定位表"
+    ],
+    "title": "自定义 linker：符号重定位怎么走",
+    "sub": "解析依赖 → 找符号 → 计算地址 → 回填 GOT",
+    "delay": 860
+  },
+  "a_bionic_thread": {
+    "key": "a_bionic_thread",
+    "n": 5,
+    "labels": [
+      "pthread_self 返回当前线程结构体的地址",
+      "在结构体内寻找 tid、栈地址等可辨识的特征字段",
+      "用已知值反推出字段在结构体中的偏移",
+      "与 /proc/self/task 下的实际数据对照校验",
+      "确认偏移后，读写目标字段完成适配"
+    ],
+    "title": "bionic 线程结构体：字段偏移怎么定",
+    "sub": "不同 Android 版本结构体不同，靠特征字段与偏移探测来适配",
+    "delay": 860
+  },
+  "a_maps_hide": {
+    "key": "a_maps_hide",
+    "n": 5,
+    "labels": [
+      "读取进程原始的 /proc/self/maps 全部映射项",
+      "标记可疑项：陌生 so 与带特征的路径",
+      "检查可执行的匿名映射段，确保其来源合理",
+      "对读取方返回处理后的 maps 内容",
+      "用多种读取方式复查，确认输出一致"
+    ],
+    "title": "maps 隐藏：哪些项要处理",
+    "sub": "陌生 so、特征路径、匿名可执行段，都是要抹掉的痕迹",
+    "delay": 860
+  },
+  "a_string_generalize": {
+    "key": "a_string_generalize",
+    "n": 5,
+    "labels": [
+      "找到生成设备标识、路径标识的源头函数",
+      "梳理消费方：哪些代码在读取和比对它",
+      "改造生成逻辑，让它统一输出泛化后的值",
+      "验证多处读取的结果保持一致",
+      "重跑全部检测用例做回归"
+    ],
+    "title": "标识泛化：字符串源头治理",
+    "sub": "不逐个改结果，而是从生成标识的源头统一改造",
+    "delay": 860
+  },
+  "a_jvmti": {
+    "key": "a_jvmti",
+    "n": 5,
+    "labels": [
+      "在目标 Android 版本上稳定复现问题",
+      "检查相关符号与导出接口是否存在",
+      "观察返回值与调用时序是否发生变化",
+      "判断根因属于接口变更还是行为变更",
+      "按版本分支加上适配层"
+    ],
+    "title": "Android 16 ART / JVMTI：根因定位",
+    "sub": "先确认是接口变化还是行为变化，再决定适配层",
+    "delay": 860
+  },
+  "a_sidechannel": {
+    "key": "a_sidechannel",
+    "n": 5,
+    "labels": [
+      "在正常状态下采集一份结构快照作为基线",
+      "执行目标动作后，再采集一次同样的结构",
+      "逐字段比较两次采样，计算差异",
+      "找出变化异常的字段与变化幅度",
+      "差异超出预期范围就触发告警"
+    ],
+    "title": "侧信道与结构差分检测",
+    "sub": "不直接看“你做了什么”，而看“做了之后有什么不同”",
+    "delay": 860
+  },
+  "a_hookscript": {
+    "key": "a_hookscript",
+    "n": 5,
+    "labels": [
+      "用 Java.perform 等 Java 运行时就绪",
+      "用 Java.use 拿到目标类的引用",
+      "用 overload 指定参数签名，取出目标方法",
+      "用 implementation 替换方法实现",
+      "在替换里调用原方法，并返回修改后的结果"
+    ],
+    "title": "一个基础 hook 脚本的骨架",
+    "sub": "定位类 → 拿方法 → attach → 打印 → 改返回",
+    "delay": 860
+  },
+  "a_obfuscate": {
+    "key": "a_obfuscate",
+    "n": 5,
+    "labels": [
+      "从字节码或汇编中取出指令序列",
+      "把指令提升为统一的中间表示 IR",
+      "在 IR 上建立表达式，还原数据流与依赖",
+      "做常量折叠与代数化简",
+      "输出化简后的可读语义"
+    ],
+    "title": "混淆与反混淆：先建 IR 再化简",
+    "sub": "把指令提升成中间表示，在 IR 上做折叠与化简",
+    "delay": 860
+  },
+  "a_maps_observe": {
+    "key": "a_maps_observe",
+    "n": 5,
+    "labels": [
+      "从 task_struct 进程描述符进入",
+      "拿到 mm_struct 内存描述符",
+      "遍历 VMA 树，得到全部虚拟内存区域",
+      "读取每个 VMA 的权限、偏移与文件映射",
+      "与用户态读到的 maps 做对照"
+    ],
+    "title": "内核观察面：从哪里看进程",
+    "sub": "task_struct → mm → VMA 树，一条链看全地址空间",
+    "delay": 860
+  },
+  "a_layer_adapt": {
+    "key": "a_layer_adapt",
+    "n": 5,
+    "labels": [
+      "抽出一层跨版本保持不变的接口",
+      "列出目标版本之间的行为差异",
+      "把实现拆成接口层、行为层、策略层",
+      "只在策略层做版本判断，其余层保持统一",
+      "在每个目标版本上跑同一套用例做回归"
+    ],
+    "title": "分层适配：一次改动怎么落到多个版本",
+    "sub": "接口层、行为层、策略层分开，每层按版本做分支",
+    "delay": 860
+  },
+  "a_verify_matrix": {
+    "key": "a_verify_matrix",
+    "n": 5,
+    "labels": [
+      "把要验证的结论逐条写下来",
+      "给每条结论配一个最小可复现用例",
+      "跑正例：确认在预期场景下确实生效",
+      "跑反例：确认在不应命中的场景下没有误触发",
+      "把输出、日志与差异存档，作为证据"
+    ],
+    "title": "验证矩阵：怎么证明“真的生效了”",
+    "sub": "每个结论配一组可复现的用例，正反两面都要有",
+    "delay": 860
+  },
+  "a_training1": {
+    "key": "a_training1",
+    "n": 5,
+    "labels": [
+      "在自写靶场 App 里加入一条检测逻辑",
+      "确认这条检测能正确触发并给出结论",
+      "分析它依据了哪些信号、权重如何",
+      "只针对这条依据做处理",
+      "换一条信号重新验证，确认是否还有效"
+    ],
+    "title": "训练营一：加一道检测，再绕过它",
+    "sub": "先自己写检测，再自己绕，才能看清两边的边界",
+    "delay": 860
+  },
+  "a_training2": {
+    "key": "a_training2",
+    "n": 5,
+    "labels": [
+      "定位处理输入的核心函数入口",
+      "收集多组输入与输出的对照样本",
+      "反推中间每一步的变换逻辑",
+      "用脚本实现还原出的逻辑并比对结果",
+      "用新输入验证预测值与实测值一致"
+    ],
+    "title": "训练营二：从陌生 App 里挖出一个算法",
+    "sub": "定位入口 → 抓输入输出 → 还原逻辑 → 验证",
+    "delay": 860
   }
 }

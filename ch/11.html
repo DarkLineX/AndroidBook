@@ -221,6 +221,47 @@ grep -c &#x27;Private_Dirty&#x27; A_smaps.txt B_smaps.txt</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>`/proc/self/maps` 里带路径的段，文件可能早就被删了</strong>。<code>memfd_create</code> 加 <code>dlopen(&#x27;/proc/self/fd/N&#x27;)</code>、或者加载完立刻 <code>unlink</code>，都能让一段匿名代码顶着一个看起来合法的路径（末尾带 <code>(deleted)</code>）。反过来，真正干净的文件映射反而是共享、只读的——<strong>判断依据不是「有没有名字」，而是「这一段该不该是私有脏页」</strong>。</div></aside>
 <p>这六个观测面会在后面被反复调用：第 09 章的 GOT / inline hook 留下的字节变化，正是本章 CRC 与 <code>Private_Dirty</code> 两项的输入；第 12 章 Java Hook 让方法变 native，会在「调用耗时分布」这一行显形；第 16 章做算法分析时遇到的反调试，多半就是拿本章这几条命令反过来查你的。第三部 F11 会把它们收成一张总表。</p>
+
+<h2>深入：注入检测——痕迹都留在哪</h2>
+<p>注入方要进入目标进程，必然会在某些地方留下痕迹：<code>maps</code> 里多出的 so、线程列表里特征明显的线程名、<code>/proc/self/status</code> 里非零的 <code>TracerPid</code>、代码段首字节被替换成断点指令。</p>
+<p>检测方的思路就是把这些痕迹逐条排查。真正难缠的检测不是“找到一条就报”，而是<strong>多条交叉验证</strong>：单条命中先记为可疑，再结合其他信号确认，降低误报。</p>
+<div class="tbl"><table>
+<thead><tr><th>痕迹</th><th>怎么看</th><th>隐藏方怎么应对</th></tr></thead><tbody>
+<tr><td>陌生 so</td><td>读 maps 比对白名单</td><td>改名、抹掉路径、自定义 linker</td></tr>
+<tr><td>线程名</td><td>枚举 /proc/self/task</td><td>改线程名</td></tr>
+<tr><td>TracerPid</td><td>读 status</td><td>避免长驻 ptrace</td></tr>
+<tr><td>断点指令</td><td>读代码段首字节</td><td>改回原指令或改用硬件断点</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>检测与隐藏看的是同一份“进程地图”。理解了 <code>maps</code>、线程、寄存器这些结构，两边的方法其实是同一套知识的正反两面。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_injectdetect">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">注入检测：怎么发现“有人在看我”</span>
+  </div>
+  <p class="anim-sub">maps 里的陌生模块、线程名、TracerPid、断点指令，都是痕迹</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_injectdetect/f00.png" alt="注入检测：怎么发现“有人在看我” 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>读取 /proc/self/maps，寻找不在白名单里的陌生 so</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 读取 /proc/self/maps，寻找不在白名单里的陌生 so</button>
+    <button type="button" data-i="1">2. 检查线程名列表，匹配 gum-js-loop 等已知特征</button>
+    <button type="button" data-i="2">3. 查看 TracerPid 是否为非零，判断是否被 ptrace</button>
+    <button type="button" data-i="3">4. 检查关键函数首字节是否被替换成断点指令</button>
+    <button type="button" data-i="4">5. 任一信号命中就标记为被注入，触发后续处置</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_injectdetect.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["读取 /proc/self/maps，寻找不在白名单里的陌生 so", "检查线程名列表，匹配 gum-js-loop 等已知特征", "查看 TracerPid 是否为非零，判断是否被 ptrace", "检查关键函数首字节是否被替换成断点指令", "任一信号命中就标记为被注入，触发后续处置"]</script>
+
 </article>
 <div class="pager"><a href="10-frida.html"><span class="dir">上一讲</span>10 Android frida 源码讲解</a><a href="12-java.html" style="text-align:right"><span class="dir">下一讲</span>12 Android Java Hook 原理</a></div>
 </main>

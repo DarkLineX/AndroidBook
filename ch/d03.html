@@ -200,6 +200,46 @@ diff &lt;(grep -oE &#x27;[^/]+$&#x27; /tmp/A.open) &lt;(grep -oE &#x27;[^/]+$&#x
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>这章最反直觉的一点：<strong>最稳的对抗不是让自己更隐蔽，而是让自己比正常 App 更正常</strong>。隐蔽是在跟特征名单赛跑，名单会变；正常是在跟结构事实对齐，事实不随版本变。这也是为什么「共存」比「绕过」更持久：你不再需要预测下一版规则，只需要保证自己落在它不采集、或者采集了也挑不出毛病的那一侧。</div></aside>
 <p>把双机对照的习惯带进 P01 和 P02：那边虽然不谈热更新，但同样要求「先建模型，再动手」。再往后 T03 会把这套对照变成一张必须填满数字的记录表——到时候你会发现，本章这句「让事实真的合理」正是那张表里每一项指标最终的判定标准。</p>
+
+<h2>深入：高级检测的三层节奏</h2>
+<p>Promon 这类方案不会只调用一个 API。它把检测拆成三层：<strong>环境层</strong>看设备是否被 root、被注入、被调试；<strong>时机层</strong>在关键调用前后各采一次状态做对比；<strong>行为层</strong>观察时序抖动、调用频率、异常调用栈。</p>
+<p>对抗时先看懂这条判定链，再逐层处理：只改环境层，时机层一对比就露馅；只改时机层，行为层又能看出异常。逐层对齐才是正解。</p>
+<div class="tbl"><table>
+<thead><tr><th>层</th><th>看什么</th><th>对抗切入点</th></tr></thead><tbody>
+<tr><td>环境层</td><td>root、注入、调试器</td><td>让多条信号一致</td></tr>
+<tr><td>时机层</td><td>调用前后状态差异</td><td>保证状态在关键窗口内一致</td></tr>
+<tr><td>行为层</td><td>时序、频率、异常栈</td><td>避免特征性的时序抖动</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>检测方的层越多，越不能“只堵一处”。先画出它的判定链，再决定从哪层下手，效率比逐条试 API 高得多。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_promon">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Promon 类检测：多层对抗的节奏</span>
+  </div>
+  <p class="anim-sub">检测方先铺路，再收网；对抗方先看懂节奏，再逐层拆</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_promon/f00.png" alt="Promon 类检测：多层对抗的节奏 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>检测框架在启动早期完成埋点与初始化</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 检测框架在启动早期完成埋点与初始化</button>
+    <button type="button" data-i="1">2. 收集环境信号：是否 root、是否被注入、是否被调试</button>
+    <button type="button" data-i="2">3. 在关键调用前后各采一次状态，做对比</button>
+    <button type="button" data-i="3">4. 观察行为特征：时序抖动、调用频率、异常调用栈</button>
+    <button type="button" data-i="4">5. 把多层信号汇总评分，达到阈值就触发处置</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_promon.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["检测框架在启动早期完成埋点与初始化", "收集环境信号：是否 root、是否被注入、是否被调试", "在关键调用前后各采一次状态，做对比", "观察行为特征：时序抖动、调用频率、异常调用栈", "把多层信号汇总评分，达到阈值就触发处置"]</script>
+
 </article>
 <div class="pager"><a href="d02-vmp.html"><span class="dir">上一讲</span>D02 DexProtect 的加固结构与脱壳路径</a><a href="p01-cfg.html" style="text-align:right"><span class="dir">下一讲</span>P01 二期主线：从编译原理到 VMP</a></div>
 </main>

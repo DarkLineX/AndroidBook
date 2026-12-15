@@ -213,6 +213,46 @@ adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1</code></pre>
 <h2 id="sec-12">交付物清单（缺一项就不算完成）</h2>
 <ol><li><strong>靶场源码</strong>：baseline 版与加固版各一份，两版都能编译、都能冷启动，附上各自的签名哈希。</li><li><strong>环境对照卡</strong>：干净机 / root 机 / 重签名 / 接调试器四种情况下三个布尔值的原始记录，含 logcat 原文片段。</li><li><strong>绕过脚本</strong>：带注释，每一处 hook 旁写明「观察到什么 → 所以改这里」，脚本首行必须有 <code>send(&#x27;alive&#x27;)</code>。</li><li><strong>加固前后对照表</strong>：列出加固前有效的手段、加固后失效的手段、以及每一招留下的痕迹（Java 方法被替换 / native 入口被改 / CRC 报警）。</li><li><strong>回归记录</strong>：第 4 步杀进程后重新跑的结果截图，证明确认过「不注入就失败」。</li><li><strong>一段 200 字总结</strong>：只回答一个问题——为什么这一招在这里有效、换个场景就无效。</li></ol>
 <p>把这六样东西归档好，T02 会换掉你手里那样东西：从「自己写的源码」变成「一个陌生 APK」。那时你不再有源码可依，只能靠这里练出来的「先看事实、再改事实」的习惯。再往后 T03 会把这张对照卡升级成一张必须填满数字的三组记录表——闭环还是那个闭环，只是证据从布尔值变成了可度量的指标。</p>
+
+<h2>深入：自己当检测方，才知道边界在哪</h2>
+<p>在自写靶场 App 里加一道检测，先确认它能正确触发，再分析它依据了哪些信号，然后<strong>只针对这条依据</strong>做处理。最后换一条信号重新验证——如果换信号就失效，说明刚才的绕过只覆盖了这一条。</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>动作</th><th>要回答的问题</th></tr></thead><tbody>
+<tr><td>写检测</td><td>加一条检测逻辑</td><td>它到底在判断什么</td></tr>
+<tr><td>分析</td><td>拆信号与权重</td><td>哪条最关键</td></tr>
+<tr><td>绕过</td><td>针对依据处理</td><td>是否真的让判定失效</td></tr>
+<tr><td>复盘</td><td>换信号再验证</td><td>是否还有遗漏</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>训练营的价值在“自己出题自己解”：你知道检测方的思路，才会对绕过是否完整有判断。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_training1">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">训练营一：加一道检测，再绕过它</span>
+  </div>
+  <p class="anim-sub">先自己写检测，再自己绕，才能看清两边的边界</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_training1/f00.png" alt="训练营一：加一道检测，再绕过它 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>在自写靶场 App 里加入一条检测逻辑</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 在自写靶场 App 里加入一条检测逻辑</button>
+    <button type="button" data-i="1">2. 确认这条检测能正确触发并给出结论</button>
+    <button type="button" data-i="2">3. 分析它依据了哪些信号、权重如何</button>
+    <button type="button" data-i="3">4. 只针对这条依据做处理</button>
+    <button type="button" data-i="4">5. 换一条信号重新验证，确认是否还有效</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_training1.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["在自写靶场 App 里加入一条检测逻辑", "确认这条检测能正确触发并给出结论", "分析它依据了哪些信号、权重如何", "只针对这条依据做处理", "换一条信号重新验证，确认是否还有效"]</script>
+
 </article>
 <div class="pager"><a href="p02.html"><span class="dir">上一讲</span>P02 混淆与反混淆的基本盘</a><a href="t02-hook.html" style="text-align:right"><span class="dir">下一讲</span>T02 训练营二：从一个陌生 App 里挖出一个算法</a></div>
 </main>

@@ -246,6 +246,46 @@ stat -Lc &#x27;%d %i&#x27; /proc/$PID/map_files/$(awk &#x27;NR==1{print $1}&#x27
 </div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：只读观测并不等于没有痕迹。你没改任何字段，但 kprobe 注册本身会进 <code>/proc/kallsyms</code> 可见的跳转槽、会改代码页、会带来可测量的时延；更麻烦的是，seq_file 回调里一次不当的打印就能让高频 maps 遍历卡住。<strong>“我只看看”在内核态从来不是一句免责声明</strong>。</div></aside>
 <p>把“两条枚举路径是否自洽”这句话记牢，它会在后面反复出现：Frida 部 F10 讲线程结构体处理时，检测方同时走 <code>/proc/self/task</code> 与 libc 线程链表，两边数量对不上就是最强信号；LSPosed 部 L09 讲侧信道与结构差分检测，同样是用交叉校验代替单点判断。M02 的六个只读面，正是给这种校验提供上游事实的地方。</p>
+
+<h2>深入：从内核看一个进程的地址空间</h2>
+<p>内核视角下，进程的内存不是一张平坦的表。入口是 <code>task_struct</code>，顺着 <code>mm_struct</code> 拿到内存描述符，再遍历 <strong>VMA 树</strong>，得到全部虚拟内存区域及其权限、偏移、文件映射。</p>
+<p>用户态读到的 <code>maps</code>，其实就是这棵 VMA 树的一种文本投影。理解了 VMA，再看 maps 里的每一行，就知道它对应内核里的哪个结构。</p>
+<div class="tbl"><table>
+<thead><tr><th>层级</th><th>结构</th><th>看什么</th></tr></thead><tbody>
+<tr><td>进程</td><td>task_struct</td><td>入口</td></tr>
+<tr><td>内存</td><td>mm_struct</td><td>地址空间</td></tr>
+<tr><td>区域</td><td>VMA 树</td><td>权限、偏移、文件</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>内核模块做观测时，遍历 VMA 树是拿地址空间信息的标准方式；与用户态 maps 对照，可以验证读到的是否一致。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_maps_observe">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">内核观察面：从哪里看进程</span>
+  </div>
+  <p class="anim-sub">task_struct → mm → VMA 树，一条链看全地址空间</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_maps_observe/f00.png" alt="内核观察面：从哪里看进程 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>从 task_struct 进程描述符进入</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 从 task_struct 进程描述符进入</button>
+    <button type="button" data-i="1">2. 拿到 mm_struct 内存描述符</button>
+    <button type="button" data-i="2">3. 遍历 VMA 树，得到全部虚拟内存区域</button>
+    <button type="button" data-i="3">4. 读取每个 VMA 的权限、偏移与文件映射</button>
+    <button type="button" data-i="4">5. 与用户态读到的 maps 做对照</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_maps_observe.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["从 task_struct 进程描述符进入", "拿到 mm_struct 内存描述符", "遍历 VMA 树，得到全部虚拟内存区域", "读取每个 VMA 的权限、偏移与文件映射", "与用户态读到的 maps 做对照"]</script>
+
 </article>
 <div class="pager"><a href="m01-kpm.html"><span class="dir">上一讲</span>M01 KPM 模块设计、装载与生命周期</a><a href="m03-trampoline.html" style="text-align:right"><span class="dir">下一讲</span>M03 ARM64 指令 Hook 与 Text Shadow</a></div>
 </main>

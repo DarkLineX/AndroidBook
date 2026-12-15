@@ -240,6 +240,60 @@ int main(void) {
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>tracer 一退出，内核会自动把 tracee 摘掉并放行</strong>。也就是说「注入器崩了」往往比「注入器一直挂着」更安全——目标不会被永久钉在 T 状态，<code>TracerPid</code> 自己就归零了。长期挂着附加反而最糟：目标被反复停下，状态和时序全是破绽。</div></aside>
 <p>把「暂停 → 借寄存器 → 写内存 → 拨 PC → 恢复」这条链记住。第 10 章会看到 frida-server 的注入器走的正是这条路，只是把 shellcode 换成一整个 agent；第 11 章把 <code>TracerPid</code>、<code>State=T</code>、匿名可执行段列成六个观测面，逐个对应本章留下的痕迹；第 04 章那套「先基线再差分」的判据，到了这里才有了具体的检测对象。</p>
+
+<h2>深入：一次完整的 ptrace 注入时序</h2>
+<p>前面把 ptrace 拆成了“暂停、读写寄存器、继续”这些原语。把它们串起来，就是一次完整的<strong>远程注入</strong>：注入方不需要把代码写进目标文件，而是借目标进程自己的手、按目标进程自己的权限，去调用一次 <code>mmap</code> 和 <code>dlopen</code>。</p>
+<ol>
+<li><strong>attach</strong>：<code>PTRACE_ATTACH</code> 让目标线程停下，建立观察关系；随后 <code>waitpid</code> 等到它真的停住。</li>
+<li><strong>找入口</strong>：读取目标寄存器（<code>PTRACE_GETREGS</code>），保存现场；找一个必然会被调用的函数地址当“跳板”。</li>
+<li><strong>调 mmap</strong>：把 PC 改成 <code>mmap</code>，参数寄存器填上长度与权限，<code>PTRACE_CONT</code> 让它执行，再读返回值拿到新内存地址。</li>
+<li><strong>写载荷</strong>：<code>PTRACE_POKEDATA</code> 把一小段 shellcode 写进那块内存。</li>
+<li><strong>调 dlopen</strong>：同样改 PC 与参数，让目标自己执行 <code>dlopen("/data/local/tmp/x.so")</code>。</li>
+<li><strong>还原</strong>：写回原始寄存器，<code>PTRACE_DETACH</code> 放手，目标继续跑，像什么都没发生。</li>
+</ol>
+<div class="code">
+<div class="code-title">注入时序的关键调用（示意）</div>
+<pre><code>ptrace(PTRACE_ATTACH, pid, 0, 0);
+waitpid(pid, &amp;status, 0);
+ptrace(PTRACE_GETREGS, pid, 0, &amp;regs);      // 保存现场
+// 改 regs.pc = mmap; 改参数寄存器; PTRACE_SETREGS; PTRACE_CONT
+// 读返回值 -> 得到 remote buffer
+// PTRACE_POKEDATA 写入 shellcode
+// 同样方式调 dlopen(path)
+ptrace(PTRACE_SETREGS, pid, 0, &amp;orig);      // 还原现场
+ptrace(PTRACE_DETACH, pid, 0, 0);</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>注入是否“干净”，看三件事：<strong>现场有没有还原</strong>、<strong>临时内存有没有释放</strong>、<strong>线程有没有停在安全点</strong>。任何一项没做好，目标进程都会在之后某个随机时刻崩掉，而且栈回溯完全对不上。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_ptrace">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">ptrace 注入：attach 之后每一步在做什么</span>
+  </div>
+  <p class="anim-sub">让目标进程“替你”执行 mmap 与 dlopen，最后恢复现场</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_ptrace/f00.png" alt="ptrace 注入：attach 之后每一步在做什么 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>PTRACE_ATTACH 让目标线程停住，ptrace 关系建立</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. PTRACE_ATTACH 让目标线程停住，ptrace 关系建立</button>
+    <button type="button" data-i="1">2. 借目标进程调用 remote mmap，拿到一块可执行内存</button>
+    <button type="button" data-i="2">3. 把一段很小的 shellcode 写进这块内存</button>
+    <button type="button" data-i="3">4. 改目标寄存器：PC 指向 shellcode，参数指向 so 路径</button>
+    <button type="button" data-i="4">5. shellcode 调 dlopen 后返回，恢复现场，PTRACE_DETACH</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ptrace.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["PTRACE_ATTACH 让目标线程停住，ptrace 关系建立", "借目标进程调用 remote mmap，拿到一块可执行内存", "把一段很小的 shellcode 写进这块内存", "改目标寄存器：PC 指向 shellcode，参数指向 so 路径", "shellcode 调 dlopen 后返回，恢复现场，PTRACE_DETACH"]</script>
+
 </article>
 <div class="pager"><a href="06-open.html"><span class="dir">上一讲</span>06 Android linker 启动过程</a><a href="08-fork.html" style="text-align:right"><span class="dir">下一讲</span>08 Android zygisk 原理</a></div>
 </main>

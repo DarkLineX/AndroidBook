@@ -233,6 +233,46 @@ frida -U -p $(pidof com.example.app) -l ping.js</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：断线以后 host <strong>常常不报错</strong>。因为 <code>send</code> 是即发即忘的，消息写进已经关掉的通道就直接丢，没有异常会往回抛；而 hook 本身还挂在目标进程里照常触发。于是你看到的不是“报错”，是“安静”。frida 工具链里最贵的故障，从来都是没有输出的那种——它逼你反过来给每一层都加一条主动心跳，才能把沉默变成可定位的信号。</div></aside>
 <p>“所有消息必经中转、控制面与数据面分开”这条结论，到 LSPosed 部 <strong>L06 Binder、FD 与 linker 账本收口</strong> 会变成同一张账：模块与 framework 之间走的也是 Binder 事务，多出来的 socket 与 FD 同样要被逐项收口；KPM 部 <strong>M02 内核观察面与基础检测处理</strong> 则从内核侧看 netlink / USB / VPN 连接，把“这条通道存在”本身当成一等观测信号，你在用户态怎么过滤 maps 都躲不开。</p>
+
+<h2>深入：Frida server 的 IPC 通道</h2>
+<p>frida-server 跑在设备上，host 通过 adb 端口连过来，两边靠一条<strong>控制通道</strong>通信。host 发指令，server 在目标进程里执行，结果再沿同一条连接回传。</p>
+<p>会话（session）是这条通道上的一个上下文：attach 到目标进程时创建，detach 时销毁。脚本源码通过会话下发，在目标进程的 JS 线程上编译执行；脚本里的 <code>send</code> 与 host 侧的 <code>on('message')</code> 也是走这条通道。</p>
+<div class="tbl"><table>
+<thead><tr><th>对象</th><th>作用</th><th>生命周期</th></tr></thead><tbody>
+<tr><td>连接</td><td>host ↔ server 的传输层</td><td>整个调试期间</td></tr>
+<tr><td>会话</td><td>一次 attach 的上下文</td><td>attach → detach</td></tr>
+<tr><td>脚本</td><td>运行在目标进程的 JS 代码</td><td>load → unload</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>排查“脚本没反应”，先分清是哪一层出了问题：连不上是传输层，attach 失败是会话层，脚本报错才是脚本层。三层分开看，定位会快很多。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_fridaipc">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Frida server IPC：脚本和注入器怎么对话</span>
+  </div>
+  <p class="anim-sub">控制通道 + 会话 + 消息，组成一条双向管道</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_fridaipc/f00.png" alt="Frida server IPC：脚本和注入器怎么对话 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>host 通过 adb 端口连接到设备上的 frida-server</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. host 通过 adb 端口连接到设备上的 frida-server</button>
+    <button type="button" data-i="1">2. attach 到目标进程，创建一个会话</button>
+    <button type="button" data-i="2">3. 把脚本源码下发给目标进程，在 JS 线程上编译执行</button>
+    <button type="button" data-i="3">4. 脚本与 host 之间通过消息通道双向通信</button>
+    <button type="button" data-i="4">5. 会话结束时 detach，释放注入的资源与线程</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_fridaipc.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["host 通过 adb 端口连接到设备上的 frida-server", "attach 到目标进程，创建一个会话", "把脚本源码下发给目标进程，在 JS 线程上编译执行", "脚本与 host 之间通过消息通道双向通信", "会话结束时 detach，释放注入的资源与线程"]</script>
+
 </article>
 <div class="pager"><a href="f03-java.html"><span class="dir">上一讲</span>F03 Frida Java.perform 原理</a><a href="f05-patch.html" style="text-align:right"><span class="dir">下一讲</span>F05 Frida server 与 Android SELinux</a></div>
 </main>

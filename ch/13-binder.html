@@ -232,6 +232,48 @@ adb shell dumpsys activity processes | grep -i target | head -10</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>Binder 是「一次拷贝」而不是「两次拷贝」</strong>。驱动把发起方的数据映射进目标进程的地址空间，目标直接读那片映射，不必再逐字节复制一遍；单次事务约 1MB 的上限也来自这块按进程预分配的缓冲区，不是 Parcel 自己定的。所以 <code>TransactionTooLargeException</code> 的根源是缓冲区不够，把大图拆小永远比「试着压缩一下」更对症。</div></aside>
 <p>这条「App → libbinder → 驱动 → system_server」的路径，第 05 章 AMS 让 zygote fork 进程时走的就是它，第 08 章 <code>magiskd</code> 的 companion 通道也是同一套；第 03 章 TEE 的 attestation 请求同样先经 Binder 落到 keystore；第 04 章那句「四本账必须一致」，到这里才给出了每本账各自的查询接口。第三部会把本章一笔带过的 <code>binder_ref</code> / <code>binder_node</code> 与线程池调度完整展开。</p>
+
+<h2>深入：一次 Binder 调用的数据路径</h2>
+<p>客户端调用 <code>transact</code>，最终落到一次 <code>ioctl</code>。内核按 handle 查表找到目标 <code>binder_node</code> 与对应进程，把参数数据拷贝进目标进程的 <code>mmap</code> 映射区，再唤醒目标进程里等待的 Binder 线程。</p>
+<p>目标处理完把结果写回，客户端从 <code>ioctl</code> 返回继续执行。整个过程里，数据只被拷贝一次——这就是 Binder 常说的“一次拷贝”。</p>
+<div class="tbl"><table>
+<thead><tr><th>步骤</th><th>谁在做</th><th>关键动作</th></tr></thead><tbody>
+<tr><td>transact</td><td>客户端</td><td>发起 ioctl</td></tr>
+<tr><td>查节点</td><td>Binder 驱动</td><td>按 handle 找目标进程</td></tr>
+<tr><td>拷贝数据</td><td>驱动</td><td>写入目标 mmap 区</td></tr>
+<tr><td>唤醒线程</td><td>驱动</td><td>目标线程处理事务</td></tr>
+<tr><td>返回结果</td><td>目标 → 客户端</td><td>写回并唤醒</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>Binder 事务有大小限制（通常约 1MB 的缓冲区）。传大数据时要么分片，要么改用 <code>ashmem</code>/文件描述符传递，直接塞进 transaction 会失败。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_binder_ipc">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Binder 一次调用：参数怎么跨进程传过去</span>
+  </div>
+  <p class="anim-sub">ioctl 进内核 → 找到目标进程 → 拷贝数据 → 唤醒线程</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_binder_ipc/f00.png" alt="Binder 一次调用：参数怎么跨进程传过去 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>客户端通过 ioctl 发起一次 Binder transact</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 客户端通过 ioctl 发起一次 Binder transact</button>
+    <button type="button" data-i="1">2. 内核按 handle 查表，找到目标 binder_node 与进程</button>
+    <button type="button" data-i="2">3. 把参数数据拷贝进目标进程的 mmap 映射区</button>
+    <button type="button" data-i="3">4. 唤醒目标进程里等待的 Binder 线程</button>
+    <button type="button" data-i="4">5. 目标处理完把结果写回，客户端继续执行</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_binder_ipc.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["客户端通过 ioctl 发起一次 Binder transact", "内核按 handle 查表，找到目标 binder_node 与进程", "把参数数据拷贝进目标进程的 mmap 映射区", "唤醒目标进程里等待的 Binder 线程", "目标处理完把结果写回，客户端继续执行"]</script>
+
 </article>
 <div class="pager"><a href="12-java.html"><span class="dir">上一讲</span>12 Android Java Hook 原理</a><a href="14-dex.html" style="text-align:right"><span class="dir">下一讲</span>14 Android dex 详解</a></div>
 </main>

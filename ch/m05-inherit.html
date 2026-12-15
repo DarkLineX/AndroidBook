@@ -234,6 +234,47 @@ cat /proc/demo/hwbp_stats
 </div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：硬件断点最“干净”，却不是最隐蔽。它确实一个字节都不改，CRC 与反汇编比对全过；但 <code>perf_event</code> 会出现在 fdinfo 与 perf 子系统的账本里，调试槽位的占用也能被同级内核读到，上下文切换时写 DBGBVR 的开销还是可测的。<strong>“不改字节”只骗过校验代码，骗不过看账本的人</strong>。</div></aside>
 <p>把三种入口改控制流的方式并排看：Frida 部 F06 讲默认 Hook 时用 trampoline 覆盖入口指令，LSPosed 部 L02 讲 LSPlant 时改写 <code>ArtMethod</code> 的入口与 backup，M05 则把地址交给 CPU 的调试寄存器。手段从“改字节码”一路退到“只改配置”，但三者面对的是同一个工程问题：注册、生效、并发、撤销，四步一步都不能少。</p>
+
+<h2>深入：硬件断点 Hook —— 一个字节都不改</h2>
+<p>Inline Hook 要改指令，就绕不开“代码段只读”和“完整性校验”两件事。硬件断点走的是另一条路：<strong>不改目标代码</strong>，而是让 CPU 在取指到某个地址时主动触发异常，再由内核的异常处理器把控制权转交给我们的回调。</p>
+<p>ARM64 上通过调试寄存器实现：<code>DBGBVR</code> 填目标地址，<code>DBGBCR</code> 设置使能、触发条件与特权级。命中后触发断点异常，处理器根据地址找到对应槽位，调用注册的回调，处理完再恢复执行原指令。</p>
+<div class="tbl"><table>
+<thead><tr><th>对比项</th><th>Inline Hook</th><th>硬件断点 Hook</th></tr></thead><tbody>
+<tr><td>是否修改代码</td><td>是，改写入口指令</td><td>否，代码保持原样</td></tr>
+<tr><td>可 Hook 数量</td><td>几乎不限</td><td>受调试寄存器数量限制（通常 4~8 个）</td></tr>
+<tr><td>性能开销</td><td>每次调用多一次跳转</td><td>仅命中地址时触发异常，开销更高</td></tr>
+<tr><td>抗完整性校验</td><td>较弱，代码段有改动</td><td>较强，代码段无改动</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>硬件断点适合<strong>少量、关键</strong>的 hook 点：比如只盯住一个校验函数的入口。数量一多就会撞上寄存器上限，而且每次命中都要走一次异常，高频函数上会明显拖慢性能。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_hwbp">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">硬件断点：一个字节都不改的 hook</span>
+  </div>
+  <p class="anim-sub">靠 CPU 的调试寄存器触发异常，再转交回调</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_hwbp/f00.png" alt="硬件断点：一个字节都不改的 hook 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>把目标地址写入 DBGBVR，并在 DBGBCR 中使能断点</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 把目标地址写入 DBGBVR，并在 DBGBCR 中使能断点</button>
+    <button type="button" data-i="1">2. CPU 执行到目标地址时命中硬件断点</button>
+    <button type="button" data-i="2">3. 触发断点异常，进入内核异常处理器</button>
+    <button type="button" data-i="3">4. 处理器识别槽位，把控制权转交给模块回调</button>
+    <button type="button" data-i="4">5. 回调处理完，恢复现场继续执行原指令</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_hwbp.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["把目标地址写入 DBGBVR，并在 DBGBCR 中使能断点", "CPU 执行到目标地址时命中硬件断点", "触发断点异常，进入内核异常处理器", "处理器识别槽位，把控制权转交给模块回调", "回调处理完，恢复现场继续执行原指令"]</script>
+
 </article>
 <div class="pager"><a href="m04-cpu.html"><span class="dir">上一讲</span>M04 ARM64 内核单步 Trace</a><a href="m06-inode.html" style="text-align:right"><span class="dir">下一讲</span>M06 SELinux 与 FD 安全扩展</a></div>
 </main>

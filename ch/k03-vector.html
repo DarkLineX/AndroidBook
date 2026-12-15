@@ -298,6 +298,57 @@ gdb -q -batch -ex &#x27;info registers&#x27; -p 1 2&gt;/dev/null | head -5
 <p>第 1 条命令最值得反复敲：<code>/proc/self/syscall</code> 把<strong>当前正在执行的那个系统调用</strong>的号、六个参数寄存器、栈指针与 pc 一口气摊开给你看。它比 strace 更接近现场，因为它读的就是内核替这个进程保存的那份 <code>pt_regs</code>。拿它和 <code>strace</code> 的输出对一遍，号在 x8、参数在 x0 到 x5 这件事就从纸面变成了事实。</p>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>svc 是同步异常，却允许睡眠</strong>。同步与异步说的是异常和指令的关系，能不能睡眠说的是处理路径会不会主动让出 CPU。系统调用走进程上下文，可以走到 <code>schedule()</code>；IRQ 走中断上下文，一步都不能睡。把<strong>同步</strong>和<strong>不可睡眠</strong>绑在一起，是读内核代码时最常见的口误。</div></aside>
 <p>把这条结论带走：<strong>所有打断都会留下一个可改写的 `pt_regs`</strong>。第三部 F07 的 Stalker 与 F06 的默认 Hook，本质都是在用户态复刻这套保存现场、改写、恢复现场；第四部 M04 直接把 <code>MDSCR_EL1.SS</code> 打开做内核单步，M05 的硬件断点与这里的 <code>brk</code> 共用同一条调试异常入口；连 K05 的 kprobe 也是靠插入断点异常才拿到寄存器。想改现场，先找到现场在哪。</p>
+
+<h2>深入：从 svc 到 el1_sync —— 异常向量表怎么分诊</h2>
+<p>ARM64 的异常处理入口由 <code>VBAR_EL1</code> 寄存器指向一张<strong>异常向量表</strong>。表里按“异常来源（当前 EL / 更低 EL）× 异常类型（同步 / IRQ / FIQ / SError）”分成 16 个槽位，每个槽位 128 字节。用户态执行 <code>svc</code> 属于“来自更低 EL 的同步异常”，CPU 会自动跳到对应槽位。</p>
+<p>槽位里通常只放一条跳转，跳到真正的处理函数。处理函数先<strong>保存现场</strong>（通用寄存器、返回地址），再按异常类型分诊：系统调用走 syscall 分发表，缺页走缺页处理，断点走调试处理。处理完用 <code>eret</code> 恢复现场，回到用户态的下一条指令。</p>
+<div class="code">
+<div class="code-title">异常向量表的布局（示意）</div>
+<pre><code>VBAR_EL1 + 0x000  Current EL with SP0:  Sync / IRQ / FIQ / SError
+VBAR_EL1 + 0x200  Current EL with SPx:  Sync / IRQ / FIQ / SError
+VBAR_EL1 + 0x400  Lower EL using AArch64: Sync / IRQ / FIQ / SError
+VBAR_EL1 + 0x600  Lower EL using AArch32: Sync / IRQ / FIQ / SError
+// svc 来自 EL0（AArch64）-> 落在 0x400 的 Sync 槽位</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>步骤</th><th>谁在做</th><th>关键动作</th></tr></thead><tbody>
+<tr><td>1. 陷入</td><td>CPU 硬件</td><td>切 EL、保存 PSTATE、查向量表</td></tr>
+<tr><td>2. 保存现场</td><td>汇编入口</td><td>寄存器入栈，记录返回地址</td></tr>
+<tr><td>3. 分诊</td><td>el1_sync</td><td>读 ESR_EL1 判断异常类型</td></tr>
+<tr><td>4. 处理</td><td>C 处理函数</td><td>系统调用 / 缺页 / 调试</td></tr>
+<tr><td>5. 返回</td><td>eret</td><td>恢复现场，回到 EL0</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>调试内核崩溃时，看到 <code>el1_sync</code> 只是起点——真正的原因藏在 <code>ESR_EL1</code> 与 <code>FAR_EL1</code> 里：前者说明异常类型，后者给出出错地址。学会读这两个寄存器，比死记调用栈更快定位问题。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_arm64exc">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">ARM64 异常向量：svc 之后 CPU 去了哪</span>
+  </div>
+  <p class="anim-sub">从 EL0 陷入 EL1，再 eret 回到用户态</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_arm64exc/f00.png" alt="ARM64 异常向量：svc 之后 CPU 去了哪 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>用户态执行 svc 指令，触发同步异常</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 用户态执行 svc 指令，触发同步异常</button>
+    <button type="button" data-i="1">2. CPU 查 VBAR_EL1 指向的异常向量表</button>
+    <button type="button" data-i="2">3. 把寄存器现场保存到内核栈</button>
+    <button type="button" data-i="3">4. 进入 el1_sync，分诊并执行系统调用处理</button>
+    <button type="button" data-i="4">5. eret 恢复现场，回到 EL0 继续执行</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_arm64exc.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["用户态执行 svc 指令，触发同步异常", "CPU 查 VBAR_EL1 指向的异常向量表", "把寄存器现场保存到内核栈", "进入 el1_sync，分诊并执行系统调用处理", "eret 恢复现场，回到 EL0 继续执行"]</script>
+
 </article>
 <div class="pager"><a href="k02-vma.html"><span class="dir">上一讲</span>K02 Linux 内存管理</a><a href="k04-file.html" style="text-align:right"><span class="dir">下一讲</span>K04 VFS、文件系统与 procfs</a></div>
 </main>

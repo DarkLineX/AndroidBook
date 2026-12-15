@@ -222,6 +222,59 @@ Java.perform(function () {
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>你把 entrypoint 改对了，hook 却可能完全不生效</strong>。因为 JIT 早把这个小方法内联进了调用者——调用者手里抄着一份方法体，根本不会再去查那张表。你编辑的是一张没人再读的表。这也是 Frida 的 <code>implementation</code> 比手写稳的原因：它顺手处理了去优化与类加载时机，而不只是写了一个指针。</div></aside>
 <p>这个「查表 + 跳转」的模型，前面第 09 章的 GOT hook 已经演过一遍，只是表从 <code>.got.plt</code> 换成了 <code>ArtMethod</code>；第 11 章的「调用耗时分布」正是本章桩函数＋蹦床开销的落点；第 14 章拆 dex 时会看到，<code>class_defs</code> 里指向 <code>class_data</code> 的那些方法，最终就是被解析成这里一个个 <code>ArtMethod</code>；第五部 L03 / L07 会把去优化与跨版本布局适配逐行展开。</p>
+
+<h2>深入：ARTMethod —— Java 调用的真正落点</h2>
+<p>Java 层的一次方法调用，在 ART 里最终落到一个叫 <code>ArtMethod</code> 的结构体上。它记录了“这个方法属于哪个类、在 dex 里是第几个、以及<strong>怎么进入它的代码</strong>”。最后这一项是一个入口指针：指向 quick 编译后的机器码，或者指向解释器桥。</p>
+<p>这就解释了为什么 Java Hook 能做得那么“轻”：不需要改字节码，只要把入口指针换掉，调用就会走进你的实现。换之前保存原指针，在自己的实现里调用原方法，就得到了“前后各插一段”的效果。</p>
+<div class="code">
+<div class="code-title">ArtMethod 里与 Hook 相关的字段（示意，字段布局随版本变化）</div>
+<pre><code>struct ArtMethod {
+    GcRoot&lt;mirror::Class&gt; declaring_class_;
+    uint32_t access_flags_;
+    uint32_t dex_method_index_;
+    uint16_t method_index_;
+    void* entry_point_from_quick_compiled_code_;  // 关键：入口
+    // ...
+};</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>字段</th><th>作用</th><th>为什么 Hook 关心它</th></tr></thead><tbody>
+<tr><td>declaring_class_</td><td>方法所属的类</td><td>按类 + 方法名定位目标</td></tr>
+<tr><td>dex_method_index_</td><td>在 dex 中的索引</td><td>版本间校验、反查方法信息</td></tr>
+<tr><td>access_flags_</td><td>public/static/native 等</td><td>判断能否被替换、是否需要特殊处理</td></tr>
+<tr><td>entry_point...</td><td>代码入口</td><td><strong>Hook 真正替换的就是它</strong></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>不同 Android 版本的 <code>ArtMethod</code> 布局会变（尤其 Android 14/16 对 JVMTI 与去优化的调整）。写通用 Hook 时，<strong>不要硬编码字段偏移</strong>，要么按版本查表，要么用运行时探测把偏移量算出来。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_art">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">ARTMethod：一次 Java 调用怎么找到要执行的代码</span>
+  </div>
+  <p class="anim-sub">Java Hook 的落点，就在这个结构体的入口指针上</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_art/f00.png" alt="ARTMethod：一次 Java 调用怎么找到要执行的代码 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>Java 层发起一次 invoke-virtual 调用</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. Java 层发起一次 invoke-virtual 调用</button>
+    <button type="button" data-i="1">2. ART 找到对应的 ArtMethod 结构体</button>
+    <button type="button" data-i="2">3. 读取 entry_point_from_quick_compiled_code 入口指针</button>
+    <button type="button" data-i="3">4. 指针指向 quick 编译代码或解释器桥，开始执行</button>
+    <button type="button" data-i="4">5. Hook 框架替换这个入口指针，调用就被接管</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_art.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["Java 层发起一次 invoke-virtual 调用", "ART 找到对应的 ArtMethod 结构体", "读取 entry_point_from_quick_compiled_code 入口指针", "指针指向 quick 编译代码或解释器桥，开始执行", "Hook 框架替换这个入口指针，调用就被接管"]</script>
+
 </article>
 <div class="pager"><a href="11.html"><span class="dir">上一讲</span>11 Android 注入检测</a><a href="13-binder.html" style="text-align:right"><span class="dir">下一讲</span>13 Android IPC 相关内容</a></div>
 </main>

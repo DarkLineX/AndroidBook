@@ -224,6 +224,46 @@ static void* entry(void* arg) {
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>改得越像系统，越容易被抓</strong>。<code>system_server</code>、<code>JDWP</code>、<code>Signal Catcher</code> 这些名字确实“正规”，但它们本该出现在 system_server 或 ART 的固定线程上；一个 App 进程里突然冒出 <code>JDWP Observer</code>，等于自己举手。正确的目标是“像这个 App 自己会起的名字”——包括前缀、编号习惯、甚至大小写，而不是“像 Android”。改名只是让粗查过不去，线程数量、创建时序、栈大小仍是线索。</div></aside>
 <p>名字只是第一层。LSPosed 部 <strong>L09 侧信道与结构差分检测</strong> 会把线程数、创建时序、栈地址分布一起纳入差分，正好接上本章“改名之后还剩什么”这个问题；KPM 部 <strong>M02 内核观察面与基础检测处理</strong> 则从内核侧直接读 task 结构与调试状态，连 <code>/proc</code> 都不用遍历——你在用户态把 comm 洗得再干净，EL1 看到的仍是原始创建记录。</p>
+
+<h2>深入：线程名为什么是检测点</h2>
+<p>Frida 创建的线程默认带有 <code>gum-js-loop</code>、<code>gmain</code> 这类特征名。检测方只要枚举 <code>/proc/self/task/*/comm</code>，就能把这些名字与已知特征列表比对，一抓一个准。</p>
+<p>线程名本身是弱信号，但枚举成本极低。改名的收益很直接：把特征线程名写成普通名字，就能让这条信号失效。</p>
+<div class="tbl"><table>
+<thead><tr><th>步骤</th><th>操作</th><th>验证方式</th></tr></thead><tbody>
+<tr><td>枚举</td><td>读 /proc/self/task/*/comm</td><td>列出全部线程名</td></tr>
+<tr><td>匹配</td><td>与特征列表比对</td><td>确认命中项</td></tr>
+<tr><td>改名</td><td>写 comm 覆盖原值</td><td>再次枚举确认</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>改名是“减少信号”，不是“消灭信号”。线程名之外，maps、TracerPid 等线索也要一并处理，否则检测方换一条线索照样能发现。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_glibc_thread">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Frida 线程名：为什么要改名</span>
+  </div>
+  <p class="anim-sub">检测方枚举 /proc/self/task/*/comm，特征名一抓一个准</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_glibc_thread/f00.png" alt="Frida 线程名：为什么要改名 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>Frida 创建的线程默认带有 gum-js-loop 等特征名</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. Frida 创建的线程默认带有 gum-js-loop 等特征名</button>
+    <button type="button" data-i="1">2. 检测方枚举 /proc/self/task 下的 comm 文件</button>
+    <button type="button" data-i="2">3. 把线程名与已知特征列表比对</button>
+    <button type="button" data-i="3">4. 把特征线程名改写成普通名字，覆盖原值</button>
+    <button type="button" data-i="4">5. 再次枚举确认已经没有特征线程名</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_glibc_thread.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["Frida 创建的线程默认带有 gum-js-loop 等特征名", "检测方枚举 /proc/self/task 下的 comm 文件", "把线程名与已知特征列表比对", "把特征线程名改写成普通名字，覆盖原值", "再次枚举确认已经没有特征线程名"]</script>
+
 </article>
 <div class="pager"><a href="f07-follow.html"><span class="dir">上一讲</span>F07 Frida Stalker 原理与修复</a><a href="f09-relocation.html" style="text-align:right"><span class="dir">下一讲</span>F09 Frida 自定义 linker</a></div>
 </main>

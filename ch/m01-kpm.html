@@ -242,6 +242,53 @@ cat /proc/vmallocinfo | grep -c demo
 <p>把这段脚本存成 <code>check_m01.sh</code>，每次改 loader 都跑一遍。真正的判据不是“能装上”，而是<strong>装—卸循环跑十次之后，`/proc/vmallocinfo` 与基线完全一致</strong>；只要有一次计数漂移，就说明某条异常路径上少了一次注销。</p>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：卸载比装载危险得多。装载失败只是回滚，卸载时若有一个 CPU 还停在 trampoline 里，<code>vfree</code> 之后那次取指就会跳进已回收的页——崩的是整个内核，不是你的模块。所以“倒序注销”不是代码整洁问题，而是唯一能让所有在途执行流先落地的顺序。</div></aside>
 <p>这套“登记表 + 倒序注销”的思路并不只属于内核：Frida 部 F04 讲 server 里 Device / Session / Script 三层对象树时，Session 没 detach 就一直占着目标进程；LSPosed 部 L06 讲 Binder、FD 与 linker 账本收口时，要求每项注册都有对应的注销。对象从 Session 换成 timer、从 Script 换成 perf event，账本的形状一模一样。</p>
+
+<h2>深入：一个 .kpm 从文件到生效的完整生命周期</h2>
+<p>KPM 不是标准的内核模块：它不进 <code>/proc/modules</code>，也不走 <code>insmod</code> 的加载路径。它由用户态 loader 读进内存，再通过内核预留的通道交给内核侧完成装载。整个过程可以拆成五步。</p>
+<ol>
+<li><strong>读文件</strong>：loader 从模块目录读取 <code>.kpm</code>，先做基本校验（魔数、版本）。</li>
+<li><strong>分配内存</strong>：在内核地址空间分配一块内存，把模块各段拷进去。</li>
+<li><strong>符号重定位</strong>：模块里引用的内核函数（如 <code>prepare_creds</code>）在文件里只是占位符，此时要逐个填上真实地址。</li>
+<li><strong>调 init</strong>：执行模块的初始化函数，注册 hook、supercall 处理器等。</li>
+<li><strong>进入工作态</strong>：此后模块常驻内核内存，等待被调用；卸载时执行 exit 并释放内存。</li>
+</ol>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>失败表现</th><th>常见原因</th></tr></thead><tbody>
+<tr><td>校验</td><td>loader 直接报错</td><td>版本不匹配、文件损坏</td></tr>
+<tr><td>重定位</td><td>模块加载失败或崩溃</td><td>符号名对不上、内核版本差异</td></tr>
+<tr><td>init</td><td>系统不稳定或重启</td><td>hook 点选错、现场保存不全</td></tr>
+<tr><td>运行期</td><td>随机崩溃</td><td>并发访问未加锁、内存越界</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>KPM 的调试比用户态难得多：内核里没有 <code>printf</code> 给你随便打，崩溃往往只留下一个地址。实践顺序是<strong>先保证加载与卸载干净，再逐步加 hook</strong>，每一步都确认系统能稳定跑一段时间。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_kpm">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">KPM 模块的一生：从 .kpm 文件到 hook 生效</span>
+  </div>
+  <p class="anim-sub">装载、重定位、初始化，每一步都可能失败</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_kpm/f00.png" alt="KPM 模块的一生：从 .kpm 文件到 hook 生效 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>用户态 loader 读取 .kpm 文件</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 用户态 loader 读取 .kpm 文件</button>
+    <button type="button" data-i="1">2. 校验模块头、段表与内核版本是否匹配</button>
+    <button type="button" data-i="2">3. 在内核地址空间分配内存并拷贝各段</button>
+    <button type="button" data-i="3">4. 对未解析符号逐个填入内核函数真实地址</button>
+    <button type="button" data-i="4">5. 调用 kpm_init，注册 hook，模块开始工作</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kpm.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["用户态 loader 读取 .kpm 文件", "校验模块头、段表与内核版本是否匹配", "在内核地址空间分配内存并拷贝各段", "对未解析符号逐个填入内核函数真实地址", "调用 kpm_init，注册 hook，模块开始工作"]</script>
+
 </article>
 <div class="pager"><a href="f11-maps.html"><span class="dir">上一讲</span>F11 当前工程隐藏与兼容处理总表</a><a href="m02-maps.html" style="text-align:right"><span class="dir">下一讲</span>M02 内核观察面与基础检测处理</a></div>
 </main>

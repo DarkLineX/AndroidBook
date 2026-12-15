@@ -216,6 +216,47 @@ Log.d(&quot;probe&quot;, &quot;host=&quot; + XposedHelpers.findClass(&quot;com.t
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>模块类对宿主&#x27;不可见&#x27;，是框架刻意保留的隔离，不是没接好线</strong>。一旦为了图方便把模块 dex 直接插进宿主的 <code>dexElements</code>，宿主就能 <code>Class.forName</code> 到模块类，检测方也能——枚举加载器数量与 <code>dexElements</code> 长度时，这条捷径会立刻变成一个 +1 的结构差分。方便与隐蔽在这里是严格反比。</div></aside>
 <p>把这条链与第三部 F09 的 Frida 自定义 linker 对读，会看到同一套&#x27;自己造加载器、自己维护账本&#x27;的做法搬到了 native 层：Java 侧是 <code>dexElements</code>，so 侧是 <code>solist</code>。第二部 K04 讲 fd、inode 与 VMA 时那段&#x27;映射有没有 back-file&#x27;，正好判了 file-backed 与匿名 dex 的生死。训练营 T01 做自写靶场 App 时，第一道检测写成&#x27;枚举 ClassLoader 并核对来源路径&#x27;，用的就是本章这张表。</p>
+
+<h2>深入：ClassLoader 如何把一个类从 APK 里变出来</h2>
+<p>模块代码要能跑，前提是它的类能被加载。Android 里的 <code>PathClassLoader</code> 指向一个 APK 或 DEX 路径，加载类时按“找文件 → 解析 dex → 定位类定义 → 校验链接 → 返回 Class”的顺序走。</p>
+<p>LSPosed 给模块准备 ClassLoader 时，核心就是把这个路径指对、把父加载器接好。父加载器决定了“能看到哪些系统类”，路径决定了“能看到哪些模块自己的类”。两者任何一个不对，模块都会在 <code>ClassNotFoundException</code> 上翻车。</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>做什么</th><th>出错时的表现</th></tr></thead><tbody>
+<tr><td>打开 DexFile</td><td>解析 dex 头与索引表</td><td>文件损坏、格式不支持</td></tr>
+<tr><td>查 class_def</td><td>按类名定位定义</td><td>ClassNotFoundException</td></tr>
+<tr><td>校验与链接</td><td>验证字节码、准备 ArtMethod</td><td>VerifyError</td></tr>
+<tr><td>初始化</td><td>执行 static 块</td><td>ExceptionInInitializerError</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>排查“模块类加载失败”，先确认三件事：<strong>ClassLoader 的路径对不对</strong>、<strong>父加载器是不是系统 ClassLoader</strong>、<strong>目标类是否真的在这个 dex 里</strong>。很多问题出在“以为加载了，其实加载的是另一个 dex”。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_classloader">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">ClassLoader：一个类是怎么被加载进来的</span>
+  </div>
+  <p class="anim-sub">从 APK 里的 classes.dex 到内存里的 Class 对象</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_classloader/f00.png" alt="ClassLoader：一个类是怎么被加载进来的 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>PathClassLoader 指向 APK 或 DEX 文件路径</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. PathClassLoader 指向 APK 或 DEX 文件路径</button>
+    <button type="button" data-i="1">2. 打开 DexFile，解析 dex 头与各类索引表</button>
+    <button type="button" data-i="2">3. 按类名在 class_def 表中定位类定义</button>
+    <button type="button" data-i="3">4. 校验字节码并链接，准备对应的 ArtMethod</button>
+    <button type="button" data-i="4">5. 返回 Class 对象，类正式进入运行时</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_classloader.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["PathClassLoader 指向 APK 或 DEX 文件路径", "打开 DexFile，解析 dex 头与各类索引表", "按类名在 class_def 表中定位类定义", "校验字节码并链接，准备对应的 ArtMethod", "返回 Class 对象，类正式进入运行时"]</script>
+
 </article>
 <div class="pager"><a href="l03-hookitem.html"><span class="dir">上一讲</span>L03 多模块回调与去优化</a><a href="l05-native.html" style="text-align:right"><span class="dir">下一讲</span>L05 标识泛化与字符串源头治理</a></div>
 </main>

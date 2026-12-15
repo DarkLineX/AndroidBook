@@ -230,6 +230,46 @@ void* tls = __get_tls();
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>摘链表比留着更危险</strong>。把节点从 pthread_internal_t 全局链表里摘掉，/proc 视角立刻干净，可 bionic 的 join、退出清理、线程池统计仍会沿这条链表走。一旦有别的线程正在遍历，你改的不是“一份数据”，而是别人脚下的一块地板。崩溃往往发生在几分钟后、一个完全无关的 pthread_join 里，看上去像玄学——所以备份、择时、事后校验这三步一步都省不得。</div></aside>
 <p>“结构自洽比字段好看更重要”这条结论，直接通向 LSPosed 部 <strong>L09 侧信道与结构差分检测</strong>：那里不讲单个特征，把线程数、创建时序、栈地址分布直接做成差分；KPM 部 <strong>M02 内核观察面与基础检测处理</strong> 则从内核读 task 结构，连用户态那条被你洗过的链表都不必信——你在 EL0 洗得再干净，EL1 看到的是另一份原始数据。</p>
+
+<h2>深入：结构体偏移怎么跨版本适配</h2>
+<p>bionic 的线程结构体在不同 Android 版本里字段布局会变，写死偏移很容易在升级后失效。稳妥的做法是<strong>用特征字段反推偏移</strong>：先拿到线程指针，在结构体内找 tid、栈地址这类可辨识的值，反推出字段位置，再与 <code>/proc/self/task</code> 的数据对照校验。</p>
+<div class="tbl"><table>
+<thead><tr><th>步骤</th><th>做什么</th><th>校验点</th></tr></thead><tbody>
+<tr><td>取指针</td><td>pthread_self</td><td>地址非空</td></tr>
+<tr><td>找特征</td><td>扫描 tid、栈地址</td><td>值合理</td></tr>
+<tr><td>反推偏移</td><td>定位字段位置</td><td>与 /proc 对照</td></tr>
+<tr><td>使用</td><td>读写目标字段</td><td>结果一致</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>特征扫描比硬编码偏移多花一点启动时间，但换版本时不用重新找偏移。工程上这笔账通常划算。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_bionic_thread">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">bionic 线程结构体：字段偏移怎么定</span>
+  </div>
+  <p class="anim-sub">不同 Android 版本结构体不同，靠特征字段与偏移探测来适配</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_bionic_thread/f00.png" alt="bionic 线程结构体：字段偏移怎么定 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>pthread_self 返回当前线程结构体的地址</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. pthread_self 返回当前线程结构体的地址</button>
+    <button type="button" data-i="1">2. 在结构体内寻找 tid、栈地址等可辨识的特征字段</button>
+    <button type="button" data-i="2">3. 用已知值反推出字段在结构体中的偏移</button>
+    <button type="button" data-i="3">4. 与 /proc/self/task 下的实际数据对照校验</button>
+    <button type="button" data-i="4">5. 确认偏移后，读写目标字段完成适配</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_bionic_thread.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["pthread_self 返回当前线程结构体的地址", "在结构体内寻找 tid、栈地址等可辨识的特征字段", "用已知值反推出字段在结构体中的偏移", "与 /proc/self/task 下的实际数据对照校验", "确认偏移后，读写目标字段完成适配"]</script>
+
 </article>
 <div class="pager"><a href="f09-relocation.html"><span class="dir">上一讲</span>F09 Frida 自定义 linker</a><a href="f11-maps.html" style="text-align:right"><span class="dir">下一讲</span>F11 当前工程隐藏与兼容处理总表</a></div>
 </main>

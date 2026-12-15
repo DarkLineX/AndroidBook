@@ -218,6 +218,48 @@ void* base = mmap(NULL, hi - lo, PROT_READ | PROT_WRITE,
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>越“安静”的加载方式，越要求你把 linker 几十年的脏活全干一遍</strong>。绕开账本省下的那一行 maps，换来的是“任何一项漏了就随机崩”。而 <code>memfd + dlopen</code> 看着像折中，其实三份账一份没少，只是路径变成 <code>/memfd:name</code>——半吊子方案反而最显眼：既留了 solist 节点，又多了一个一眼可疑的 memfd 路径。</div></aside>
 <p>“自己管资源表、倒序回收”这套纪律，在 KPM 部 <strong>M01 KPM 模块设计、装载与生命周期</strong> 里几乎逐字重现：KPM 同样自带 loader、自己解决符号与重定位，也要求用资源登记表逐项注销，否则卸载之后崩溃最难定位；LSPosed 部 <strong>L06 Binder、FD 与 linker 账本收口</strong> 则从另一侧收口，把“账本里不该多出来的节点”当成必须抹平的痕迹，与本章的“根本不进账本”正好是一体两面。</p>
+
+<h2>深入：重定位的五个动作</h2>
+<p>自定义 linker 的核心工作就是重定位：读 ELF 建立映射 → 递归加载依赖 → 查符号 → 算运行时地址（基址 + 偏移）→ 写回 GOT 或重定位表。</p>
+<p>把这几步拆开看，每一步都有对应的数据结构：程序头、依赖表、符号表、重定位表。理解了这些结构，linker 就不再神秘。</p>
+<div class="tbl"><table>
+<thead><tr><th>动作</th><th>涉及结构</th><th>常见问题</th></tr></thead><tbody>
+<tr><td>加载映射</td><td>ELF 头、程序头</td><td>段权限不对</td></tr>
+<tr><td>解析依赖</td><td>依赖表</td><td>循环依赖</td></tr>
+<tr><td>查符号</td><td>符号表</td><td>符号未定义</td></tr>
+<tr><td>算地址</td><td>基址 + 偏移</td><td>基址算错</td></tr>
+<tr><td>回填</td><td>GOT / 重定位表</td><td>页保护未改可写</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>回填 GOT 前要确认目标页可写，否则会触发段错误。很多“linker 崩溃”的根因就是忘了改页保护。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_relocation">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">自定义 linker：符号重定位怎么走</span>
+  </div>
+  <p class="anim-sub">解析依赖 → 找符号 → 计算地址 → 回填 GOT</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_relocation/f00.png" alt="自定义 linker：符号重定位怎么走 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>读取 ELF 头与程序头，把模块映射进内存</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 读取 ELF 头与程序头，把模块映射进内存</button>
+    <button type="button" data-i="1">2. 递归加载它依赖的共享库</button>
+    <button type="button" data-i="2">3. 在自身与依赖的符号表里查找目标符号</button>
+    <button type="button" data-i="3">4. 用模块基址加上符号偏移，算出运行时地址</button>
+    <button type="button" data-i="4">5. 把算出的地址写回 GOT 或重定位表</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_relocation.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["读取 ELF 头与程序头，把模块映射进内存", "递归加载它依赖的共享库", "在自身与依赖的符号表里查找目标符号", "用模块基址加上符号偏移，算出运行时地址", "把算出的地址写回 GOT 或重定位表"]</script>
+
 </article>
 <div class="pager"><a href="f08-glib.html"><span class="dir">上一讲</span>F08 Frida 线程名称处理</a><a href="f10-bionic.html" style="text-align:right"><span class="dir">下一讲</span>F10 Frida 线程结构体处理</a></div>
 </main>

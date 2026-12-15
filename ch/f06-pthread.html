@@ -221,6 +221,47 @@ adb shell &#x27;cat /proc/$(pidof com.example.app)/maps&#x27; | grep &#x27;r-xp&
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>你写得越少，这些痕迹越显眼</strong>。因为它们与脚本复杂度无关，是 agent 的固定开销；一个三百行的复杂 hook 和一句 <code>console.log</code> 留下的基础设施一模一样。于是“把脚本写得干净”对隐藏毫无帮助，甚至更糟——检测方看到满地脚印却抓不到任何业务 hook，反而更容易断定“这是有人在探路”。真正该动的是“加载了什么”，不是“写了什么”。</div></aside>
 <p>把“能力即痕迹”这张表带过去：KPM 部 <strong>M02 内核观察面与基础检测处理</strong> 会把线程数、maps 匿名段、FD 高水位全部列成只读观测面，逐项给出异常表现；LSPosed 部 <strong>L09 侧信道与结构差分检测</strong> 更进一步，直接把结论写成“不看有没有特征，看结构是否合理”——那正是本章这笔固定开销无处可藏的根本原因。</p>
+
+<h2>深入：Interceptor 的 trampoline 机制</h2>
+<p>Frida 的 <code>Interceptor.attach</code> 在内存里改指令：把目标函数入口改写为一条跳转，指向分配好的 trampoline；原来的入口指令被搬到 trampoline 里保存。</p>
+<p>调用发生时，先进入 JS 侧的 <code>onEnter</code>；它返回后，经 trampoline 执行原函数代码；原函数返回时执行 <code>onLeave</code>，这时还能修改返回值。整个流程不需要重新编译目标，也不需要它的源码。</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>做什么</th><th>可干预的点</th></tr></thead><tbody>
+<tr><td>attach</td><td>改写入口、分配 trampoline</td><td>选择 hook 时机</td></tr>
+<tr><td>onEnter</td><td>调用前执行</td><td>改参数、记录调用</td></tr>
+<tr><td>原函数</td><td>经 trampoline 执行</td><td>—</td></tr>
+<tr><td>onLeave</td><td>返回前执行</td><td>改返回值</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>trampoline 需要可执行内存。Android 上内存权限管得严，分配失败会表现为 attach 直接失败——先确认目标进程的内存布局与权限。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_fridahook">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Frida 默认 Hook：Interceptor 是怎么改代码的</span>
+  </div>
+  <p class="anim-sub">改写入口指令跳到 trampoline，再跳回原函数</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_fridahook/f00.png" alt="Frida 默认 Hook：Interceptor 是怎么改代码的 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>拿到目标函数的入口地址</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 拿到目标函数的入口地址</button>
+    <button type="button" data-i="1">2. 把入口指令改写为跳转，指向分配好的 trampoline</button>
+    <button type="button" data-i="2">3. 调用发生时先进入 JS 侧的 onEnter 回调</button>
+    <button type="button" data-i="3">4. onEnter 返回后，经 trampoline 执行原始函数代码</button>
+    <button type="button" data-i="4">5. 原函数返回时执行 onLeave，可修改返回值</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_fridahook.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["拿到目标函数的入口地址", "把入口指令改写为跳转，指向分配好的 trampoline", "调用发生时先进入 JS 侧的 onEnter 回调", "onEnter 返回后，经 trampoline 执行原始函数代码", "原函数返回时执行 onLeave，可修改返回值"]</script>
+
 </article>
 <div class="pager"><a href="f05-patch.html"><span class="dir">上一讲</span>F05 Frida server 与 Android SELinux</a><a href="f07-follow.html" style="text-align:right"><span class="dir">下一讲</span>F07 Frida Stalker 原理与修复</a></div>
 </main>

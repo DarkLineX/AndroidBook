@@ -230,6 +230,46 @@ taskset -p $$
 <p>判定标准都写在注释里，这里再收一句：<code>strace</code> 成功的关键证据是 <strong>同一个 pid 在 clone 与 execve 两行里连续出现</strong>——它证明 execve 没有换 pid。而 <code>nr_switches</code> 不涨不一定是错，可能只是这个 shell 一直独占 CPU。别把<strong>没观察到</strong>当成<strong>不存在</strong>，这是 /proc 类观测最常见的误判。</p>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>fork 返回的不是两个进程，而是同一个函数被两个任务各执行了一遍</strong>。子进程从来没执行过 <code>fork()</code> 之前的代码，它一出生就站在 <code>if (pid == 0)</code> 那一行，手里攥着父进程全套寄存器的副本——包括那句刚被改成 0 的 <code>x0</code>。所谓创建进程，本质是复制一份现场再改一个寄存器。</div></aside>
 <p>把这条结论记牢：<strong>pid 会变、mm 会换、cred 能被替换，但 runqueue 与 clone flags 决定谁看得见谁</strong>。第三部 F01 讲 Zygote 门控时会直接借用这套 fork 模型，解释为什么注入必须卡在 fork 之前；第四部 M02 遍历进程做观察面收口，走的就是 <code>for_each_process</code> 那条 <code>tasks</code> 链表；第五部 L09 用线程数与 Tgid 做结构差分，追的也是这里说的编号错位。</p>
+
+<h2>深入：fork 的写时复制</h2>
+<p><code>fork</code> 创建子进程时，并不会把父进程的内存整块拷一遍。内核做的是<strong>复制页表</strong>，把父子共享的物理页标记为只读，并打上写时复制（COW）标记。这样 fork 本身很快，内存占用也不翻倍。</p>
+<p>直到某一方尝试写入某一页，才会触发缺页异常；内核这时才真正复制那一页，把写操作落到新页上。所以“fork 之后子进程改了变量、父进程不受影响”，本质上是写的时候才分开的。</p>
+<div class="tbl"><table>
+<thead><tr><th>时刻</th><th>物理页状态</th><th>发生了什么</th></tr></thead><tbody>
+<tr><td>fork 之后</td><td>父子共享、只读</td><td>只复制页表</td></tr>
+<tr><td>一方写入</td><td>触发缺页</td><td>复制该页，改为可写</td></tr>
+<tr><td>此后</td><td>各自独立</td><td>互不影响</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>zygote 预加载大量 framework 类后 fork 出 App，靠的就是 COW：共享的只读页不复制，只有真正被写的页才分离。这是 Android 启动速度的关键设计之一。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_fork">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">fork：为什么子进程是父进程的复制品</span>
+  </div>
+  <p class="anim-sub">页表复制 + 写时复制，子进程一开始和父进程共享物理页</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_fork/f00.png" alt="fork：为什么子进程是父进程的复制品 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>父进程调用 fork，请求创建一个子进程</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 父进程调用 fork，请求创建一个子进程</button>
+    <button type="button" data-i="1">2. 内核为子进程复制一份与父进程相同的页表</button>
+    <button type="button" data-i="2">3. 共享的物理页被标记为只读，并打上写时复制标记</button>
+    <button type="button" data-i="3">4. 任一方尝试写入时触发缺页，内核复制这一页</button>
+    <button type="button" data-i="4">5. 此后两个进程拥有各自独立的地址空间</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_fork.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["父进程调用 fork，请求创建一个子进程", "内核为子进程复制一份与父进程相同的页表", "共享的物理页被标记为只读，并打上写时复制标记", "任一方尝试写入时触发缺页，内核复制这一页", "此后两个进程拥有各自独立的地址空间"]</script>
+
 </article>
 <div class="pager"><a href="16.html"><span class="dir">上一讲</span>16 基础 hook 脚本、检测与算法分析</a><a href="k02-vma.html" style="text-align:right"><span class="dir">下一讲</span>K02 Linux 内存管理</a></div>
 </main>

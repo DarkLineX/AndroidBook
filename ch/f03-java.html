@@ -257,6 +257,47 @@ Java.perform(function () {
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<code>AttachCurrentThread</code> 给 JS 线程发的是一张“临时身份证”，它附带的 ClassLoader 是<strong>系统默认</strong>那个，不是 App 的 PathClassLoader。于是插件化场景里 <code>Java.use</code> 常常“找到了类”——名字一模一样、wrapper 也建好了、ArtMethod 也改了，只是改的是另一个加载器里那份从没被调用过的副本。这类失败不抛异常、不崩溃、不写日志，比直接报错难查十倍。</div></aside>
 <p>“先等 VM、再枚举加载器、最后才动 ArtMethod”这个顺序，在 LSPosed 部 <strong>L02 LSPlant Java Hook 原理</strong> 与 <strong>L04 模块 ClassLoader 与 DEX 生命周期</strong> 里会被原样复用：LSPlant 同样要先拿到正确的 ClassLoader 才能改 ArtMethod，L04 则把“模块 DEX 归哪个加载器管”做成了显式生命周期；KPM 部 <strong>M02 内核观察面与基础检测处理</strong> 观察 maps 时，也会把多出来的 DEX 映射当作 ClassLoader 数量的旁证，从 EL1 侧把这个结论再验一遍。</p>
+
+<h2>深入：Java.perform 的等待时机</h2>
+<p><code>Java.perform(fn)</code> 的回调不会立刻执行。它要等两件事：<strong>ART 运行时就绪</strong>，以及<strong>类加载器可用</strong>。在这之前调用 <code>Java.use</code> 之类的接口，拿不到类，脚本会直接报错。</p>
+<p>Frida 的做法是把回调挂到 Java 线程的待执行队列上：等 Java 线程开始处理消息、运行时已经初始化完成，再取出回调执行。这就是为什么脚本里写在 <code>Java.perform</code> 内的代码，总是“稍后才跑”。</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>状态</th><th>能否操作 Java 对象</th></tr></thead><tbody>
+<tr><td>脚本刚加载</td><td>native 层已初始化</td><td>不能</td></tr>
+<tr><td>Java.perform 已调用</td><td>回调在队列中等待</td><td>不能</td></tr>
+<tr><td>ART 就绪、类加载器可用</td><td>Java 线程开始调度</td><td>可以</td></tr>
+<tr><td>回调执行</td><td>在 Java 线程上运行</td><td>可以，可挂 hook</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>在 <code>Java.perform</code> 之外调用 Java 相关接口，会得到“Java 还没就绪”一类的错误。把 Java 层的操作统一放进回调里，是最稳的写法。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_fridajava">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Java.perform：为什么要在类加载之后才执行</span>
+  </div>
+  <p class="anim-sub">等 ART 起来、等目标类加载，再挂 Java 层 hook</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_fridajava/f00.png" alt="Java.perform：为什么要在类加载之后才执行 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>脚本被加载，native 层的初始化先执行</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 脚本被加载，native 层的初始化先执行</button>
+    <button type="button" data-i="1">2. 此时 ART 运行时还没完全就绪，不能直接操作 Java 对象</button>
+    <button type="button" data-i="2">3. Java.perform 把回调挂到 Java 线程的待执行队列上</button>
+    <button type="button" data-i="3">4. 等待类加载器就绪，目标类已经可以被查找</button>
+    <button type="button" data-i="4">5. 在 Java 线程上执行回调，挂上 Java 层 hook</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_fridajava.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["脚本被加载，native 层的初始化先执行", "此时 ART 运行时还没完全就绪，不能直接操作 Java 对象", "Java.perform 把回调挂到 Java 线程的待执行队列上", "等待类加载器就绪，目标类已经可以被查找", "在 Java 线程上执行回调，挂上 Java 层 hook"]</script>
+
 </article>
 <div class="pager"><a href="f02-gumjs.html"><span class="dir">上一讲</span>F02 Frida 第一个脚本运行时机</a><a href="f04-webservice.html" style="text-align:right"><span class="dir">下一讲</span>F04 Frida server IPC 逻辑</a></div>
 </main>

@@ -230,6 +230,47 @@ adb shell &#x27;dmesg | grep -i avc | tail -n 20&#x27;</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：把 sepolicy 放宽反而<strong>更容易被看见</strong>。规则一改，<code>/sys/fs/selinux</code> 的 policy 版本号、avc 日志的有无、<code>getenforce</code> 的状态全都会变；而原本“被拒绝”这件事是安静的。检测方甚至不需要知道你做了什么，只要发现“一个本该被拒的动作居然成功了”，就足以判定环境被改过。所以低痕迹路线不是把门撬开，是换一条根本不经过这道门的路径。</div></aside>
 <p>“换路径而不是改判定”这个取舍，在 KPM 部 <strong>M06 SELinux 与 FD 安全扩展</strong> 会正面展开：那里给出 avc_denied 放行与“换身份干活”两条实现路线，并逐项讨论 f_security、inode/file/socket SID 与 SO_PEERSEC 的长度 ABI 陷阱；LSPosed 部 <strong>L08 Android 14 / 16 分层适配</strong> 也会撞上同一堵墙——SELinux 规则随版本收紧，同一份注入代码在新系统上要先过域这一关，旧版本能跑不代表新版本能跑。</p>
+
+<h2>深入：avc denied 日志怎么读</h2>
+<p>SELinux 拒绝一次访问时，会在审计日志里留下一条 <code>avc: denied</code>。这条日志信息量很大：<strong>谁</strong>（scontext）、<strong>对谁</strong>（tcontext）、<strong>做什么</strong>（tclass + perm），全都写清楚了。</p>
+<p>拿到日志后要判断的是：这是策略里缺一条规则，还是这次访问本来就该被拒绝？前者需要补规则或调整上下文，后者说明路径选错了，得换一条允许的路径。</p>
+<div class="tbl"><table>
+<thead><tr><th>字段</th><th>含义</th><th>怎么用</th></tr></thead><tbody>
+<tr><td>scontext</td><td>发起方的安全上下文</td><td>确认是哪个域</td></tr>
+<tr><td>tcontext</td><td>目标的安全上下文</td><td>确认被访问的对象类型</td></tr>
+<tr><td>tclass</td><td>对象类别（file、process…）</td><td>判断访问的是哪类资源</td></tr>
+<tr><td>perm</td><td>被拒绝的具体权限</td><td>决定补哪条 allow 规则</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>不要看到 denied 就急着加 <code>allow</code>。先确认<strong>这次访问是不是必要的</strong>：如果是路径选错了，换路径比放宽策略更稳，也不会引入新的攻击面。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_fridaselinux">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Frida 与 SELinux：avc denied 之后怎么办</span>
+  </div>
+  <p class="anim-sub">先看拒绝日志定位被拦的动作，再决定是补规则还是换路径</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_fridaselinux/f00.png" alt="Frida 与 SELinux：avc denied 之后怎么办 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>进程在某个上下文中执行了策略不允许的操作</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 进程在某个上下文中执行了策略不允许的操作</button>
+    <button type="button" data-i="1">2. 内核在审计日志里记下一条 avc denied</button>
+    <button type="button" data-i="2">3. 读取日志中的源上下文、目标上下文、类别与权限</button>
+    <button type="button" data-i="3">4. 判断是策略缺失还是确实越权</button>
+    <button type="button" data-i="4">5. 选择补规则、切换上下文或调整访问路径</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_fridaselinux.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["进程在某个上下文中执行了策略不允许的操作", "内核在审计日志里记下一条 avc denied", "读取日志中的源上下文、目标上下文、类别与权限", "判断是策略缺失还是确实越权", "选择补规则、切换上下文或调整访问路径"]</script>
+
 </article>
 <div class="pager"><a href="f04-webservice.html"><span class="dir">上一讲</span>F04 Frida server IPC 逻辑</a><a href="f06-pthread.html" style="text-align:right"><span class="dir">下一讲</span>F06 Frida 默认 Hook</a></div>
 </main>

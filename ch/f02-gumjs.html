@@ -214,6 +214,46 @@ cat timing.log</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<code>Java.perform</code> 这个名字像是“立刻执行”，实现却是“先排队、等通知”。所以 perform 外面的 <code>console.log</code> 几乎总是比里面的代码先打印——不是执行乱序，是两者根本不在同一个时间点上。真想立刻执行要用 <code>Java.performNow(fn)</code>，代价是 VM 没就绪就直接抛异常。同理，<code>Interceptor.attach</code> 同步生效、它的回调异步投递，这两件事被混为一谈，是新手排查时最常见的自欺。</div></aside>
 <p>“编译 → 顶层注册 → 消息循环 → 异步投递”这条链，在 LSPosed 部 <strong>L03 多模块回调与去优化</strong> 会原样复用：多个模块的回调同样排在同一条队列里，谁先注册、谁被去优化，决定的是同一类时序问题；KPM 部 <strong>M04 ARM64 内核单步 Trace</strong> 则是这条链的极简版——单步异常一来就投递事件，连 JS 主循环都省了，但“观测比被观测晚一拍”这个代价依然存在。</p>
+
+<h2>深入：GumJS 的事件循环与 setImmediate</h2>
+<p>Frida 的 GumJS 脚本跑在一个独立的 JS 线程上，用 QuickJS 或 V8 执行。脚本里的 <code>setImmediate</code> 并不会立刻执行回调，而是把回调<strong>放进待执行队列</strong>，等当前这段同步代码跑完、事件循环回到调度点时再取出来执行。</p>
+<p>这解释了一个常见困惑：为什么在 hook 回调里调 <code>setImmediate</code>，回调总是在“下一拍”才跑。因为 hook 回调本身就在 JS 线程上执行，它没让出之前，事件循环没有机会取下一个任务。</p>
+<div class="tbl"><table>
+<thead><tr><th>写法</th><th>执行时机</th><th>注意</th></tr></thead><tbody>
+<tr><td>直接调用</td><td>立刻，在当前调用栈内</td><td>可能重入、可能阻塞 hook</td></tr>
+<tr><td>setImmediate</td><td>当前脚本让出后</td><td>不是“立刻”，是“下一拍”</td></tr>
+<tr><td>setTimeout</td><td>指定延时后</td><td>受事件循环负载影响</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>hook 回调里做重活会拖慢目标线程，甚至引发 ANR。把耗时逻辑丢给 <code>setImmediate</code> 或独立线程，是保证目标流畅的常用手法。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_gumjs">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">GumJS 脚本时序：setImmediate 为什么总在下一拍</span>
+  </div>
+  <p class="anim-sub">脚本运行在独立线程，回调进入队列，由事件循环调度</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_gumjs/f00.png" alt="GumJS 脚本时序：setImmediate 为什么总在下一拍 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>脚本被加载并编译进 QuickJS 运行时</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 脚本被加载并编译进 QuickJS 运行时</button>
+    <button type="button" data-i="1">2. 顶层同步代码先执行完</button>
+    <button type="button" data-i="2">3. setImmediate 把回调放入待执行队列，而不是立即调用</button>
+    <button type="button" data-i="3">4. 事件循环在当前脚本让出后取出下一个任务</button>
+    <button type="button" data-i="4">5. 回调在 JS 线程上执行，再回到事件循环</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_gumjs.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["脚本被加载并编译进 QuickJS 运行时", "顶层同步代码先执行完", "setImmediate 把回调放入待执行队列，而不是立即调用", "事件循环在当前脚本让出后取出下一个任务", "回调在 JS 线程上执行，再回到事件循环"]</script>
+
 </article>
 <div class="pager"><a href="f01-server.html"><span class="dir">上一讲</span>F01 Frida 整体启动、进程注入与 Zygote 门控</a><a href="f03-java.html" style="text-align:right"><span class="dir">下一讲</span>F03 Frida Java.perform 原理</a></div>
 </main>

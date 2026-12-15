@@ -241,6 +241,52 @@ nm -n vmlinux | grep -E &#x27; (init_task|commit_creds)$&#x27;
 <p>第 3 步生成的 <code>vmlinux.h</code> 值得单独说一句：它没有 <code>#include</code>、没有宏、没有任何配置开关，因此不同内核生成的头文件不能混用，但同一颗内核上它可以完全替代几十个内核头文件。判断它有没有用对，最省事的办法是拿它里面的 <code>cred</code> 位置，和 <code>init_task</code> 里读出来的实际值对一次。</p>
 <aside class="note"><span class="note-tag">要点</span><div>最反直觉的一点：<strong>结构体字段被重排之后，名字还在，偏移变了；按偏移硬编码的代码连报错都不会有</strong>。它只会安静地读出一个合法但错误的指针，然后在几十条指令之后崩在毫不相干的地方。所以能读 BTF 就不要写死偏移，这是让崩溃点靠近病因的唯一办法。另一处反直觉：BTF 里存的全是<strong>相对偏移</strong>，天生不受 KASLR 影响——随机化改的是基址，不是类型图。</div></aside>
 <p>把这条结论带走：<strong>跨版本能不能活，取决于你的偏移是算出来的还是抄来的</strong>。第四部 M01 讲 KPM 装载与生命周期时，第一层能力探测就是查这颗内核有没有 BTF、有哪些符号；M03 做 ARM64 指令 Hook 要改 <code>cred</code> 之前，也得先按这里的方法确认字段位置；第五部 L08 处理 Android 14/16 分层适配、L09 做结构差分检测，用的是同一套按名字查、按版本降级的思路。下一讲 K07 会把这张类型表接上真实运行地址。</p>
+
+<h2>深入：BTF —— 内核按名字描述自己的类型</h2>
+<p>没有 BTF 时，内核模块想知道某个结构体成员的偏移，只能靠“编译时写死”或者“按已知版本查表”。版本一变，偏移就变，代码就废。BTF 解决的是这个问题：它在内核镜像里附带了一份<strong>类型描述数据</strong>，记录每个结构体、每个成员的名称与偏移。</p>
+<p>有了 BTF，eBPF 程序和 KPM 就能在运行时按名字查类型、取偏移，而不必把布局写死在代码里。这也是为什么现代 Android 内核普遍开启 <code>CONFIG_DEBUG_INFO_BTF</code>——它不只是调试信息，更是一种<strong>运行时反射能力</strong>。</p>
+<div class="code">
+<div class="code-title">用 bpftool 查看 BTF 中的类型（示意）</div>
+<pre><code>bpftool btf dump file /sys/kernel/btf/vmlinux format c | head -50
+bpftool btf dump file /sys/kernel/btf/vmlinux format raw | grep -A3 'task_struct'</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>没有 BTF</th><th>有 BTF</th></tr></thead><tbody>
+<tr><td>偏移写死，换内核就失效</td><td>运行时按名字查询，跨版本可用</td></tr>
+<tr><td>需要额外的头文件或符号表</td><td>类型信息随内核镜像自带</td></tr>
+<tr><td>难以校验访问是否越界</td><td>eBPF verifier 可据类型做检查</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>BTF 描述的是<strong>编译时的类型布局</strong>。如果内核开了随机化插件（如结构体布局随机化），BTF 里的偏移必须与运行时一致——排查“按 BTF 取的偏移读出来是垃圾”时，先确认这一点。</div></aside>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_btf">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">BTF：内核自己给自己写一份类型说明</span>
+  </div>
+  <p class="anim-sub">有了类型信息，才能按名字访问结构体字段</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_btf/f00.png" alt="BTF：内核自己给自己写一份类型说明 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>编译内核时打开 CONFIG_DEBUG_INFO_BTF，生成 .BTF 段</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 编译内核时打开 CONFIG_DEBUG_INFO_BTF，生成 .BTF 段</button>
+    <button type="button" data-i="1">2. BTF 段记录了所有结构体、成员名和偏移</button>
+    <button type="button" data-i="2">3. 内核启动时解析 BTF 并做校验</button>
+    <button type="button" data-i="3">4. 模块或 eBPF 按类型名查询目标结构体</button>
+    <button type="button" data-i="4">5. 得到成员偏移后，就能按字段名读写内核数据</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_btf.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["编译内核时打开 CONFIG_DEBUG_INFO_BTF，生成 .BTF 段", "BTF 段记录了所有结构体、成员名和偏移", "内核启动时解析 BTF 并做校验", "模块或 eBPF 按类型名查询目标结构体", "得到成员偏移后，就能按字段名读写内核数据"]</script>
+
 </article>
 <div class="pager"><a href="k05-printk.html"><span class="dir">上一讲</span>K05 Linux 内核调试与追踪</a><a href="k07-kallsyms.html" style="text-align:right"><span class="dir">下一讲</span>K07 内核符号、KASLR 与运行地址</a></div>
 </main>
