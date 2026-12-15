@@ -385,6 +385,79 @@ mu.hook_add(UC_HOOK_MEM_INVALID, on_invalid)
 
 <aside class="note"><span class="note-tag">要点</span><div>排查「非法内存访问」时，先看<strong>地址是不是 0</strong>、再看<strong>是不是刚好差一点</strong>。地址为 0 多半是符号没解析；差一点多半是越界或者栈没留够空间。</div></aside>
 
+
+<h2 id="sec-2d">U01.2d 加载一个真实 so：ELF 是怎么被搬进内存的</h2>
+<p>前面的例子只有几十字节手写机器码。真实 so 是一个 ELF 文件，要经过六个阶段才变成内存里「能调的函数」：读 ELF 头、映射 PT_LOAD 段、写初值与清零、做重定位、跑初始化、找导出符号。任何一步出错，后面都会表现成同一个症状——PC 跑飞。</p>
+<figure>
+<img src="../assets/f_u06_load.png" alt="加载真实 so 的六个阶段" width="1080">
+<figcaption><b>图 U01-6</b><span>加载真实 so 的六个阶段：每一阶段都有各自的典型失败方式</span></figcaption>
+</figure>
+
+<figure class="flow" data-key="a_unidbg_load">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">加载一个真实 so：ELF 是怎么被搬进内存的</b>
+    <span class="flow-sub">读头 → 映射段 → 写初值 → 重定位 → 跑初始化 → 找导出</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">读 ELF 头与 program header，拿到每段的文件偏移、虚拟地址与权限</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">按 PT_LOAD 逐段 mem_map，把文件内容写进对应虚拟地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">.data 写初值、.bss 清零，再按 p_memsz 补足尾部空间</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">解析导入符号，回填 GOT 与重定位表，把外部函数地址写成桩</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">依次执行 DT_INIT、init_array，让 so 自己完成初始化</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">从动态符号表里按名字找到导出函数，拿到它在模拟内存中的地址</span></div>
+  </div>
+</figure>
+
+<figure class="anim" data-delay="880" data-n="6" data-key="a_unidbg_load">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">加载一个真实 so：ELF 是怎么被搬进内存的</span>
+  </div>
+  <p class="anim-sub">读头 → 映射段 → 写初值 → 重定位 → 跑初始化 → 找导出</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unidbg_load/f00.png" alt="加载一个真实 so：ELF 是怎么被搬进内存的 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 6</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>读 ELF 头与 program header，拿到每段的文件偏移、虚拟地址与权限</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 读 ELF 头与 program header，拿到每段的文件偏移、虚拟地址与权限</button>
+    <button type="button" data-i="1">2. 按 PT_LOAD 逐段 mem_map，把文件内容写进对应虚拟地址</button>
+    <button type="button" data-i="2">3. .data 写初值、.bss 清零，再按 p_memsz 补足尾部空间</button>
+    <button type="button" data-i="3">4. 解析导入符号，回填 GOT 与重定位表，把外部函数地址写成桩</button>
+    <button type="button" data-i="4">5. 依次执行 DT_INIT、init_array，让 so 自己完成初始化</button>
+    <button type="button" data-i="5">6. 从动态符号表里按名字找到导出函数，拿到它在模拟内存中的地址</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unidbg_load.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["读 ELF 头与 program header，拿到每段的文件偏移、虚拟地址与权限", "按 PT_LOAD 逐段 mem_map，把文件内容写进对应虚拟地址", ".data 写初值、.bss 清零，再按 p_memsz 补足尾部空间", "解析导入符号，回填 GOT 与重定位表，把外部函数地址写成桩", "依次执行 DT_INIT、init_array，让 so 自己完成初始化", "从动态符号表里按名字找到导出函数，拿到它在模拟内存中的地址"]</script>
+
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>它做了什么</th><th>失败了会看到什么</th></tr></thead><tbody>
+<tr><td>读 ELF 头</td><td>拿到 program header：文件偏移、虚拟地址、内存大小、权限</td><td>架构不匹配，或段表损坏直接抛错</td></tr>
+<tr><td>映射 PT_LOAD</td><td>逐段 <code>mem_map</code>，把文件内容写进对应虚拟地址</td><td>地址重叠、权限不足、映射失败</td></tr>
+<tr><td>写初值</td><td><code>.data</code> 写初值、<code>.bss</code> 清零，尾部按 <code>p_memsz</code> 补齐</td><td>段大小算错，写到相邻段，数据被踩</td></tr>
+<tr><td>重定位</td><td>解析导入符号，回填 GOT 与重定位表</td><td>符号找不到，GOT 项为 0，跳到 0 崩溃</td></tr>
+<tr><td>跑初始化</td><td>执行 <code>DT_INIT</code>、<code>init_array</code> 里的构造函数</td><td>初始化里调了没模拟的 API，卡在启动阶段</td></tr>
+<tr><td>找导出</td><td>从动态符号表按名字取地址，准备 <code>callFunction</code></td><td>名字对不上，或符号被隐藏</td></tr>
+</tbody></table></div>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>把 ELF 加载想成「照着说明书把一箱零件装起来」：说明书是 program header，零件是各个段，螺丝是重定位。装完之后，导出的函数地址才是真的能调用的地址。</p>
+<p>所以排错时先别急着看函数逻辑，先确认「箱子装对了没有」——加载阶段没坏，才谈得上算得对不对。</p>
+</div></aside>
+
 <h2 id="sec-3">U01.3 unidbg 是什么：给 Unicorn 补一个 Android</h2>
 <p>unidbg 是一个 Java 框架（作者 1vanKuang 等，开源在 GitHub），它做两件事：<strong>用 Unicorn 当 CPU</strong>，然后<strong>在它上面模拟一整套 Android 运行时</strong>：</p>
 <ul>
@@ -732,6 +805,64 @@ emulator.getMemory().hook(sym.getAddress(), (emu, args) -&gt; {
 <p>答错比不答更麻烦：不答会直接报错，答错会让程序拿着错数据继续跑，最后算出一个看起来正常但其实不对的结果。</p>
 </div></aside>
 
+
+<h2 id="sec-4d">U01.4d 虚拟文件：/proc 和系统属性是怎么编出来的</h2>
+<p>so 会读 <code>/proc/self/maps</code>、<code>/proc/cpuinfo</code>，会问 <code>__system_property_get("ro.product.model")</code>。unidbg 没有内核，这些内容都是<strong>按需编出来</strong>的：拦下路径、挑模板、把字符串写进 so 给的缓冲区、返回长度，并且保证各处字段互相对得上。</p>
+<figure>
+<img src="../assets/f_u07_proc.png" alt="虚拟文件是怎么被编出来的" width="1080">
+<figcaption><b>图 U01-7</b><span>虚拟文件的分发：so 以为在读文件，其实是 unidbg 按模板作答</span></figcaption>
+</figure>
+
+<figure class="flow" data-key="a_unidbg_proc">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">虚拟文件：/proc 和系统属性是怎么编出来的</b>
+    <span class="flow-sub">拦路径 → 挑模板 → 写缓冲 → 回长度 → 保持自洽</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">so 调 openat 打开 /proc/self/maps，unidbg 先拦下这个路径</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">不走真实文件系统，直接从预置模板里挑出对应的虚拟内容</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">把内容写进 so 提供的缓冲区，按真实文件的格式逐行填好</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">read 返回字节数，读到末尾返回 0，errno 与真机保持一致</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">这些内容还要和 maps、Build 字段对得上，否则一致性检查会露馅</span></div>
+  </div>
+</figure>
+
+<figure class="anim" data-delay="880" data-n="5" data-key="a_unidbg_proc">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">虚拟文件：/proc 和系统属性是怎么编出来的</span>
+  </div>
+  <p class="anim-sub">拦路径 → 挑模板 → 写缓冲 → 回长度 → 保持自洽</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unidbg_proc/f00.png" alt="虚拟文件：/proc 和系统属性是怎么编出来的 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>so 调 openat 打开 /proc/self/maps，unidbg 先拦下这个路径</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. so 调 openat 打开 /proc/self/maps，unidbg 先拦下这个路径</button>
+    <button type="button" data-i="1">2. 不走真实文件系统，直接从预置模板里挑出对应的虚拟内容</button>
+    <button type="button" data-i="2">3. 把内容写进 so 提供的缓冲区，按真实文件的格式逐行填好</button>
+    <button type="button" data-i="3">4. read 返回字节数，读到末尾返回 0，errno 与真机保持一致</button>
+    <button type="button" data-i="4">5. 这些内容还要和 maps、Build 字段对得上，否则一致性检查会露馅</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unidbg_proc.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["so 调 openat 打开 /proc/self/maps，unidbg 先拦下这个路径", "不走真实文件系统，直接从预置模板里挑出对应的虚拟内容", "把内容写进 so 提供的缓冲区，按真实文件的格式逐行填好", "read 返回字节数，读到末尾返回 0，errno 与真机保持一致", "这些内容还要和 maps、Build 字段对得上，否则一致性检查会露馅"]</script>
+
+<aside class="note"><span class="note-tag">要点</span><div>编出来的内容不必「真」，但必须<strong>自洽</strong>：maps 里的模块要与实际加载一致，属性里的机型要与 Build 字段一致，errno 要与真机同路径同错法。一处矛盾，一致性检查就会露馅。</div></aside>
+
 <h2 id="sec-4c">U01.4c 补环境决策树：先问哪一句</h2>
 <p>补环境最怕「一次改十处」。正确的做法是：把报错翻译成「它在要什么」，再决定补哪一层。下面这张图是排查顺序：</p>
 <figure>
@@ -880,6 +1011,71 @@ print(&quot;通过 %d / %d&quot; % (ok, ok + fail))
 <p>更重要的是：<strong>样本要覆盖边界</strong>——空输入、超长输入、特殊字符。只测「正常情况」，等于没测。</p>
 </div></aside>
 
+
+<h2 id="sec-5c">U01.5c 把不确定变成确定：先找是谁在掷骰子</h2>
+<p>同一输入跑两遍，结果不一样——这时先别怀疑算法，先找是谁在提供不确定的值：时间戳、随机数、系统属性、设备标识、线程调度顺序。把它们逐个固定成真机上的值，剩下的差异才是算法本身的差异。</p>
+<figure>
+<img src="../assets/f_u08_fix.png" alt="把不确定变成确定" width="1080">
+<figcaption><b>图 U01-8</b><span>五类不确定源与固定它们的四步流程</span></figcaption>
+</figure>
+
+<figure class="flow" data-key="a_unidbg_fix">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">把不确定变成确定：固定时间、随机数与设备标识</b>
+    <span class="flow-sub">发现不确定 → 挂日志 → 抓真机值 → 固定返回 → 回归</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">先跑两遍同一输入：结果不同，说明有随机数或时间参与了计算</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">把 gettimeofday、clock_gettime、rand 这些调用都挂上日志</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">在真机上抓一份同输入的真实返回值，作为基准</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">在模拟器里把这些调用固定成抓到的值，让每次运行完全一致</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">再跑回归：所有样本都对上，才说明算法本身被复现了</span></div>
+  </div>
+</figure>
+
+<figure class="anim" data-delay="880" data-n="5" data-key="a_unidbg_fix">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">把不确定变成确定：固定时间、随机数与设备标识</span>
+  </div>
+  <p class="anim-sub">发现不确定 → 挂日志 → 抓真机值 → 固定返回 → 回归</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unidbg_fix/f00.png" alt="把不确定变成确定：固定时间、随机数与设备标识 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>先跑两遍同一输入：结果不同，说明有随机数或时间参与了计算</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 先跑两遍同一输入：结果不同，说明有随机数或时间参与了计算</button>
+    <button type="button" data-i="1">2. 把 gettimeofday、clock_gettime、rand 这些调用都挂上日志</button>
+    <button type="button" data-i="2">3. 在真机上抓一份同输入的真实返回值，作为基准</button>
+    <button type="button" data-i="3">4. 在模拟器里把这些调用固定成抓到的值，让每次运行完全一致</button>
+    <button type="button" data-i="4">5. 再跑回归：所有样本都对上，才说明算法本身被复现了</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unidbg_fix.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["先跑两遍同一输入：结果不同，说明有随机数或时间参与了计算", "把 gettimeofday、clock_gettime、rand 这些调用都挂上日志", "在真机上抓一份同输入的真实返回值，作为基准", "在模拟器里把这些调用固定成抓到的值，让每次运行完全一致", "再跑回归：所有样本都对上，才说明算法本身被复现了"]</script>
+
+<div class="tbl"><table>
+<thead><tr><th>不确定源</th><th>典型 API</th><th>怎么固定</th></tr></thead><tbody>
+<tr><td>时间</td><td><code>gettimeofday</code> / <code>clock_gettime</code></td><td>Hook 后返回真机抓到的固定时间戳</td></tr>
+<tr><td>随机数</td><td><code>rand</code> / <code>getrandom</code> / <code>urandom</code></td><td>固定种子，或直接返回固定字节序列</td></tr>
+<tr><td>系统属性</td><td><code>__system_property_get</code></td><td>按真机值返回，保持与 Build 字段一致</td></tr>
+<tr><td>设备标识</td><td>ANDROID_ID、序列号</td><td>固定成样本里那一台机器的值</td></tr>
+<tr><td>线程顺序</td><td><code>pthread_create</code></td><td>多数场景下改成同步执行</td></tr>
+</tbody></table></div>
+
 <h2 id="sec-6">U01.6 高级用法：把模拟器当显微镜</h2>
 <p>模拟器最大的好处是<strong>可以停在任何一条指令上</strong>。几个常用套路：</p>
 <ul>
@@ -911,6 +1107,124 @@ uc.hook_add(UC_HOOK_CODE, on_code)
 <tr><td><code>UC_HOOK_MEM_WRITE</code></td><td>写内存时</td><td>找输出缓冲区、解密结果</td></tr>
 <tr><td><code>UC_HOOK_INTR</code></td><td>发生中断或异常</td><td>拦截 svc、处理非法指令</td></tr>
 </tbody></table></div>
+
+
+<h2 id="sec-6b">U01.6b 指令 trace 流水线：从几万条指令里捞出算法</h2>
+<p>「把模拟器当显微镜」不是一句比喻：挂上 CODE Hook，就能把每条执行的指令地址记下来，再按模块归并、统计热点、配合内存 Hook 找出查表点和密钥。</p>
+<figure>
+<img src="../assets/f_u09_trace.png" alt="指令 trace 流水线" width="1080">
+<figcaption><b>图 U01-9</b><span>指令 trace 的六个阶段：记录、归并、找热点、看内存、抽伪代码</span></figcaption>
+</figure>
+
+<figure class="flow" data-key="a_uc_trace">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">指令 trace：从几万条指令里捞出算法</b>
+    <span class="flow-sub">挂 Hook → 记 PC → 归并模块 → 找热点 → 抽伪代码</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">在 emu_start 前挂上 UC_HOOK_CODE，只记录 PC 与少量寄存器</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">把每条指令的地址写进环形缓冲，避免日志把内存吃光</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">执行结束后按所属模块与地址区间归并，剔除 libc 与桩函数</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">统计每条地址的命中次数，命中最高的就是循环体与查表点</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">对着循环体读内存 Hook，找出被反复读写的表与密钥</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">把循环改写成伪代码，再用真机样本逐条回归验证</span></div>
+  </div>
+</figure>
+
+<figure class="anim" data-delay="880" data-n="6" data-key="a_uc_trace">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">指令 trace：从几万条指令里捞出算法</span>
+  </div>
+  <p class="anim-sub">挂 Hook → 记 PC → 归并模块 → 找热点 → 抽伪代码</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_uc_trace/f00.png" alt="指令 trace：从几万条指令里捞出算法 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 6</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>在 emu_start 前挂上 UC_HOOK_CODE，只记录 PC 与少量寄存器</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 在 emu_start 前挂上 UC_HOOK_CODE，只记录 PC 与少量寄存器</button>
+    <button type="button" data-i="1">2. 把每条指令的地址写进环形缓冲，避免日志把内存吃光</button>
+    <button type="button" data-i="2">3. 执行结束后按所属模块与地址区间归并，剔除 libc 与桩函数</button>
+    <button type="button" data-i="3">4. 统计每条地址的命中次数，命中最高的就是循环体与查表点</button>
+    <button type="button" data-i="4">5. 对着循环体读内存 Hook，找出被反复读写的表与密钥</button>
+    <button type="button" data-i="5">6. 把循环改写成伪代码，再用真机样本逐条回归验证</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_uc_trace.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["在 emu_start 前挂上 UC_HOOK_CODE，只记录 PC 与少量寄存器", "把每条指令的地址写进环形缓冲，避免日志把内存吃光", "执行结束后按所属模块与地址区间归并，剔除 libc 与桩函数", "统计每条地址的命中次数，命中最高的就是循环体与查表点", "对着循环体读内存 Hook，找出被反复读写的表与密钥", "把循环改写成伪代码，再用真机样本逐条回归验证"]</script>
+
+<div class="code">
+<div class="code-title">环形缓冲记录 PC，只保留最近 N 条</div>
+<pre><code>from collections import deque
+from unicorn import UC_HOOK_CODE
+
+RING = deque(maxlen=200000)          # 固定容量，防止内存被日志吃光
+
+def on_code(uc, address, size, user_data):
+    RING.append(address)
+
+uc.hook_add(UC_HOOK_CODE, on_code)
+# 执行结束后按模块区间归并、统计出现次数最高的地址
+</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>命中最高的地址通常就是循环体；循环里反复读写的内存就是查表点。<strong>先找循环，再找表</strong>，比逐条读汇编快得多。</div></aside>
+
+<h2 id="sec-6c">U01.6c callFunction 的寄存器交接：x0 从哪来、到哪去</h2>
+<p>调用一个导出函数，本质上就是一次人为安排的「函数调用」：把参数放进 <code>x0</code>–<code>x7</code>，把返回地址 <code>LR</code> 指向一个哨兵地址，把 <code>PC</code> 指向函数入口，然后开始执行。执行到哨兵地址时停下，读 <code>x0</code> 就是返回值。</p>
+<figure class="anim" data-delay="880" data-n="5" data-key="a_uc_calltrace">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">一次 callFunction 的寄存器交接：x0 从哪来、到哪去</span>
+  </div>
+  <p class="anim-sub">写参数 → 设 LR → 设 PC → 执行 → 读 x0</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_uc_calltrace/f00.png" alt="一次 callFunction 的寄存器交接：x0 从哪来、到哪去 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>callFunction 把 args 依次写进 x0–x7，并记下调用前的寄存器</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. callFunction 把 args 依次写进 x0–x7，并记下调用前的寄存器</button>
+    <button type="button" data-i="1">2. 把 LR 指向一块哨兵地址，函数执行 ret 就会跳到这里停下</button>
+    <button type="button" data-i="2">3. PC 指向导出函数入口，emu_start 开始执行</button>
+    <button type="button" data-i="3">4. 函数内部读写栈与全局变量，调用外部符号时被 Hook 接住</button>
+    <button type="button" data-i="4">5. PC 到达哨兵地址，emu_start 返回，读 x0 拿到返回值</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_uc_calltrace.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["callFunction 把 args 依次写进 x0–x7，并记下调用前的寄存器", "把 LR 指向一块哨兵地址，函数执行 ret 就会跳到这里停下", "PC 指向导出函数入口，emu_start 开始执行", "函数内部读写栈与全局变量，调用外部符号时被 Hook 接住", "PC 到达哨兵地址，emu_start 返回，读 x0 拿到返回值"]</script>
+
+<div class="tbl"><table>
+<thead><tr><th>寄存器</th><th>调用前由谁设置</th><th>含义</th></tr></thead><tbody>
+<tr><td>x0–x7</td><td>callFunction 按 args 顺序写入</td><td>前 8 个整型参数；x0 兼作返回值</td></tr>
+<tr><td>LR (x30)</td><td>指向哨兵地址</td><td>函数 ret 时跳到这里，模拟器就此停下</td></tr>
+<tr><td>PC</td><td>导出函数入口</td><td>emu_start 的起点</td></tr>
+<tr><td>SP</td><td>指向分配好的栈顶</td><td>局部变量与保存的寄存器都在这</td></tr>
+</tbody></table></div>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>这就像打电话：<code>x0</code>–<code>x7</code> 是你开口说的内容，<code>LR</code> 是你留的回电号码，<code>PC</code> 是你拨的号码。任何一项写错，要么对方听错，要么电话挂不回来。</p>
+</div></aside>
 
 <h2 id="sec-7">U01.7 把它放进你的逆向流程</h2>
 <p>模拟执行不是替代品，它是流程里的一环。一个顺手的组合：</p>

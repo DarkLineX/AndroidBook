@@ -7,7 +7,7 @@ import gen_anim as G
 NEW_ANIMS = {
     "a_kb_chain": {
         "title": "keybox 证书链：从叶子一路验到 Google 根",
-        "sub": "看签名 → 查有效期 → 验扩展 → 对根指纹",
+        "sub": "验叶子 → 验中间 → 对根指纹 → 读扩展",
         "delay": 880,
         "note": "keybox 里的证书链是真机在工厂里签出来的，所以它天然自洽。",
         "cards": [

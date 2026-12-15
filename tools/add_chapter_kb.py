@@ -38,34 +38,6 @@ BODY = r'''
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">App 把证书链发给 Google 的 Play Integrity 服务端验签、验字段、出结论</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="880" data-n="5" data-key="a_kb_chain">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">keybox 证书链：从叶子一路验到 Google 根</span>
-  </div>
-  <p class="anim-sub">看签名 → 查有效期 → 验扩展 → 对根指纹</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_kb_chain/f00.png" alt="keybox 证书链 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>App 收到 attestation 证书链，第一张是绑定当前公钥的叶子证书</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. App 收到 attestation 证书链，第一张是绑定当前公钥的叶子证书</button>
-    <button type="button" data-i="1">2. 用中间证书的公钥验证叶子证书的签名，确认叶子确实由它签发</button>
-    <button type="button" data-i="2">3. 再用 Google 硬件证明根证书的公钥验证中间证书的签名</button>
-    <button type="button" data-i="3">4. 把链尾的根证书与本地内置的根做逐字节比对，防止换根</button>
-    <button type="button" data-i="4">5. 验签通过后读出叶子里的 KeyDescription 扩展：GREEN、locked、补丁级别</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kb_chain.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["App 收到 attestation 证书链，第一张是绑定当前公钥的叶子证书", "用中间证书的公钥验证叶子证书的签名，确认叶子确实由它签发", "再用 Google 硬件证明根证书的公钥验证中间证书的签名", "把链尾的根证书与本地内置的根做逐字节比对，防止换根", "验签通过后读出叶子里的 KeyDescription 扩展：GREEN、locked、补丁级别"]</script>
 
 <h2 id="sec-2">03B.2 keybox 是什么：一份从真机工厂里流出的证书</h2>
 <p>先纠正一个常见误解：<b>keybox 不是“破解工具”，它是一份证书材料。</b>它的结构大致长这样：</p>
@@ -122,6 +94,34 @@ keybox 的证书里记录的是<b>签发那一刻那台机器</b>的状态，不
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">解析叶子里的 KeyDescription 扩展，读出启动状态与 challenge</span></div>
   </div>
 </figure>
+<figure class="anim" data-delay="880" data-n="5" data-key="a_kb_chain">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">keybox 证书链：从叶子一路验到 Google 根</span>
+  </div>
+  <p class="anim-sub">验叶子 → 验中间 → 对根指纹 → 读扩展</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_kb_chain/f00.png" alt="keybox 证书链 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>App 收到 attestation 证书链，第一张是绑定当前公钥的叶子证书</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. App 收到 attestation 证书链，第一张是绑定当前公钥的叶子证书</button>
+    <button type="button" data-i="1">2. 用中间证书的公钥验证叶子证书的签名，确认叶子确实由它签发</button>
+    <button type="button" data-i="2">3. 再用 Google 硬件证明根证书的公钥验证中间证书的签名</button>
+    <button type="button" data-i="3">4. 把链尾的根证书与本地内置的根做逐字节比对，防止换根</button>
+    <button type="button" data-i="4">5. 验签通过后读出叶子里的 KeyDescription 扩展：GREEN、locked、补丁级别</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kb_chain.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["App 收到 attestation 证书链，第一张是绑定当前公钥的叶子证书", "用中间证书的公钥验证叶子证书的签名，确认叶子确实由它签发", "再用 Google 硬件证明根证书的公钥验证中间证书的签名", "把链尾的根证书与本地内置的根做逐字节比对，防止换根", "验签通过后读出叶子里的 KeyDescription 扩展：GREEN、locked、补丁级别"]</script>
 <p>在本地用 OpenSSL 看一份 keybox 里的证书，命令很简单：</p>
 <pre><code># 把三张证书拆出来
 csplit -z keybox.pem '/-----BEGIN CERTIFICATE-----/' '{*}' 2&gt;/dev/null
@@ -186,24 +186,6 @@ openssl verify -CAfile root.pem -untrusted intermediate.pem leaf.pem</code></pre
 
 <h2 id="sec-5">03B.5 服务器那一侧：Play Integrity 到底验了什么</h2>
 <p>很多人以为服务端只验“链通不通”，其实它验的东西要多得多：</p>
-<figure class="flow" data-key="kb_server">
-  <figcaption class="flow-head">
-    <span class="flow-badge">流程图</span>
-    <b class="flow-title">服务端的五道检查</b>
-    <span class="flow-sub">链、challenge、启动状态、锁定状态、设备指纹</span>
-  </figcaption>
-  <div class="flow-body">
-    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">验证书链：叶子 → 中间 → Google 硬件证明根</span></div>
-    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
-    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">验 challenge：证书里的 attestationChallenge 必须等于本次下发的随机数</span></div>
-    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
-    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">验启动状态：verifiedBootState 必须是 GREEN</span></div>
-    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
-    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">验锁定状态：deviceLocked 必须是 true</span></div>
-    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
-    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">验设备指纹：型号、补丁级别等与 Google 认证记录相符</span></div>
-  </div>
-</figure>
 <figure class="anim" data-delay="900" data-n="5" data-key="a_kb_verify">
   <div class="anim-head">
     <span class="anim-badge">动图演示</span>
@@ -234,7 +216,7 @@ openssl verify -CAfile root.pem -untrusted intermediate.pem leaf.pem</code></pre
 <script type="application/json" class="anim-data">["第一步验链：叶子 → 中间 → Google 硬件证明根，任何一级签名不对直接拒", "第二步验 challenge：证书里的 attestationChallenge 必须等于本次下发的随机数，防重放", "第三步验启动状态：verifiedBootState 必须是 GREEN", "第四步验锁定：deviceLocked 必须是 true，解锁过的设备拿不到 STRONG", "第五步看设备指纹：型号、补丁级别等要与 Google 的认证记录对得上，否则降档"]</script>
 
 <h2 id="sec-6">03B.6 四个破绽：为什么“能过”不等于“没问题”</h2>
-<p>keybox 方案之所以能骗过 Play Integrity，是因为它交上去的东西<b>确实自洽</b>。但它有三处“自洽不了”的地方，检测方就从这里翻盘：</p>
+<p>keybox 方案之所以能骗过 Play Integrity，是因为它交上去的东西<b>确实自洽</b>。但它有四处“自洽不了”的地方，检测方就从这里翻盘：</p>
 <div class="tbl"><table>
 <thead><tr><th>破绽</th><th>表现</th><th>检测方怎么查</th></tr></thead>
 <tbody>
@@ -306,14 +288,6 @@ for i in range(len(certs) - 1):
 <img src="../assets/f_kb03_routes.png" alt="拿到 STRONG 的四条路线对比" width="1080">
 <figcaption><b>图 3B-3</b><span>真机 TEE、keybox 注入、三绿转发、改 ROM 伪造状态，四条路线的代价对比</span></figcaption>
 </figure>
-<div class="tbl"><table>
-<thead><tr><th>路线</th><th>原理</th><th>优点</th><th>代价</th></tr></thead>
-<tbody>
-<tr><td>真机 TEE（未解锁）</td><td>硬件现签，链天然自洽</td><td>最稳，无法被一致性检测挑刺</td><td>必须锁 BL、不能 root</td></tr>
-<tr><td>keybox + 拦截替换</td><td>用泄露的真机证书替换返回结果</td><td>离线可用、时延低、实现简单</td><td>证书是借来的，会被吊销，多设备共用易被抓</td></tr>
-<tr><td>三绿转发</td><td>把请求发给一台干净真机代签</td><td>不用改本机证书</td><td>必须联网、时延可测、离线即失败</td></tr>
-<tr><td>改 ROM 伪造状态</td><td>改系统让 TEE 认为状态是 GREEN</td><td>不依赖外部证书</td><td>要过 AVB / vbmeta 校验，改动大、易被完整性检测发现</td></tr>
-</tbody></table></div>
 
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>这四条路可以类比成四种“证明身份”的方式：</p>

@@ -223,6 +223,79 @@ sha256h q0, q1, v2.4s     ; SHA-256 一轮</code></pre>
 
 <aside class="note"><span class="note-tag">要点</span><div>浮点参数走 <code>V0–V7</code>，和整数参数 <code>X0–X7</code> 是两套寄存器。调用一个 <code>double f(double, int)</code> 时，第一个参数在 <code>D0</code>，第二个在 <code>W1</code>，别找错。</div></aside>
 
+<h2 id="sec-2b">AR06.2b 通道数就是信息：从元素宽度反推数据语义</h2>
+<p>NEON 的 128 位寄存器没有「类型」，只有<strong>你怎么切它</strong>。切法（<code>.16b</code> / <code>.8h</code> / <code>.4s</code> / <code>.2d</code>）直接暴露了数据是什么：字节流、16 位采样还是 32 位整数。</p>
+<figure>
+<img src="../assets/f_ar17_neon.png" alt="NEON 通道划分与数据语义" width="1080">
+<figcaption><b>图 AR06-2</b><span>同一条 128 位寄存器，四种切法对应四类数据</span></figcaption>
+</figure>
+
+<figure class="flow" data-key="a_ar_neon">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">NEON 识别：从数据形状猜出算法</b>
+    <span class="flow-sub">看寄存器宽度 → 看指令后缀 → 看访存步长 → 猜算法</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">先看是不是 v0–v31：128 位向量寄存器，一次能装很多个数据</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">看指令后缀的元素宽度：.i8 是 16 通道，.i16 是 8 通道，.i32 是 4 通道</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">vadd / vmul / veor / vshl 这些是按通道并行计算的批量运算</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">vld1 / vst1 一次搬 16 字节，说明处理的是整块数据而不是单个变量</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">宽寄存器 + 小元素宽度 + 批量访存，通常就是哈希、加密轮函数或图像滤镜</span></div>
+  </div>
+</figure>
+
+<figure class="anim" data-delay="880" data-n="5" data-key="a_ar_neon">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">NEON 识别：从数据形状猜出算法</span>
+  </div>
+  <p class="anim-sub">看寄存器宽度 → 看指令后缀 → 看访存步长 → 猜算法</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_ar_neon/f00.png" alt="NEON 识别：从数据形状猜出算法 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>先看是不是 v0–v31：128 位向量寄存器，一次能装很多个数据</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 先看是不是 v0–v31：128 位向量寄存器，一次能装很多个数据</button>
+    <button type="button" data-i="1">2. 看指令后缀的元素宽度：.i8 是 16 通道，.i16 是 8 通道，.i32 是 4 通道</button>
+    <button type="button" data-i="2">3. vadd / vmul / veor / vshl 这些是按通道并行计算的批量运算</button>
+    <button type="button" data-i="3">4. vld1 / vst1 一次搬 16 字节，说明处理的是整块数据而不是单个变量</button>
+    <button type="button" data-i="4">5. 宽寄存器 + 小元素宽度 + 批量访存，通常就是哈希、加密轮函数或图像滤镜</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_neon.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["先看是不是 v0–v31：128 位向量寄存器，一次能装很多个数据", "看指令后缀的元素宽度：.i8 是 16 通道，.i16 是 8 通道，.i32 是 4 通道", "vadd / vmul / veor / vshl 这些是按通道并行计算的批量运算", "vld1 / vst1 一次搬 16 字节，说明处理的是整块数据而不是单个变量", "宽寄存器 + 小元素宽度 + 批量访存，通常就是哈希、加密轮函数或图像滤镜"]</script>
+
+<div class="tbl"><table>
+<thead><tr><th>写法</th><th>通道数</th><th>每个通道</th><th>典型数据</th></tr></thead><tbody>
+<tr><td><code>v0.16b</code></td><td>16</td><td>8 位</td><td>字节流、S 盒查表、位运算</td></tr>
+<tr><td><code>v0.8h</code></td><td>8</td><td>16 位</td><td>音频采样、半字哈希</td></tr>
+<tr><td><code>v0.4s</code></td><td>4</td><td>32 位</td><td>整型数组批量运算</td></tr>
+<tr><td><code>v0.2d</code></td><td>2</td><td>64 位</td><td>双精度浮点、64 位累加</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>判算法先看三件事：<strong>寄存器是不是 v0–v31</strong>、<strong>元素宽度多小</strong>、<strong>访存是不是一次 16 字节</strong>。三个都中，基本可以断定它在批量处理一整块数据——哈希、加密轮函数或图像滤镜。</div></aside>
+<div class="code">
+<div class="code-title">同一段数据的两种切法</div>
+<pre><code>ld1  {v0.16b}, [x0]        ; 一次搬 16 字节，按字节切
+ld1  {v0.4s},  [x0]        ; 同样 16 字节，按 4 个 32 位整数切
+
+eor  v1.16b, v1.16b, v0.16b ; 16 路并行异或
+add  v2.4s,  v2.4s,  v0.4s  ; 4 路并行加法</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
 <h2 id="sec-3">AR06.3 本章自测</h2>
 <ul>
 <li><code>V0</code> 有哪几种宽度用法？</li>

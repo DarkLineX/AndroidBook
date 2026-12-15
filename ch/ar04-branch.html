@@ -174,6 +174,73 @@ while frame:
 
 <p>栈帧里 <code>[x29]</code> 存的是上一帧的 x29，<code>[x29+8]</code> 存的是返回地址。很多设备的崩溃栈就是靠这条链一路走回去的。开了 <code>-fomit-frame-pointer</code> 的库可能没有 x29 链，这时要靠 <code>.eh_frame</code> / unwind 表。</p>
 
+<h2 id="sec-2b">AR04.2b 实战：顺着 x29 链把调用栈走回去</h2>
+<p>崩溃日志只给一组寄存器时，调用栈就是靠 x29 这条链<strong>手工走出来</strong>的：每帧固定占 16 字节，前 8 字节存上一帧的 x29，后 8 字节存本函数的返回地址。</p>
+<figure>
+<img src="../assets/f_ar16_unwind.png" alt="栈回溯与 x29 链" width="1080">
+<figcaption><b>图 AR04-3</b><span>x29 链回溯：读 [x29] 换帧、读 [x29+8] 取返回地址，直到 0 为止</span></figcaption>
+</figure>
+
+<figure class="flow" data-key="a_ar_unwind">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">栈回溯：顺着 x29 链一路走回 main</b>
+    <span class="flow-sub">读 [x29] → 读 [x29+8] → 换帧 → 直到 0</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">崩溃现场给出 x29（帧指针）与 x30（返回地址），从当前帧开始</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">[x29] 里存的是上一帧的 x29，这就是链表的 next 指针</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">[x29+8] 里存的是本函数的返回地址，也就是调用者的下一条指令</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">把 frame 换成读出来的上一帧，继续读下一层的 x29 与返回地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">直到读出的 x29 为 0，说明已经回到调用链最顶层</span></div>
+  </div>
+</figure>
+
+<figure class="anim" data-delay="880" data-n="5" data-key="a_ar_unwind">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">栈回溯：顺着 x29 链一路走回 main</span>
+  </div>
+  <p class="anim-sub">读 [x29] → 读 [x29+8] → 换帧 → 直到 0</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_ar_unwind/f00.png" alt="栈回溯：顺着 x29 链一路走回 main 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>崩溃现场给出 x29（帧指针）与 x30（返回地址），从当前帧开始</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 崩溃现场给出 x29（帧指针）与 x30（返回地址），从当前帧开始</button>
+    <button type="button" data-i="1">2. [x29] 里存的是上一帧的 x29，这就是链表的 next 指针</button>
+    <button type="button" data-i="2">3. [x29+8] 里存的是本函数的返回地址，也就是调用者的下一条指令</button>
+    <button type="button" data-i="3">4. 把 frame 换成读出来的上一帧，继续读下一层的 x29 与返回地址</button>
+    <button type="button" data-i="4">5. 直到读出的 x29 为 0，说明已经回到调用链最顶层</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_unwind.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["崩溃现场给出 x29（帧指针）与 x30（返回地址），从当前帧开始", "[x29] 里存的是上一帧的 x29，这就是链表的 next 指针", "[x29+8] 里存的是本函数的返回地址，也就是调用者的下一条指令", "把 frame 换成读出来的上一帧，继续读下一层的 x29 与返回地址", "直到读出的 x29 为 0，说明已经回到调用链最顶层"]</script>
+
+<div class="tbl"><table>
+<thead><tr><th>步骤</th><th>读什么</th><th>得到什么</th></tr></thead><tbody>
+<tr><td>1</td><td><code>[x29]</code></td><td>上一帧的帧指针（链表的 next）</td></tr>
+<tr><td>2</td><td><code>[x29 + 8]</code></td><td>本函数的返回地址（调用者的下一条指令）</td></tr>
+<tr><td>3</td><td>把 x29 换成第 1 步读出的值</td><td>进入上一层，重复 1–2</td></tr>
+<tr><td>4</td><td>直到 <code>[x29]</code> 为 0</td><td>到达调用链顶端</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>很多库用 <code>-fomit-frame-pointer</code> 编译，压根没有 x29 链。这时帧指针寄存器被当成普通寄存器用，硬走链会读到垃圾地址；正确做法是查 <code>.eh_frame</code> / <code>.ARM.exidx</code> 的 unwind 表，或者用 libunwindframe 一类工具。</div></aside>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>每个栈帧都在自己开头留了一张「上一站在哪」的便条。<code>x29</code> 是指向便条的指针，便条上写着上一张便条在哪、以及回去该走哪条路。顺着便条一路看，就走回了 <code>main</code>。</p>
+</div></aside>
+
 <h2 id="sec-3">AR04.3 switch 跳转表</h2>
 <figure class="flow" data-key="ar_switch_table">
   <figcaption class="flow-head">

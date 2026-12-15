@@ -271,6 +271,74 @@
 </div>
 <aside class="note"><span class="note-tag">踩坑</span><div>Soong 不允许变量和条件分支（除非用 <code>soong_config</code> 之类机制），不要指望把 Makefile 的写法照搬过去；复杂逻辑要拆成多个模块或改用 <code>genrule</code>。</div></aside>
 
+<h2 id="sec-3b">R03.3b 一条 Android.bp 是怎么变成构建命令的</h2>
+<p><code>Android.bp</code> 是<strong>声明式</strong>的：你只写「要什么」，怎么编、装哪里由 Soong 决定。它先扫出模块声明，再按依赖排出顺序，最后拼成真正的 clang 命令行交给 Ninja。</p>
+<figure>
+<img src="../assets/f_r10_soong.png" alt="Soong 构建流水线" width="1080">
+<figcaption><b>图 R03-2</b><span>Soong 五步：解析 bp、生成模块、排依赖、拼命令、装进分区</span></figcaption>
+</figure>
+
+<figure class="flow" data-key="a_r_soong">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">Soong：Android.bp 是怎么变成构建命令的</b>
+    <span class="flow-sub">解析 bp → 生成模块 → 依赖排序 → 调编译 → 装进镜像</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">Soong 启动时扫描所有 Android.bp，把声明解析成内存里的模块对象</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">每个模块类型（cc_library、android_app）对应一个工厂函数生成构建动作</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">按 deps 关系排出依赖顺序，被依赖的先编译</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">把源文件、头文件路径、宏定义拼成真实的 clang / javac 命令行</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">编译产物按 install 规则装进 system / vendor 等分区，最后打进镜像</span></div>
+  </div>
+</figure>
+
+<figure class="anim" data-delay="880" data-n="5" data-key="a_r_soong">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Soong：Android.bp 是怎么变成构建命令的</span>
+  </div>
+  <p class="anim-sub">解析 bp → 生成模块 → 依赖排序 → 调编译 → 装进镜像</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_r_soong/f00.png" alt="Soong：Android.bp 是怎么变成构建命令的 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>Soong 启动时扫描所有 Android.bp，把声明解析成内存里的模块对象</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. Soong 启动时扫描所有 Android.bp，把声明解析成内存里的模块对象</button>
+    <button type="button" data-i="1">2. 每个模块类型（cc_library、android_app）对应一个工厂函数生成构建动作</button>
+    <button type="button" data-i="2">3. 按 deps 关系排出依赖顺序，被依赖的先编译</button>
+    <button type="button" data-i="3">4. 把源文件、头文件路径、宏定义拼成真实的 clang / javac 命令行</button>
+    <button type="button" data-i="4">5. 编译产物按 install 规则装进 system / vendor 等分区，最后打进镜像</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_r_soong.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["Soong 启动时扫描所有 Android.bp，把声明解析成内存里的模块对象", "每个模块类型（cc_library、android_app）对应一个工厂函数生成构建动作", "按 deps 关系排出依赖顺序，被依赖的先编译", "把源文件、头文件路径、宏定义拼成真实的 clang / javac 命令行", "编译产物按 install 规则装进 system / vendor 等分区，最后打进镜像"]</script>
+
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>它做了什么</th><th>出问题时看哪里</th></tr></thead><tbody>
+<tr><td>解析 Android.bp</td><td>扫描所有目录的 bp，解析成模块对象</td><td>Soong 直接报错，带文件名与行号</td></tr>
+<tr><td>生成模块</td><td>每种模块类型由对应工厂创建构建动作</td><td>模块类型写错：属性不认识</td></tr>
+<tr><td>排依赖</td><td>按 <code>deps</code> 排出有向无环图</td><td>循环依赖、缺依赖</td></tr>
+<tr><td>拼编译命令</td><td>源文件、头文件路径、宏拼成 clang / javac</td><td>编译期报错，落在具体源文件</td></tr>
+<tr><td>装进分区</td><td>按 install 规则落进 system / vendor</td><td>产物找不到：<code>m &lt;模块名&gt;</code> 单独编</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>排查构建问题先<strong>分清层次</strong>：bп 写错是 Soong 的报错；依赖图没问题但编译命令失败，要去 Ninja 或编译器输出里找；编译成功但镜像里没有，是 install 规则的问题。</div></aside>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>把 Soong 想成装修队：<code>Android.bp</code> 是你写的需求单（「这里要一个书架」），Soong 负责翻译成施工单（用什么板子、几颗钉子），Ninja 才是真正抡锤子的。需求单写错，翻译就报错；施工单没问题但装歪了，那是安装环节的事。</p>
+</div></aside>
+
 <h2 id="sec-5">R03.5 本章自测</h2>
 <ul>
 <li><code>cc_binary</code> 和 <code>cc_library</code> 的区别是什么？</li>

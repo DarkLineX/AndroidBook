@@ -1,0 +1,815 @@
+<article class="chapter">
+<div class="ch-head"><span class="ch-no">U01</span><h1>Unicorn 与 unidbg：把 so 放进沙盒里跑</h1><p class="ch-en">不用手机、不用注入，也能让 native 代码把结果算出来</p></div>
+<p class="lead">Unicorn 只模拟 CPU；unidbg 在它上面补出 Android 运行时。两者叠在一起，就成了一个“可以单步、可以回放、没有反调试”的 so 执行环境。</p>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>真机上分析 so 有两个麻烦：一是慢，每次改脚本都要重启 App；二是环境里到处是检测，你一挂 Frida 它就开始演戏。</p>
+<p>模拟执行换了个思路：<strong>干脆不跑在手机上</strong>。把 so 文件拷到电脑上，让 Unicorn 这个“CPU 模拟器”一条条执行它的指令，内存、寄存器全由我们摆布。它不知道自己在模拟器里，因为没有“外面”。</p>
+<p>但 CPU 之外还有一大堆东西：打开文件、读系统属性、调 JNI、加载别的 so……这些 Unicorn 一概不管，于是 unidbg 这个 Java 框架把它们一件件补上。这就是这一章的两块内容。</p>
+</div></aside>
+
+<h2 id="sec-1">U01.1 为什么需要模拟执行</h2>
+<p>先想清楚它解决什么问题，再学怎么用。把“真机 hook”和“模拟执行”摆在一起看：</p>
+<div class="tbl"><table>
+<thead><tr><th>维度</th><th>真机 + Frida</th><th>Unicorn / unidbg</th></tr></thead><tbody>
+<tr><td>运行位置</td><td>手机里，跟着 App 进程</td><td>电脑上，单独跑 so</td></tr>
+<tr><td>启动速度</td><td>秒级，还要过一遍反调试</td><td>毫秒级，可批量跑几百个输入</td></tr>
+<tr><td>反调试 / 反注入</td><td>会检测、会演戏</td><td>没有外层进程，检测不到</td></tr>
+<tr><td>可观测性</td><td>只能下钩子看进出</td><td>每条指令、每次内存读写都能停</td></tr>
+<tr><td>系统行为</td><td>系统直接提供</td><td>要自己补（syscall、属性、JNI）</td></tr>
+<tr><td>适用场景</td><td>快速定位、动态改逻辑</td><td>抽算法、批量签名、脱壳后验证</td></tr>
+</tbody></table></div>
+<p>一句话：<strong>真机用来“发现”，模拟器用来“复现和量产”</strong>。你在真机上定位到某个导出函数是签名函数，接下来要拿它算一万个签名、或者想逐条看它的指令，就该把它搬进模拟器。</p>
+<figure>
+<img src="../assets/f_u01_arch.png" alt="图 U01-1" width="1080">
+<figcaption><b>图 U01-1</b><span>Unicorn 与 unidbg 的分层：下层只模拟 CPU，上层补 Android 运行时</span></figcaption>
+</figure>
+<aside class="note"><span class="note-tag">要点</span><div>不要把 unidbg 当成“Unicorn 的封装库”来理解。它是<strong>一个模拟器框架</strong>：真正难的不是让指令跑起来，而是让“系统调用返回合理的结果”。</div></aside>
+
+<h2 id="sec-2">U01.2 Unicorn 是什么：一个纯 CPU 模拟器</h2>
+<p>Unicorn 从 QEMU 的 TCG（Tiny Code Generator）里抽出来，只保留“把目标架构的指令翻译成宿主指令并执行”这一件事。它不认识文件系统、不认识进程、不认识 syscall——它只认识<strong>指令、寄存器、内存</strong>。</p>
+<p>它的 API 小得惊人，核心就五六个：</p>
+<div class="tbl"><table>
+<thead><tr><th>API</th><th>作用</th><th>常见坑</th></tr></thead><tbody>
+<tr><td><code>Uc(UC_ARCH_ARM64, UC_MODE_ARM)</code></td><td>创建 ARM64 模拟器</td><td>架构常量写错，创建即失败</td></tr>
+<tr><td><code>mem_map(addr, size, perm)</code></td><td>映射一段内存，指定读写执行权限</td><td>地址未按页对齐</td></tr>
+<tr><td><code>mem_write / mem_read</code></td><td>读写内存，放代码与数据</td><td>写到了未映射的页</td></tr>
+<tr><td><code>reg_write / reg_read</code></td><td>读写 x0–x30、SP、PC、NZCV</td><td>传参顺序搞反</td></tr>
+<tr><td><code>emu_start(begin, until)</code></td><td>从 begin 执行到 until 停住</td><td>until 设 0 会一直跑到非法地址</td></tr>
+<tr><td><code>hook_add(UC_HOOK_CODE, cb)</code></td><td>每条指令前回调</td><td>回调里做了重活，慢十倍</td></tr>
+</tbody></table></div>
+<p>下面是一个最小的可运行例子：把一段手写的 ARM64 机器码放进内存，调它算 <code>add(3, 4)</code>。</p>
+<div class="code">
+<div class="code-title">Unicorn 最小示例：执行一段 ARM64 代码</div>
+<pre><code>from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM
+from unicorn.arm64_const import UC_ARM64_REG_X0, UC_ARM64_REG_X1, UC_ARM64_REG_PC
+from unicorn import UC_HOOK_CODE
+
+mu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+BASE = 0x1000000
+mu.mem_map(BASE, 0x1000)
+
+# add x0, x0, x1 ; ret   （AArch64 机器码：0x8B010000, 0xD65F03C0）
+code = bytes.fromhex(&quot;0000018B C0035FD6&quot;.replace(&quot; &quot;, &quot;&quot;))
+mu.mem_write(BASE, code)
+
+mu.reg_write(UC_ARM64_REG_X0, 3)
+mu.reg_write(UC_ARM64_REG_X1, 4)
+
+# 每条指令打印一次 PC，观察执行过程
+def on_code(uc, address, size, user_data):
+    print(&quot;PC = 0x%x&quot; % address)
+mu.hook_add(UC_HOOK_CODE, on_code)
+
+mu.emu_start(BASE, BASE + len(code))
+print(&quot;x0 =&quot;, mu.reg_read(UC_ARM64_REG_X0))   # 7
+</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<figure class="flow" data-key="a_unicorn_loop">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">Unicorn 的执行循环：一条指令怎么被跑起来</b>
+    <span class="flow-sub">取指 → 译码 → 执行 → 更新寄存器与内存 → 回调检查</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">从 PC 指向的地址读出当前指令字节</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">按目标架构把字节翻译成中间表示</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">执行这条指令：更新寄存器、标志位与内存</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">如果地址命中 CODE 或 MEM Hook，先回调再继续</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">PC 推进到下一条指令，回到取指重新开始</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_unicorn_loop">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Unicorn 的执行循环：一条指令怎么被跑起来</span>
+  </div>
+  <p class="anim-sub">取指 → 译码 → 执行 → 更新寄存器与内存 → 回调检查</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unicorn_loop/f00.png" alt="Unicorn 的执行循环：一条指令怎么被跑起来 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>从 PC 指向的地址读出当前指令字节</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 从 PC 指向的地址读出当前指令字节</button>
+    <button type="button" data-i="1">2. 按目标架构把字节翻译成中间表示</button>
+    <button type="button" data-i="2">3. 执行这条指令：更新寄存器、标志位与内存</button>
+    <button type="button" data-i="3">4. 如果地址命中 CODE 或 MEM Hook，先回调再继续</button>
+    <button type="button" data-i="4">5. PC 推进到下一条指令，回到取指重新开始</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unicorn_loop.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["从 PC 指向的地址读出当前指令字节", "按目标架构把字节翻译成中间表示", "执行这条指令：更新寄存器、标志位与内存", "如果地址命中 CODE 或 MEM Hook，先回调再继续", "PC 推进到下一条指令，回到取指重新开始"]</script>
+
+<p>这段代码暴露了 Unicorn 的本质：<strong>它只做“取指—译码—执行—推进 PC”</strong>。一旦代码里出现 <code>svc #0</code>（系统调用）、或者跳到没有映射的地址，Unicorn 不会帮你处理，只会抛异常或停下。真实 so 里的每一条系统调用，都要外面有人接住。</p>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>可以把 Unicorn 想成一台没有操作系统的裸机 CPU：通电、给内存、给寄存器，它就老老实实跑指令。</p>
+<p>但 so 不是纯计算——它会去打开 <code>/proc/self/maps</code>、会读系统属性、会调 libc 的 <code>strlen</code>。这些在真机上由系统提供，在裸 CPU 上没人管。所以下一步就是：<strong>把这些“没人管的事”补上</strong>。</p>
+</div></aside>
+
+
+<h2 id="sec-2b">U01.2b ARM64 调用约定：调 so 函数前要摆对什么</h2>
+<p>在写 unidbg 脚本之前，先把「一次函数调用」在寄存器层面拆开。ARM64 的约定非常规整，记住五条就够用：</p>
+<div class="tbl"><table>
+<thead><tr><th>规则</th><th>说明</th><th>在 unidbg 里对应</th></tr></thead><tbody>
+<tr><td>参数 1–8</td><td>整型与指针依次放 <code>x0</code>–<code>x7</code></td><td><code>callFunction</code> 的 args 数组</td></tr>
+<tr><td>第 9 个起</td><td>通过栈传递，SP 要预留空间</td><td>超过 8 个参数要手动写栈</td></tr>
+<tr><td>间接返回值</td><td>返回大结构体时，<code>x8</code> 存缓冲区地址</td><td>先 <code>malloc</code> 一块内存传进去</td></tr>
+<tr><td>返回地址</td><td><code>bl</code> 把下一条指令地址写进 <code>LR</code>（<code>x30</code>）</td><td>unidbg 把 LR 设为哨兵地址</td></tr>
+<tr><td>返回值</td><td>整型/指针放 <code>x0</code>，浮点放 <code>v0</code></td><td>读 <code>x0</code> 或返回 <code>Double</code></td></tr>
+</tbody></table></div>
+<figure class="flow" data-key="a_arm64_call">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">ARM64 函数调用约定：参数和返回值放在哪</b>
+    <span class="flow-sub">x0–x7 传参，x0 回值，LR 记住返回地址，SP 指向栈顶</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">调用前：前 8 个整型或指针参数依次放进 x0–x7</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">如果函数返回大结构体，x8 存放结果缓冲区地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">bl 指令把下一条指令地址写进 LR（x30），函数返回时跳回</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">SP 指向栈顶，栈帧里保存局部变量与被调用者保存寄存器</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">函数返回时把结果放进 x0，调用方读 x0 拿返回值</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_arm64_call">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">ARM64 函数调用约定：参数和返回值放在哪</span>
+  </div>
+  <p class="anim-sub">x0–x7 传参，x0 回值，LR 记住返回地址，SP 指向栈顶</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_arm64_call/f00.png" alt="ARM64 函数调用约定：参数和返回值放在哪 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>调用前：前 8 个整型或指针参数依次放进 x0–x7</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 调用前：前 8 个整型或指针参数依次放进 x0–x7</button>
+    <button type="button" data-i="1">2. 如果函数返回大结构体，x8 存放结果缓冲区地址</button>
+    <button type="button" data-i="2">3. bl 指令把下一条指令地址写进 LR（x30），函数返回时跳回</button>
+    <button type="button" data-i="3">4. SP 指向栈顶，栈帧里保存局部变量与被调用者保存寄存器</button>
+    <button type="button" data-i="4">5. 函数返回时把结果放进 x0，调用方读 x0 拿返回值</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_arm64_call.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["调用前：前 8 个整型或指针参数依次放进 x0–x7", "如果函数返回大结构体，x8 存放结果缓冲区地址", "bl 指令把下一条指令地址写进 LR（x30），函数返回时跳回", "SP 指向栈顶，栈帧里保存局部变量与被调用者保存寄存器", "函数返回时把结果放进 x0，调用方读 x0 拿返回值"]</script>
+
+<p>调用约定搞错，症状往往很迷惑：函数「跑完了」但结果是个大数、或者直接崩在取地址上。遇到这种情况，先检查参数是不是按顺序放进了 x0–x7，返回值是不是从 x0 读的。</p>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>把寄存器想成一排「交接窗口」：调用方把参数放到 1 到 8 号窗口，把「办完事回来找我」的地址写进 LR，然后喊一声「开始」。被调用方从窗口拿参数，办完事把结果放回 1 号窗口，跳回 LR 指的地方。</p>
+<p>窗口摆错、或者忘了写回程地址，对方就会拿着错的东西干活，或者办完事找不到回来的路——这就是「跑飞」。</p>
+</div></aside>
+
+<h2 id="sec-2c">U01.2c 内存映射与权限：Unicorn 的地基</h2>
+<p>Unicorn 里所有「地址」都要先 <code>mem_map</code> 才有意义。映射时三件事必须给对：<strong>地址按页对齐、长度按页对齐、权限位</strong>。权限是「读、写、执行」的按位组合，缺一个就会在访问时抛异常。</p>
+<div class="code">
+<div class="code-title">映射内存并写入数据，再读回来</div>
+<pre><code>from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_PROT_ALL
+from unicorn import UC_HOOK_MEM_INVALID
+
+mu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+BASE = 0x2000000
+mu.mem_map(BASE, 0x1000, UC_PROT_ALL)     # 4KB 一页，读写执行
+
+mu.mem_write(BASE, b&quot;hello&quot;)
+print(mu.mem_read(BASE, 5))               # b&#x27;hello&#x27;
+
+# 访问未映射地址时的回调：能在这里看到「它想访问哪」
+def on_invalid(uc, access, address, size, value, user_data):
+    print(&quot;非法访问: access=%d addr=0x%x size=%d&quot; % (access, address, size))
+    return False                          # 返回 False 表示不修正，继续报错
+mu.hook_add(UC_HOOK_MEM_INVALID, on_invalid)
+</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<figure class="flow" data-key="a_unicorn_mem">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">Unicorn 内存映射：一块内存怎么被管起来</b>
+    <span class="flow-sub">mem_map 按页建立映射并设权限，越界或越权都会触发异常</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">mem_map 按 4KB 页对齐申请一段虚拟内存</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">为这段内存设置权限：可读、可写、可执行</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">mem_write 把代码或数据写进已映射区域</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">CPU 取指与读写时，按页权限检查每次访问</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">访问未映射地址或越权，触发 UC_HOOK_MEM_INVALID 回调</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_unicorn_mem">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">Unicorn 内存映射：一块内存怎么被管起来</span>
+  </div>
+  <p class="anim-sub">mem_map 按页建立映射并设权限，越界或越权都会触发异常</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unicorn_mem/f00.png" alt="Unicorn 内存映射：一块内存怎么被管起来 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>mem_map 按 4KB 页对齐申请一段虚拟内存</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. mem_map 按 4KB 页对齐申请一段虚拟内存</button>
+    <button type="button" data-i="1">2. 为这段内存设置权限：可读、可写、可执行</button>
+    <button type="button" data-i="2">3. mem_write 把代码或数据写进已映射区域</button>
+    <button type="button" data-i="3">4. CPU 取指与读写时，按页权限检查每次访问</button>
+    <button type="button" data-i="4">5. 访问未映射地址或越权，触发 UC_HOOK_MEM_INVALID 回调</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unicorn_mem.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["mem_map 按 4KB 页对齐申请一段虚拟内存", "为这段内存设置权限：可读、可写、可执行", "mem_write 把代码或数据写进已映射区域", "CPU 取指与读写时，按页权限检查每次访问", "访问未映射地址或越权，触发 UC_HOOK_MEM_INVALID 回调"]</script>
+
+<aside class="note"><span class="note-tag">要点</span><div>排查「非法内存访问」时，先看<strong>地址是不是 0</strong>、再看<strong>是不是刚好差一点</strong>。地址为 0 多半是符号没解析；差一点多半是越界或者栈没留够空间。</div></aside>
+
+<h2 id="sec-3">U01.3 unidbg 是什么：给 Unicorn 补一个 Android</h2>
+<p>unidbg 是一个 Java 框架（作者 1vanKuang 等，开源在 GitHub），它做两件事：<strong>用 Unicorn 当 CPU</strong>，然后<strong>在它上面模拟一整套 Android 运行时</strong>：</p>
+<ul>
+<li><code>AndroidEmulator</code>：模拟器入口，负责加载 ELF、管理内存、维护模块列表；</li>
+<li><code>DalvikVM</code>：模拟 Java 层，提供 JNIEnv 表、反射、异常；</li>
+<li><code>SyscallHandler</code>：拦截系统调用，把文件、内存、时间等请求转发出去；</li>
+<li>内置的 libc / liblog / libc++ 等实现：遇到导入符号时自动解析并提供一个“够用”的模拟实现。</li>
+</ul>
+<figure>
+<img src="../assets/f_u02_flow.png" alt="图 U01-2" width="1080">
+<figcaption><b>图 U01-2</b><span>unidbg 调一次 so 函数的六个阶段</span></figcaption>
+</figure>
+<p>一次完整的调用长这样：加载 ELF → 映射各段 → 解析依赖与导入符号并重定位 → 设置栈与参数 → <code>emu_start</code> 执行 → 读返回值。每一步都对应 unidbg 里的一段代码，也对应一个可能的失败点。</p>
+<div class="code">
+<div class="code-title">unidbg 最小示例：加载 so 并调用导出函数</div>
+<pre><code>// Java：加载 so，调用导出函数 add(int, int)
+AndroidEmulator emulator = new AndroidEmulator();
+emulator.loadLibrary(&quot;native-lib&quot;, true);   // 第二个参数：是否模拟 JNI
+
+Module module = emulator.getLibrary();
+// 找到导出符号 add，拿到它在模拟内存里的地址
+long addAddr = module.findSymbolByName(&quot;add&quot;).getAddress();
+
+// 准备参数：x0 = 3, x1 = 4
+Number[] args = new Number[]{3, 4};
+Number ret = module.callFunction(emulator, addAddr, args);
+System.out.println(&quot;ret = &quot; + ret.intValue());   // 7
+</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<figure class="flow" data-key="a_unidbg_call">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">unidbg 调一次 so 函数：六步走完</b>
+    <span class="flow-sub">加载 ELF → 映射内存 → 重定位 → 设栈与参数 → emu_start → 读返回值</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">解析 ELF 头与 program header，拿到每个段的地址、长度、权限</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">按段调用 mem_map 映射内存，.data 写初值，.bss 清零</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">解析导入符号并回填 GOT 与重定位表</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">设置 SP、x0–x7 参数，把 LR 指向哨兵地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">emu_start 开始执行，Hook 拦截 syscall 与外部调用</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">PC 到达哨兵地址即结束，读 x0 拿到返回值</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="860" data-n="6" data-key="a_unidbg_call">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">unidbg 调一次 so 函数：六步走完</span>
+  </div>
+  <p class="anim-sub">加载 ELF → 映射内存 → 重定位 → 设栈与参数 → emu_start → 读返回值</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unidbg_call/f00.png" alt="unidbg 调一次 so 函数：六步走完 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 6</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>解析 ELF 头与 program header，拿到每个段的地址、长度、权限</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 解析 ELF 头与 program header，拿到每个段的地址、长度、权限</button>
+    <button type="button" data-i="1">2. 按段调用 mem_map 映射内存，.data 写初值，.bss 清零</button>
+    <button type="button" data-i="2">3. 解析导入符号并回填 GOT 与重定位表</button>
+    <button type="button" data-i="3">4. 设置 SP、x0–x7 参数，把 LR 指向哨兵地址</button>
+    <button type="button" data-i="4">5. emu_start 开始执行，Hook 拦截 syscall 与外部调用</button>
+    <button type="button" data-i="5">6. PC 到达哨兵地址即结束，读 x0 拿到返回值</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unidbg_call.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["解析 ELF 头与 program header，拿到每个段的地址、长度、权限", "按段调用 mem_map 映射内存，.data 写初值，.bss 清零", "解析导入符号并回填 GOT 与重定位表", "设置 SP、x0–x7 参数，把 LR 指向哨兵地址", "emu_start 开始执行，Hook 拦截 syscall 与外部调用", "PC 到达哨兵地址即结束，读 x0 拿到返回值"]</script>
+
+<div class="tbl"><table>
+<thead><tr><th>unidbg 组件</th><th>负责什么</th><th>对应真机上的谁</th></tr></thead><tbody>
+<tr><td>AndroidEmulator</td><td>加载 so、映射内存、管理模块与栈</td><td>linker + 进程地址空间</td></tr>
+<tr><td>DalvikVM</td><td>JNIEnv、FindClass、反射、异常</td><td>ART</td></tr>
+<tr><td>SyscallHandler</td><td>openat / read / write / stat / mmap</td><td>内核 syscall 层</td></tr>
+<tr><td>AbstractJni</td><td>模拟 Java 对象与字段读写</td><td>JNI 桥</td></tr>
+<tr><td>IOResolver</td><td>把 so 里的路径映射到本地文件</td><td>文件系统</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>unidbg 不是“跑真机镜像”，它没有内核，也没有真正的 ART。它提供的是一套<strong>接口级模拟</strong>：只要你的 so 调用到的 API 都被它模拟了，就能跑；调用到没模拟的，就会报错或跑飞。</div></aside>
+
+<h2 id="sec-3b">U01.3b 组件协作：一次调用到底经过谁</h2>
+<p>把 unidbg 拆成五个角色，排错时就能快速定位「哪一层没接住」：</p>
+<figure>
+<img src="../assets/f_u03_components.png" alt="图 unidbg 内部组件协作" width="1080">
+<figcaption><b>图 U01-3</b><span>一次 callFunction 从你的代码出发，经过模拟器入口与三大组件，最终落到 Unicorn 与目标 so</span></figcaption>
+</figure>
+
+<div class="tbl"><table>
+<thead><tr><th>组件</th><th>你会在什么时候碰到它</th></tr></thead><tbody>
+<tr><td>AndroidEmulator</td><td>创建模拟器、加载 so、设置栈与内存布局</td></tr>
+<tr><td>Memory / Module</td><td>找导出符号、读内存、看模块列表</td></tr>
+<tr><td>DalvikVM / JNIEnv</td><td>so 里调 FindClass、GetMethodID、注册 native 方法</td></tr>
+<tr><td>SyscallHandler</td><td>报 Unsupported syscall，或文件读不到</td></tr>
+<tr><td>IOResolver</td><td>设备路径需要映射到本地文件时</td></tr>
+</tbody></table></div>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>把 unidbg 想成一个「代办窗口」：<strong>AndroidEmulator 是前台</strong>，负责接待你；<strong>Memory、DalvikVM、SyscallHandler 是后面的三个办事员</strong>；<strong>Unicorn 是楼下那台只会按指令干活的机器</strong>。</p>
+<p>so 提一个要求，前台转给对应办事员；办事员能办就办，办不了就报错给你。所以看到报错时，先判断「是哪个办事员说办不了」，再决定补哪一层。</p>
+</div></aside>
+
+<h2 id="sec-3c">U01.3c 模拟 JNI：Java 调用是怎么被接住的</h2>
+<p>so 里如果调了 <code>FindClass</code>、<code>GetMethodID</code>，说明它在跟 Java 层打交道。unidbg 不会真的启动一个 JVM，它按 <code>JNIEnv</code> 的函数表<strong>逐项应答</strong>：</p>
+<div class="code">
+<div class="code-title">重写 AbstractJni：告诉 unidbg 类和方法长什么样</div>
+<pre><code>public class MyJni extends AbstractJni {
+    @Override
+    public DvmClass callFindClass(Emulator&lt;?&gt; emulator, String className) {
+        // 只需要回应 so 真正会问的那几个类
+        if (&quot;com/example/app/Sign&quot;.equals(className)) {
+            return DvmClass.newInstance(emulator, className);
+        }
+        return super.callFindClass(emulator, className);
+    }
+
+    @Override
+    public DvmObject&lt;?&gt; callStaticObjectMethod(BaseVM vm, DvmClass dvmClass,
+                                               String signature, VarArg varArg) {
+        if (&quot;com/example/app/Sign-&gt;getSalt()Ljava/lang/String;&quot;.equals(signature)) {
+            return new StringObject(vm, &quot;fixed-salt&quot;);
+        }
+        return super.callStaticObjectMethod(vm, dvmClass, signature, varArg);
+    }
+}
+</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<figure class="flow" data-key="a_unidbg_jni">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">unidbg 模拟 JNI：Java 调用怎么被接住</b>
+    <span class="flow-sub">JNIEnv 函数表 → AbstractJni → Java 对象与反射</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">so 调 FindClass，传入类名，unidbg 返回一个 jclass 句柄</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">GetMethodID 按方法名与签名查到 jmethodID</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">NewObject 或 CallXxxMethod 创建对象、调用方法</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">GetField / SetField 读写 Java 字段值</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">最后处理异常检查与局部引用释放，完成一次 JNI 往返</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_unidbg_jni">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">unidbg 模拟 JNI：Java 调用怎么被接住</span>
+  </div>
+  <p class="anim-sub">JNIEnv 函数表 → AbstractJni → Java 对象与反射</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unidbg_jni/f00.png" alt="unidbg 模拟 JNI：Java 调用怎么被接住 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>so 调 FindClass，传入类名，unidbg 返回一个 jclass 句柄</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. so 调 FindClass，传入类名，unidbg 返回一个 jclass 句柄</button>
+    <button type="button" data-i="1">2. GetMethodID 按方法名与签名查到 jmethodID</button>
+    <button type="button" data-i="2">3. NewObject 或 CallXxxMethod 创建对象、调用方法</button>
+    <button type="button" data-i="3">4. GetField / SetField 读写 Java 字段值</button>
+    <button type="button" data-i="4">5. 最后处理异常检查与局部引用释放，完成一次 JNI 往返</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unidbg_jni.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["so 调 FindClass，传入类名，unidbg 返回一个 jclass 句柄", "GetMethodID 按方法名与签名查到 jmethodID", "NewObject 或 CallXxxMethod 创建对象、调用方法", "GetField / SetField 读写 Java 字段值", "最后处理异常检查与局部引用释放，完成一次 JNI 往返"]</script>
+
+<aside class="note"><span class="note-tag">要点</span><div>JNI 补环境的关键是<strong>只补它问的那几个签名</strong>。先用 Hook 打印所有 JNI 调用的签名，再去逐个回应，比一开始就写一个大而全的 JNI 实现高效得多。</div></aside>
+
+<h2 id="sec-4">U01.4 补环境：缺什么就补什么</h2>
+<p>这是用 unidbg 最花时间、也最像逆向的部分。so 里常见的“环境请求”就那么几类：</p>
+<div class="tbl"><table>
+<thead><tr><th>请求</th><th>在真机上是谁做的</th><th>在 unidbg 里怎么补</th></tr></thead><tbody>
+<tr><td><code>JNI_OnLoad</code> / <code>RegisterNatives</code></td><td>ART 调用 so 的初始化函数</td><td>重写 <code>AbstractJni</code>，提供 FindClass / GetMethodID</td></tr>
+<tr><td><code>openat</code> / <code>read</code></td><td>内核转发到文件系统</td><td>重写 <code>IOResolver</code> 或 <code>SyscallHandler</code></td></tr>
+<tr><td>系统属性 <code>__system_property_get</code></td><td>属性服务</td><td>在 <code>AbstractJni</code> 或符号 hook 里直接返回</td></tr>
+<tr><td><code>/proc/self/maps</code>、<code>cpuinfo</code></td><td>procfs</td><td>返回一份准备好的虚拟文件内容</td></tr>
+<tr><td><code>dlopen</code> / <code>dlsym</code></td><td>linker</td><td>unidbg 自带实现，缺依赖时补 so 文件</td></tr>
+<tr><td><code>pthread_create</code>、信号</td><td>libc + 内核</td><td>多数情况下用同步桩替代即可</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">补一个系统属性：直接让 __system_property_get 返回固定值</div>
+<pre><code>// 在 emulator 上挂一个符号 hook，拦截属性读取
+emulator.getSyscallHandler().addIOResolver(...);   // 路径映射
+
+// 更直接：在模块加载后，替换 __system_property_get 的实现
+Symbol sym = emulator.getLibrary().findSymbolByName(&quot;__system_property_get&quot;);
+emulator.getMemory().hook(sym.getAddress(), (emu, args) -&gt; {
+    // 参数：x0 = 属性名指针，x1 = 输出缓冲区
+    String name = emu.readCString(args[0]);
+    if (&quot;ro.product.model&quot;.equals(name)) {
+        emu.writeCString(args[1], &quot;Pixel 6&quot;);
+        return 13L;   // 返回写入长度
+    }
+    return 0L;
+});
+</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<figure class="flow" data-key="a_unidbg_env">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">补环境：unidbg 里缺什么就补什么</b>
+    <span class="flow-sub">JNI 表、syscall、dlopen、属性与 /proc，都是模拟器自己补出来的</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">JNI 调用：RegisterNatives、FindClass、GetMethodID 由 DalvikVM 模拟</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">系统调用：openat、read、write、stat 被拦截后转发到本地文件</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">dlopen 与 dlsym：加载依赖 so 并返回导出符号地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">属性与 /proc：补上系统属性、maps、cpuinfo 等虚拟内容</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">异常与线程：signal、pthread 与 errno 按需补齐，避免跑飞</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_unidbg_env">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">补环境：unidbg 里缺什么就补什么</span>
+  </div>
+  <p class="anim-sub">JNI 表、syscall、dlopen、属性与 /proc，都是模拟器自己补出来的</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unidbg_env/f00.png" alt="补环境：unidbg 里缺什么就补什么 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>JNI 调用：RegisterNatives、FindClass、GetMethodID 由 DalvikVM 模拟</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. JNI 调用：RegisterNatives、FindClass、GetMethodID 由 DalvikVM 模拟</button>
+    <button type="button" data-i="1">2. 系统调用：openat、read、write、stat 被拦截后转发到本地文件</button>
+    <button type="button" data-i="2">3. dlopen 与 dlsym：加载依赖 so 并返回导出符号地址</button>
+    <button type="button" data-i="3">4. 属性与 /proc：补上系统属性、maps、cpuinfo 等虚拟内容</button>
+    <button type="button" data-i="4">5. 异常与线程：signal、pthread 与 errno 按需补齐，避免跑飞</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unidbg_env.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["JNI 调用：RegisterNatives、FindClass、GetMethodID 由 DalvikVM 模拟", "系统调用：openat、read、write、stat 被拦截后转发到本地文件", "dlopen 与 dlsym：加载依赖 so 并返回导出符号地址", "属性与 /proc：补上系统属性、maps、cpuinfo 等虚拟内容", "异常与线程：signal、pthread 与 errno 按需补齐，避免跑飞"]</script>
+
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>补环境不是“把整个 Android 重写一遍”，而是<strong>只补它问你的那几句</strong>。跑起来报什么错，就去补什么；补完再跑，直到它不再问。</p>
+<p>所以正确的节奏是：先让它跑，拿到第一个错误，查这个错误来自哪个调用，补上，再跑。一次补一个，别一次写五百行。</p>
+</div></aside>
+
+<h2 id="sec-4b">U01.4b syscall：一次 openat 的旅程</h2>
+<p>文件读不到、属性拿不到，最后都会落到 syscall。ARM64 上系统调用号放 <code>x8</code>，参数在 <code>x0</code>–<code>x5</code>，用 <code>svc #0</code> 陷入。</p>
+<div class="code">
+<div class="code-title">重写 SyscallHandler：接管 openat 与 read</div>
+<pre><code>public class MySyscall extends SyscallHandler {
+    @Override
+    public boolean handleSyscall(Emulator&lt;?&gt; emulator, int NR, Object[] args) {
+        if (NR == ARM64Syscall.__NR_openat) {
+            // args[0]=dirfd, args[1]=pathname, args[2]=flags ...
+            String path = emulator.readCString(args[1]);
+            if (path.startsWith(&quot;/proc/&quot;)) {
+                // 返回一份准备好的虚拟内容，或转发到本地文件
+                return false;   // false 表示继续交给默认处理
+            }
+        }
+        return super.handleSyscall(emulator, NR, args);
+    }
+}
+</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<figure class="flow" data-key="a_unidbg_syscall">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">一次 openat 在 unidbg 里的旅程</b>
+    <span class="flow-sub">svc #0 → SyscallHandler → IOResolver → 本地文件</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">so 执行 svc #0，触发系统调用陷入</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">x8 里是调用号（如 openat），x0–x5 是参数</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">unidbg 的 SyscallHandler 按调用号分发处理</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">IOResolver 把 /proc/self/maps 这类路径映射到本地文件</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">把结果写回 x0，读不到就返回 -errno，与真机保持一致</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_unidbg_syscall">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">一次 openat 在 unidbg 里的旅程</span>
+  </div>
+  <p class="anim-sub">svc #0 → SyscallHandler → IOResolver → 本地文件</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unidbg_syscall/f00.png" alt="一次 openat 在 unidbg 里的旅程 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>so 执行 svc #0，触发系统调用陷入</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. so 执行 svc #0，触发系统调用陷入</button>
+    <button type="button" data-i="1">2. x8 里是调用号（如 openat），x0–x5 是参数</button>
+    <button type="button" data-i="2">3. unidbg 的 SyscallHandler 按调用号分发处理</button>
+    <button type="button" data-i="3">4. IOResolver 把 /proc/self/maps 这类路径映射到本地文件</button>
+    <button type="button" data-i="4">5. 把结果写回 x0，读不到就返回 -errno，与真机保持一致</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unidbg_syscall.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["so 执行 svc #0，触发系统调用陷入", "x8 里是调用号（如 openat），x0–x5 是参数", "unidbg 的 SyscallHandler 按调用号分发处理", "IOResolver 把 /proc/self/maps 这类路径映射到本地文件", "把结果写回 x0，读不到就返回 -errno，与真机保持一致"]</script>
+
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>说明</th><th>处理方向</th></tr></thead><tbody>
+<tr><td><code>Unsupported syscall</code></td><td>这个调用号没有 handler</td><td>补 <code>handleSyscall</code> 分支</td></tr>
+<tr><td>返回 <code>-ENOENT</code></td><td>路径没映射到本地文件</td><td>在 <code>IOResolver</code> 里加映射</td></tr>
+<tr><td>读到空内容</td><td>文件存在但内容为空</td><td>给一份与真机一致的虚拟内容</td></tr>
+<tr><td>errno 不对</td><td>错误码与真机不一致</td><td>按真机返回值修正</td></tr>
+</tbody></table></div>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>syscall 就是 so 对操作系统说的「暗号」。真机上有内核听懂这些暗号；模拟器里没有内核，所以每句暗号都得有人替它答。</p>
+<p>答错比不答更麻烦：不答会直接报错，答错会让程序拿着错数据继续跑，最后算出一个看起来正常但其实不对的结果。</p>
+</div></aside>
+
+<h2 id="sec-4c">U01.4c 补环境决策树：先问哪一句</h2>
+<p>补环境最怕「一次改十处」。正确的做法是：把报错翻译成「它在要什么」，再决定补哪一层。下面这张图是排查顺序：</p>
+<figure>
+<img src="../assets/f_u04_env_tree.png" alt="图 补环境决策树" width="1080">
+<figcaption><b>图 U01-4</b><span>从报错类型出发，判断该补 JNI、syscall、符号还是环境值</span></figcaption>
+</figure>
+
+<aside class="note"><span class="note-tag">要点</span><div>每补一处，就重跑一次，确认这个错误消失了、且没有引入新错误。<strong>一次只改一处</strong>，是补环境唯一靠谱的节奏。</div></aside>
+
+<h2 id="sec-5">U01.5 排错：PC 跑飞了先看哪里</h2>
+<p>unidbg 的报错信息往往很简短，但位置很准。按“停在哪 → 为什么停”的顺序查，比乱改快得多。</p>
+<div class="tbl"><table>
+<thead><tr><th>症状</th><th>最可能的原因</th><th>处理</th></tr></thead><tbody>
+<tr><td><code>Invalid memory read at 0x0</code></td><td>导入符号没解析，GOT 项为 0</td><td>看 <code>module.getNeedRelocate()</code>，补依赖 so 或实现符号</td></tr>
+<tr><td><code>Unsupported syscall</code></td><td>syscall 号没有对应的 handler</td><td>继承 <code>SyscallHandler</code>，重写 <code>syscall()</code></td></tr>
+<tr><td>PC 停在 <code>svc #0</code></td><td>系统调用被拦但没处理完</td><td>检查返回值与 errno 是否合理</td></tr>
+<tr><td>空指针 / <code>env</code> 为 0</td><td>JNIEnv 没传进去</td><td>确认 <code>callFunction</code> 的参数表带了 env 与 jclass</td></tr>
+<tr><td>死循环、一直不结束</td><td>Hook 回调没返回，或 <code>until</code> 地址设错</td><td>设一个“哨兵地址”作为 LR，让它返回时停住</td></tr>
+<tr><td>结果不对但能跑完</td><td>补的环境返回值太“假”</td><td>逐项对照真机上的返回值</td></tr>
+</tbody></table></div>
+<figure class="flow" data-key="a_unidbg_debug">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">unidbg 排错：PC 跑飞了先看哪里</b>
+    <span class="flow-sub">PC 非法 → 查符号解析；空指针 → 查 JNIEnv；死循环 → 查回调</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">先打印 PC 与寄存器，确认停在哪个模块、哪条指令</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">PC 跳到 0 或非法地址：多半是导入符号没解析、GOT 没回填</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">SP 越界或参数错位：检查栈分配与 x0–x7 的赋值顺序</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">空指针崩溃：确认 JNIEnv、JavaVM 与对象句柄都传进去了</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">卡死或死循环：检查 Hook 回调是否返回、是否漏了 PC 推进</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_unidbg_debug">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">unidbg 排错：PC 跑飞了先看哪里</span>
+  </div>
+  <p class="anim-sub">PC 非法 → 查符号解析；空指针 → 查 JNIEnv；死循环 → 查回调</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unidbg_debug/f00.png" alt="unidbg 排错：PC 跑飞了先看哪里 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>先打印 PC 与寄存器，确认停在哪个模块、哪条指令</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 先打印 PC 与寄存器，确认停在哪个模块、哪条指令</button>
+    <button type="button" data-i="1">2. PC 跳到 0 或非法地址：多半是导入符号没解析、GOT 没回填</button>
+    <button type="button" data-i="2">3. SP 越界或参数错位：检查栈分配与 x0–x7 的赋值顺序</button>
+    <button type="button" data-i="3">4. 空指针崩溃：确认 JNIEnv、JavaVM 与对象句柄都传进去了</button>
+    <button type="button" data-i="4">5. 卡死或死循环：检查 Hook 回调是否返回、是否漏了 PC 推进</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unidbg_debug.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["先打印 PC 与寄存器，确认停在哪个模块、哪条指令", "PC 跳到 0 或非法地址：多半是导入符号没解析、GOT 没回填", "SP 越界或参数错位：检查栈分配与 x0–x7 的赋值顺序", "空指针崩溃：确认 JNIEnv、JavaVM 与对象句柄都传进去了", "卡死或死循环：检查 Hook 回调是否返回、是否漏了 PC 推进"]</script>
+
+<aside class="note"><span class="note-tag">要点</span><div>排错时最有用的一句话是<strong>“它要什么，我就给什么”</strong>。不要猜它内部在干什么，先看它调了哪个 API、传了什么参数、期望什么返回值——这三件事在 Hook 里都能直接打印出来。</div></aside>
+
+<h2 id="sec-5b">U01.5b 回归验证：怎么证明模拟器算得对</h2>
+<p>模拟器能跑通，只说明「指令没崩」；要证明「结果对」，必须拿真机的输入输出做对照。</p>
+<div class="code">
+<div class="code-title">批量回归：把真机样本喂给模拟器逐条比对</div>
+<pre><code>import csv
+
+rows = list(csv.DictReader(open(&quot;samples.csv&quot;, encoding=&quot;utf-8&quot;)))
+ok = fail = 0
+for r in rows:
+    inp, expect = r[&quot;input&quot;], r[&quot;expect&quot;]
+    got = call_sign(emulator, module, inp)       # 你封装好的调用
+    if got == expect:
+        ok += 1
+    else:
+        fail += 1
+        print(&quot;MISMATCH input=%s expect=%s got=%s&quot; % (inp, expect, got))
+print(&quot;通过 %d / %d&quot; % (ok, ok + fail))
+</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<figure class="flow" data-key="a_unidbg_regress">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">回归验证：拿真机样本给模拟器打分</b>
+    <span class="flow-sub">真机抓 N 组输入输出 → 模拟器批量跑 → 逐条比对</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">在真机上用 Frida 记录 N 组输入、输出与参数</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">把样本整理成固定格式的用例文件</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">在 unidbg 里循环调用同一个函数，记录返回值</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">逐条比对真机与模拟器的结果，标出不一致的用例</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">对不一致的用例单独排查：是环境补错，还是算法没复现对</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_unidbg_regress">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">回归验证：拿真机样本给模拟器打分</span>
+  </div>
+  <p class="anim-sub">真机抓 N 组输入输出 → 模拟器批量跑 → 逐条比对</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_unidbg_regress/f00.png" alt="回归验证：拿真机样本给模拟器打分 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>在真机上用 Frida 记录 N 组输入、输出与参数</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 在真机上用 Frida 记录 N 组输入、输出与参数</button>
+    <button type="button" data-i="1">2. 把样本整理成固定格式的用例文件</button>
+    <button type="button" data-i="2">3. 在 unidbg 里循环调用同一个函数，记录返回值</button>
+    <button type="button" data-i="3">4. 逐条比对真机与模拟器的结果，标出不一致的用例</button>
+    <button type="button" data-i="4">5. 对不一致的用例单独排查：是环境补错，还是算法没复现对</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_unidbg_regress.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["在真机上用 Frida 记录 N 组输入、输出与参数", "把样本整理成固定格式的用例文件", "在 unidbg 里循环调用同一个函数，记录返回值", "逐条比对真机与模拟器的结果，标出不一致的用例", "对不一致的用例单独排查：是环境补错，还是算法没复现对"]</script>
+
+<div class="tbl"><table>
+<thead><tr><th>不一致的类型</th><th>可能原因</th><th>怎么查</th></tr></thead><tbody>
+<tr><td>全都对不上</td><td>参数顺序或返回值读错</td><td>先核对调用约定</td></tr>
+<tr><td>部分对不上</td><td>某个环境值（时间、随机、属性）不一致</td><td>把这些值固定成真机上的值</td></tr>
+<tr><td>长度对但内容错</td><td>编码或填充方式不同</td><td>打印中间结果逐段比对</td></tr>
+<tr><td>偶尔崩</td><td>内存越界或栈不够</td><td>加大栈空间，检查缓冲区长度</td></tr>
+</tbody></table></div>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>回归验证就像考试对答案：真机是标准答案，模拟器是你的答卷。只有逐题对过，才知道自己是真的会了，还是碰巧蒙对。</p>
+<p>更重要的是：<strong>样本要覆盖边界</strong>——空输入、超长输入、特殊字符。只测「正常情况」，等于没测。</p>
+</div></aside>
+
+<h2 id="sec-6">U01.6 高级用法：把模拟器当显微镜</h2>
+<p>模拟器最大的好处是<strong>可以停在任何一条指令上</strong>。几个常用套路：</p>
+<ul>
+<li><strong>指令级 trace</strong>：挂 <code>UC_HOOK_CODE</code>，把 PC 与寄存器写进日志，再按调用图归并；</li>
+<li><strong>内存访问监控</strong>：挂 <code>UC_HOOK_MEM_READ</code> / <code>WRITE</code>，看算法读写了哪些表；</li>
+<li><strong>算法脱壳</strong>：把解密后的字节直接 <code>mem_read</code> 出来，不必等真机 dump；</li>
+<li><strong>批量跑样本</strong>：写个循环喂 10 万个输入，比在手机上跑快两个数量级；</li>
+<li><strong>与 Frida 配合</strong>：真机上先用 Frida 找到函数地址与调用时机，再把这个函数搬到 unidbg 里单独跑。</li>
+</ul>
+<div class="code">
+<div class="code-title">用 Hook 打印每条指令，定位算法入口</div>
+<pre><code>from unicorn import UC_HOOK_CODE
+from unicorn.arm64_const import UC_ARM64_REG_PC, UC_ARM64_REG_X0
+
+def on_code(uc, address, size, user_data):
+    pc = uc.reg_read(UC_ARM64_REG_PC)
+    x0 = uc.reg_read(UC_ARM64_REG_X0)
+    print(&quot;0x%x  x0=0x%x&quot; % (pc, x0))
+
+uc.hook_add(UC_HOOK_CODE, on_code)
+</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
+<div class="tbl"><table>
+<thead><tr><th>Hook 类型</th><th>触发时机</th><th>典型用途</th></tr></thead><tbody>
+<tr><td><code>UC_HOOK_CODE</code></td><td>每条指令执行前</td><td>指令 trace、找循环与分支</td></tr>
+<tr><td><code>UC_HOOK_MEM_READ</code></td><td>读内存时</td><td>找 S 盒、查表、密钥</td></tr>
+<tr><td><code>UC_HOOK_MEM_WRITE</code></td><td>写内存时</td><td>找输出缓冲区、解密结果</td></tr>
+<tr><td><code>UC_HOOK_INTR</code></td><td>发生中断或异常</td><td>拦截 svc、处理非法指令</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-7">U01.7 把它放进你的逆向流程</h2>
+<p>模拟执行不是替代品，它是流程里的一环。一个顺手的组合：</p>
+<ol>
+<li><strong>真机定位</strong>：Frida 挂上关键函数，确认“哪个 so、哪个导出函数、什么参数、什么返回值”；</li>
+<li><strong>搬进模拟器</strong>：把 so 拷出来，用 unidbg 加载，调同一个函数，对比结果；</li>
+<li><strong>补环境</strong>：对着报错一个个补，直到结果与真机一致；</li>
+<li><strong>抽算法</strong>：用 trace 与内存 Hook 看清中间表与循环，重写成自己的实现；</li>
+<li><strong>回归验证</strong>：用真机抓的 100 组输入输出，验证你的复现实现；</li>
+<li><strong>回真机</strong>：把验证过的结论做成 hook 或补丁，回到真机上再测一次。</li>
+</ol>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>模拟器的价值不在“省事”，在<strong>“可控”</strong>。真机上你只能看它愿意给你看的；模拟器里你可以停在任意一条指令、改任意一个寄存器、把任意一段内存读出来。</p>
+<p>但也要记住它的边界：<strong>能跑 ≠ 结果对</strong>。补出来的环境如果返回值是编的，算出来的结果也是编的。所以每一步都要拿真机的输出做对照。</p>
+</div></aside>
+
+<h2 id="sec-7b">U01.7b 两条腿走路：真机定位 + 模拟器复现</h2>
+<p>把前面的内容串成一条工作流：</p>
+<figure>
+<img src="../assets/f_u05_workflow.png" alt="图 真机与模拟器协作流程" width="1080">
+<figcaption><b>图 U01-5</b><span>真机负责找到关键函数与基准样本，模拟器负责看懂、批量与验证</span></figcaption>
+</figure>
+
+<aside class="note"><span class="note-tag">要点</span><div>顺序不能反：<strong>先有真机基准，再谈模拟器复现</strong>。没有基准的「跑通」，只是自说自话。</div></aside>
+<h2 id="sec-8">U01.8 本章自测</h2>
+<ul>
+<li>Unicorn 和 unidbg 各自负责什么？各举一个例子。</li>
+<li><code>UC_HOOK_CODE</code> 在什么时机被调用？回调里适合做重活吗？</li>
+<li>PC 停在 0 或非法地址，最常见的原因是什么？</li>
+<li>为什么“能跑通”不等于“结果正确”？怎么验证？</li>
+<li>写一个最小的 Unicorn 脚本，执行一条 <code>add x0, x0, x1</code>。</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>学 unidbg 最快的路径不是读源码，而是<strong>拿一个最简单的 so 跑通，再逐步加复杂度</strong>：纯计算函数 → 调 libc → 读文件 → 调 JNI → 遇到反调试。每一步失败的原因都很具体，修一次就多懂一块。</div></aside>
+</article>
