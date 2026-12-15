@@ -85,6 +85,8 @@
 <a class="item" href="../ch/t01.html"><span class="num">T01</span>训练营一：给自写靶场 App 加一道检测，再绕过它</a>
 <a class="item" href="../ch/t02-hook.html"><span class="num">T02</span>训练营二：从一个陌生 App 里挖出一个算法</a>
 <a class="item" href="../ch/t03.html"><span class="num">T03</span>训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a>
+<a class="part" href="../part/09-unidbg.html">第九部 · 模拟执行：Unicorn 与 unidbg</a>
+<a class="item" href="../ch/u01-unicorn.html"><span class="num">U01</span>Unicorn 与 unidbg：把 so 放进沙盒里跑</a>
 <a class="part" href="../part/99-appendix.html">附录</a>
 <a class="item active" href="../ch/a01.html"><span class="num">A01</span>附录 A · 全书速查表</a>
 <a class="item" href="../ch/a02.html"><span class="num">A02</span>附录 B · 术语表</a>
@@ -244,7 +246,7 @@ adb shell &#x27;dmesg | grep -i avc | tail -20&#x27;</code></pre>
 <ul><li><strong>启动链</strong>：boot.img 五段 → AVB → init → zygote → App → linker，卡住就问「断在第几棒」。</li><li><strong>Hook 三型</strong>：GOT 只拦跨 so、Inline 要顾指令边界与 BTI、Java hook 记得 deopt 内联。</li><li><strong>注入六观测面</strong>：状态 / 映射 / 账本 / 线程 / 字符串 / 时序；差分检测看的是它们之间的关系。</li><li><strong>内核三件</strong>：cred 是权限真相、所有改动落到 PTE、KASLR 只平移不改相对偏移。</li><li><strong>验证八项</strong>：基本 Hook、冷启动、full GC、时延、回归、哈希、备份、已知限制清单。</li><li><strong>三条原则</strong>：先建模型再记细节；每个结论配一个可证伪实验；改完必须用同一套用例回归。</li></ul>
 <p>这张卡和 A02 的术语表是一对：卡告诉你该敲哪条命令，术语表告诉你日志里那个缩写到底指结构、动作还是状态。真到了「命令都对、就是没输出」的时候，直接翻到 A05——那里把这张卡摊开成了五层二分的排错手册。</p>
 </article>
-<div class="pager"><a href="t03.html"><span class="dir">上一讲</span>T03 训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a><a href="a02.html" style="text-align:right"><span class="dir">下一讲</span>A02 附录 B · 术语表</a></div>
+<div class="pager"><a href="u01-unicorn.html"><span class="dir">上一讲</span>U01 Unicorn 与 unidbg：把 so 放进沙盒里跑</a><a href="a02.html" style="text-align:right"><span class="dir">下一讲</span>A02 附录 B · 术语表</a></div>
 </main>
 <script src="../app.js"></script>
 </body>

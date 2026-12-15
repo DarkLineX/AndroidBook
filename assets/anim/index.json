@@ -812,5 +812,62 @@
     "title": "训练营二：从陌生 App 里挖出一个算法",
     "sub": "定位入口 → 抓输入输出 → 还原逻辑 → 验证",
     "delay": 860
+  },
+  "a_unicorn_loop": {
+    "key": "a_unicorn_loop",
+    "n": 5,
+    "labels": [
+      "从 PC 指向的地址读出当前指令字节",
+      "按目标架构把字节翻译成中间表示",
+      "执行这条指令：更新寄存器、标志位与内存",
+      "如果地址命中 CODE 或 MEM Hook，先回调再继续",
+      "PC 推进到下一条指令，回到取指重新开始"
+    ],
+    "title": "Unicorn 的执行循环：一条指令怎么被跑起来",
+    "sub": "取指 → 译码 → 执行 → 更新寄存器与内存 → 回调检查",
+    "delay": 860
+  },
+  "a_unidbg_call": {
+    "key": "a_unidbg_call",
+    "n": 6,
+    "labels": [
+      "解析 ELF 头与 program header，拿到每个段的地址、长度、权限",
+      "按段调用 mem_map 映射内存，.data 写初值，.bss 清零",
+      "解析导入符号并回填 GOT 与重定位表",
+      "设置 SP、x0–x7 参数，把 LR 指向哨兵地址",
+      "emu_start 开始执行，Hook 拦截 syscall 与外部调用",
+      "PC 到达哨兵地址即结束，读 x0 拿到返回值"
+    ],
+    "title": "unidbg 调一次 so 函数：六步走完",
+    "sub": "加载 ELF → 映射内存 → 重定位 → 设栈与参数 → emu_start → 读返回值",
+    "delay": 860
+  },
+  "a_unidbg_env": {
+    "key": "a_unidbg_env",
+    "n": 5,
+    "labels": [
+      "JNI 调用：RegisterNatives、FindClass、GetMethodID 由 DalvikVM 模拟",
+      "系统调用：openat、read、write、stat 被拦截后转发到本地文件",
+      "dlopen 与 dlsym：加载依赖 so 并返回导出符号地址",
+      "属性与 /proc：补上系统属性、maps、cpuinfo 等虚拟内容",
+      "异常与线程：signal、pthread 与 errno 按需补齐，避免跑飞"
+    ],
+    "title": "补环境：unidbg 里缺什么就补什么",
+    "sub": "JNI 表、syscall、dlopen、属性与 /proc，都是模拟器自己补出来的",
+    "delay": 860
+  },
+  "a_unidbg_debug": {
+    "key": "a_unidbg_debug",
+    "n": 5,
+    "labels": [
+      "先打印 PC 与寄存器，确认停在哪个模块、哪条指令",
+      "PC 跳到 0 或非法地址：多半是导入符号没解析、GOT 没回填",
+      "SP 越界或参数错位：检查栈分配与 x0–x7 的赋值顺序",
+      "空指针崩溃：确认 JNIEnv、JavaVM 与对象句柄都传进去了",
+      "卡死或死循环：检查 Hook 回调是否返回、是否漏了 PC 推进"
+    ],
+    "title": "unidbg 排错：PC 跑飞了先看哪里",
+    "sub": "PC 非法 → 查符号解析；空指针 → 查 JNIEnv；死循环 → 查回调",
+    "delay": 860
   }
 }
