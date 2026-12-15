@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03B Google 认证 TEE 证书：免解 BL 拿三绿</title>
+<link rel="stylesheet" href="../style.css">
+
+</head>
+<body class="">
+<input type="checkbox" id="nav-toggle" hidden>
+<label for="nav-toggle" class="nav-btn" aria-label="目录">☰</label>
+<aside class="sidebar">
+  <div class="brand"><a href="../index.html">
+    <span class="brand-k">ANDROID</span>
+    <span class="brand-t">安卓系统 逆向 · 内核 · 运行时</span>
+  </a></div>
+  <div class="search-wrap"><input id="q" type="search" placeholder="搜索章名…" autocomplete="off"></div>
+  <nav class="toc">
+<a class="part" href="../part/01-foundation.html">第一部 · 系统与检测基础</a>
+<a class="item" href="../ch/01-patch.html"><span class="num">01</span>APatch 的 root 原理</a>
+<a class="item" href="../ch/02-abl.html"><span class="num">02</span>Android 手机启动过程</a>
+<a class="item" href="../ch/03-tee.html"><span class="num">03</span>Android 硬件证明</a>
+<a class="item" href="../ch/03b-keybox.html"><span class="num">03B</span>Google 认证 TEE 证书</a>
+<a class="item" href="../ch/04.html"><span class="num">04</span>Android root 检测</a>
+<a class="item" href="../ch/05-zygote.html"><span class="num">05</span>Android App 启动过程</a>
+<a class="item" href="../ch/06-open.html"><span class="num">06</span>Android linker 启动过程</a>
+<a class="item" href="../ch/07-ptrace.html"><span class="num">07</span>Android ptrace 原理</a>
+<a class="item" href="../ch/08-fork.html"><span class="num">08</span>Android zygisk 原理</a>
+<a class="item" href="../ch/09-frida.html"><span class="num">09</span>Android hook 原理</a>
+<a class="item" href="../ch/10-frida.html"><span class="num">10</span>Android frida 源码讲解</a>
+<a class="item" href="../ch/11.html"><span class="num">11</span>Android 注入检测</a>
+<a class="item" href="../ch/12-java.html"><span class="num">12</span>Android Java Hook 原理</a>
+<a class="item" href="../ch/13-binder.html"><span class="num">13</span>Android IPC 相关内容</a>
+<a class="item" href="../ch/14-dex.html"><span class="num">14</span>Android dex 详解</a>
+<a class="item" href="../ch/15-scrcpy.html"><span class="num">15</span>Android 自动化</a>
+<a class="item" href="../ch/16.html"><span class="num">16</span>基础 hook 脚本、检测与算法分析</a>
+<a class="part" href="../part/02-kernel.html">第二部 · 内核基础</a>
+<a class="item" href="../ch/k01-fork.html"><span class="num">K01</span>Linux 进程、线程与调度</a>
+<a class="item" href="../ch/k02-vma.html"><span class="num">K02</span>Linux 内存管理</a>
+<a class="item" href="../ch/k03-vector.html"><span class="num">K03</span>ARM64 异常、中断与信号</a>
+<a class="item" href="../ch/k04-file.html"><span class="num">K04</span>VFS、文件系统与 procfs</a>
+<a class="item" href="../ch/k05-printk.html"><span class="num">K05</span>Linux 内核调试与追踪</a>
+<a class="item" href="../ch/k06-image.html"><span class="num">K06</span>BTF、vmlinux 与内核类型</a>
+<a class="item" href="../ch/k07-kallsyms.html"><span class="num">K07</span>内核符号、KASLR 与运行地址</a>
+<a class="item" href="../ch/k08-domain.html"><span class="num">K08</span>SELinux 安全模型</a>
+<a class="part" href="../part/03-frida.html">第三部 · Frida 详解：源码与兼容工程</a>
+<a class="item" href="../ch/f01-server.html"><span class="num">F01</span>Frida 整体启动、进程注入与 Zygote 门控</a>
+<a class="item" href="../ch/f02-gumjs.html"><span class="num">F02</span>Frida 第一个脚本运行时机</a>
+<a class="item" href="../ch/f03-java.html"><span class="num">F03</span>Frida Java.perform 原理</a>
+<a class="item" href="../ch/f04-webservice.html"><span class="num">F04</span>Frida server IPC 逻辑</a>
+<a class="item" href="../ch/f05-patch.html"><span class="num">F05</span>Frida server 与 Android SELinux</a>
+<a class="item" href="../ch/f06-pthread.html"><span class="num">F06</span>Frida 默认 Hook</a>
+<a class="item" href="../ch/f07-follow.html"><span class="num">F07</span>Frida Stalker 原理与修复</a>
+<a class="item" href="../ch/f08-glib.html"><span class="num">F08</span>Frida 线程名称处理</a>
+<a class="item" href="../ch/f09-relocation.html"><span class="num">F09</span>Frida 自定义 linker</a>
+<a class="item" href="../ch/f10-bionic.html"><span class="num">F10</span>Frida 线程结构体处理</a>
+<a class="item" href="../ch/f11-maps.html"><span class="num">F11</span>当前工程隐藏与兼容处理总表</a>
+<a class="part" href="../part/04-kpm.html">第四部 · 内核模块详解：KPM 内核工程</a>
+<a class="item" href="../ch/m01-kpm.html"><span class="num">M01</span>KPM 模块设计、装载与生命周期</a>
+<a class="item" href="../ch/m02-maps.html"><span class="num">M02</span>内核观察面与基础检测处理</a>
+<a class="item" href="../ch/m03-trampoline.html"><span class="num">M03</span>ARM64 指令 Hook 与 Text Shadow</a>
+<a class="item" href="../ch/m04-cpu.html"><span class="num">M04</span>ARM64 内核单步 Trace</a>
+<a class="item" href="../ch/m05-inherit.html"><span class="num">M05</span>硬件断点 Hook 与 Perf 生命周期</a>
+<a class="item" href="../ch/m06-inode.html"><span class="num">M06</span>SELinux 与 FD 安全扩展</a>
+<a class="item" href="../ch/m07-oem.html"><span class="num">M07</span>Android Chrome 多进程多开</a>
+<a class="part" href="../part/05-lsposed.html">第五部 · LSPosed 详解：运行时工程</a>
+<a class="item" href="../ch/l01-zygisk.html"><span class="num">L01</span>LSPosed 总体设计与进程进入</a>
+<a class="item" href="../ch/l02-artmethod.html"><span class="num">L02</span>LSPlant Java Hook 原理</a>
+<a class="item" href="../ch/l03-hookitem.html"><span class="num">L03</span>多模块回调与去优化</a>
+<a class="item" href="../ch/l04-sharedmemory.html"><span class="num">L04</span>模块 ClassLoader 与 DEX 生命周期</a>
+<a class="item" href="../ch/l05-native.html"><span class="num">L05</span>标识泛化与字符串源头治理</a>
+<a class="item" href="../ch/l06-bridge.html"><span class="num">L06</span>Binder、FD 与 linker 账本收口</a>
+<a class="item" href="../ch/l07-generated.html"><span class="num">L07</span>Android 16 ART / JVMTI 根因修复</a>
+<a class="item" href="../ch/l08-moving.html"><span class="num">L08</span>Android 14 / 16 分层适配</a>
+<a class="item" href="../ch/l09-classloader.html"><span class="num">L09</span>侧信道与结构差分检测</a>
+<a class="item" href="../ch/l10-hook.html"><span class="num">L10</span>验证矩阵与工程交付</a>
+<a class="part" href="../part/06-shell.html">第六部 · 企业壳实战</a>
+<a class="item" href="../ch/d01.html"><span class="num">D01</span>DexProtect 的检测逻辑拆解</a>
+<a class="item" href="../ch/d02-vmp.html"><span class="num">D02</span>DexProtect 的加固结构与脱壳路径</a>
+<a class="item" href="../ch/d03.html"><span class="num">D03</span>Promon 类方案的对抗思路</a>
+<a class="part" href="../part/07-plan.html">第七部 · 混淆与 VMP 进阶</a>
+<a class="item" href="../ch/p01-cfg.html"><span class="num">P01</span>二期主线：从编译原理到 VMP</a>
+<a class="item" href="../ch/p02.html"><span class="num">P02</span>混淆与反混淆的基本盘</a>
+<a class="part" href="../part/08-training.html">第八部 · 实战训练营</a>
+<a class="item" href="../ch/t01.html"><span class="num">T01</span>训练营一：给自写靶场 App 加一道检测，再绕过它</a>
+<a class="item" href="../ch/t02-hook.html"><span class="num">T02</span>训练营二：从一个陌生 App 里挖出一个算法</a>
+<a class="item" href="../ch/t03.html"><span class="num">T03</span>训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a>
+<a class="part" href="../part/09-unidbg.html">第九部 · 模拟执行：Unicorn 与 unidbg</a>
+<a class="item" href="../ch/u01-unicorn.html"><span class="num">U01</span>Unicorn 与 unidbg：把 so 放进沙盒里跑</a>
+<a class="part" href="../part/10-kernel-re.html">第十部 · 内核逆向与漏洞利用</a>
+<a class="item" href="../ch/kr01-image.html"><span class="num">KR01</span>内核镜像：boot.img、vmlinux 与设备树拆解</a>
+<a class="item" href="../ch/kr02-symbols.html"><span class="num">KR02</span>符号、地址与 KASLR</a>
+<a class="item" href="../ch/kr03-memory.html"><span class="num">KR03</span>内核内存原语：读、写与权限</a>
+<a class="item" href="../ch/kr04-heap.html"><span class="num">KR04</span>内核堆布局：SLUB、缓存与跨缓存</a>
+<a class="item" href="../ch/kr05-vuln.html"><span class="num">KR05</span>常见内核漏洞类型：越界、UAF 与类型混淆</a>
+<a class="item" href="../ch/kr06-exploit.html"><span class="num">KR06</span>典型利用链：msg_msg 与 pipe_buffer</a>
+<a class="item" href="../ch/kr07-privesc.html"><span class="num">KR07</span>提权落点与稳定化</a>
+<a class="item" href="../ch/kr08-hardening.html"><span class="num">KR08</span>内核加固与对抗：PAC、BTI、CFI 与 seccomp</a>
+<a class="item" href="../ch/kr09-debug.html"><span class="num">KR09</span>内核调试与追踪：QEMU、ftrace 与 kprobe</a>
+<a class="item" href="../ch/kr10-module.html"><span class="num">KR10</span>内核模块：编写、加载与逆向</a>
+<a class="part" href="../part/11-rom.html">第十一部 · ROM 编译与定制</a>
+<a class="item" href="../ch/r01-aosp.html"><span class="num">R01</span>AOSP 源码树与构建系统总览</a>
+<a class="item" href="../ch/r02-device.html"><span class="num">R02</span>设备树、产品配置与 Vendor Blobs</a>
+<a class="item" href="../ch/r03-soong.html"><span class="num">R03</span>Soong 与 Android.bp：模块怎么描述</a>
+<a class="item" href="../ch/r04-kernel.html"><span class="num">R04</span>内核编译与 GKI</a>
+<a class="item" href="../ch/r05-avb.html"><span class="num">R05</span>AVB、vbmeta 与签名</a>
+<a class="item" href="../ch/r06-partitions.html"><span class="num">R06</span>分区布局：静态分区与动态分区</a>
+<a class="item" href="../ch/r07-custom.html"><span class="num">R07</span>系统镜像定制：替换、增删与签名</a>
+<a class="item" href="../ch/r08-selinux.html"><span class="num">R08</span>SELinux 策略与定制适配</a>
+<a class="item" href="../ch/r09-ota.html"><span class="num">R09</span>OTA 与回滚：把改好的系统安全送上去</a>
+<a class="item" href="../ch/r10-porting.html"><span class="num">R10</span>移植一个 ROM 的完整路线</a>
+<a class="part" href="../part/12-arm64.html">第十二部 · ARM64 汇编</a>
+<a class="item" href="../ch/ar01-regs.html"><span class="num">AR01</span>ARM64 指令集与寄存器全景</a>
+<a class="item" href="../ch/ar02-loadstore.html"><span class="num">AR02</span>加载、存储与寻址模式</a>
+<a class="item" href="../ch/ar03-alu.html"><span class="num">AR03</span>运算、位操作与条件码</a>
+<a class="item" href="../ch/ar04-branch.html"><span class="num">AR04</span>分支、调用与栈帧</a>
+<a class="item" href="../ch/ar05-syscall.html"><span class="num">AR05</span>系统调用与异常进入</a>
+<a class="item" href="../ch/ar06-neon.html"><span class="num">AR06</span>浮点、NEON 与算法识别</a>
+<a class="item" href="../ch/ar07-read.html"><span class="num">AR07</span>读汇编实战：从函数到逻辑</a>
+<a class="item" href="../ch/ar08-tools.html"><span class="num">AR08</span>反汇编与动态验证</a>
+<a class="part" href="../part/99-appendix.html">附录</a>
+<a class="item" href="../ch/a01.html"><span class="num">A01</span>附录 A · 全书速查表</a>
+<a class="item" href="../ch/a02.html"><span class="num">A02</span>附录 B · 术语表</a>
+<a class="item" href="../ch/a03.html"><span class="num">A03</span>附录 C · 学习路线与实验环境</a>
+<a class="item" href="../ch/a04.html"><span class="num">A04</span>附录 D · 全书自测参考答案</a>
+<a class="item" href="../ch/a05.html"><span class="num">A05</span>附录 E · 常见问题与排错清单</a>
+</nav>
+  <div class="side-foot">V1.0 · 2026</div>
+</aside>
+<main class="content">
+<article class="chapter">
+<div class="ch-head"><span class="ch-no">03B</span><h1>Google 认证 TEE 证书：免解 BL 拿三绿</h1><p class="ch-en">keybox、证书链拦截与 Play Integrity 的攻防</p></div>
+<p class="lead">上一章讲的是“硬件证明为什么可信”。这一章讲现实里最常被问到的一件事：手机解了 BL、甚至 root 了，怎么还能拿到 Play Integrity 的 STRONG（俗称三绿）？答案通常落在一份叫 <code>keybox.xml</code> 的文件上。</p>
+
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>先记住一句话：<b>三绿不是“证明你这台手机没问题”，而是“证明你交上来的这张证书没问题”。</b>证书是芯片在工厂里用硬件密钥签的，它天生自洽；至于这张证书是不是你这台手机现签的、你的手机现在是什么状态，服务端其实看不到。</p>
+<p>所以“免解 BL 三绿”的整条技术路线可以浓缩成一句：<b>不去骗 TEE，而是把 TEE 吐出来的那份证书，在交给 App 之前换掉。</b></p>
+</div></aside>
+
+<h2 id="sec-1">03B.1 先把“免解 BL 三绿”这句话拆开</h2>
+<p>“免解 BL”这三个字其实有点误导。准确说，它不是“不用解锁就能过”，而是<b>“解锁了也能过”</b>——手机已经解了 BL、甚至 root 了，但 Play Integrity 仍然返回 STRONG。要做到这一点，得同时满足两件事：</p>
+<ul>
+<li><b>证书链能验通</b>：App 拿到的 attestation 证书链，必须能一路验到 Google 的硬件证明根证书。</li>
+<li><b>证书里的状态是“好”的</b>：<code>verifiedBootState = GREEN</code>、<code>deviceLocked = true</code>，补丁级别也要看着正常。</li>
+</ul>
+<p>解锁 BL 之后，真实 TEE 签出来的证书会写 <code>ORANGE</code>、<code>deviceLocked = false</code>，这一条就卡死了。于是只剩两条路：要么让 TEE 说假话（极难），要么把证书换掉（现实得多）。</p>
+
+<figure class="flow" data-key="kb_what">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">一次 attestation 请求，从 App 到 TEE 再回来</b>
+    <span class="flow-sub">证书在 TEE 里现签；拦截点就在“回来”的路上</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">App 调 Keystore，请求生成密钥并签发 attestation 证书，带上一个随机 challenge</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">请求经 Binder 进入 Keystore2，再下到 TEE（QSEE / Trusty）</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">TEE 生成密钥对，用厂商 Attestation Key 签出叶子证书，扩展里写入当前启动状态</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">证书链（叶子 + 中间 + 根）沿原路返回，交给 App</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">App 把证书链发给 Google 的 Play Integrity 服务端验签、验字段、出结论</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="880" data-n="5" data-key="a_kb_chain">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">keybox 证书链：从叶子一路验到 Google 根</span>
+  </div>
+  <p class="anim-sub">看签名 → 查有效期 → 验扩展 → 对根指纹</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_kb_chain/f00.png" alt="keybox 证书链 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>App 收到 attestation 证书链，第一张是绑定当前公钥的叶子证书</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. App 收到 attestation 证书链，第一张是绑定当前公钥的叶子证书</button>
+    <button type="button" data-i="1">2. 用中间证书的公钥验证叶子证书的签名，确认叶子确实由它签发</button>
+    <button type="button" data-i="2">3. 再用 Google 硬件证明根证书的公钥验证中间证书的签名</button>
+    <button type="button" data-i="3">4. 把链尾的根证书与本地内置的根做逐字节比对，防止换根</button>
+    <button type="button" data-i="4">5. 验签通过后读出叶子里的 KeyDescription 扩展：GREEN、locked、补丁级别</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kb_chain.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["App 收到 attestation 证书链，第一张是绑定当前公钥的叶子证书", "用中间证书的公钥验证叶子证书的签名，确认叶子确实由它签发", "再用 Google 硬件证明根证书的公钥验证中间证书的签名", "把链尾的根证书与本地内置的根做逐字节比对，防止换根", "验签通过后读出叶子里的 KeyDescription 扩展：GREEN、locked、补丁级别"]</script>
+
+<h2 id="sec-2">03B.2 keybox 是什么：一份从真机工厂里流出的证书</h2>
+<p>先纠正一个常见误解：<b>keybox 不是“破解工具”，它是一份证书材料。</b>它的结构大致长这样：</p>
+<pre><code>&lt;?xml version="1.0"?&gt;
+&lt;AndroidAttestation&gt;
+  &lt;NumberOfKeyboxes&gt;1&lt;/NumberOfKeyboxes&gt;
+  &lt;Keybox DeviceID="..."&gt;
+    &lt;Key algorithm="ecdsa"&gt;
+      &lt;PrivateKey format="pem"&gt;-----BEGIN PRIVATE KEY----- ... &lt;/PrivateKey&gt;
+      &lt;CertificateChain format="pem"&gt;
+        &lt;Certificate&gt;叶子证书：绑定 AK 公钥 + attestation 扩展&lt;/Certificate&gt;
+        &lt;Certificate&gt;中间证书：厂商签发&lt;/Certificate&gt;
+        &lt;Certificate&gt;根证书：Google 硬件证明根&lt;/Certificate&gt;
+      &lt;/CertificateChain&gt;
+    &lt;/Key&gt;
+  &lt;/Keybox&gt;
+&lt;/AndroidAttestation&gt;</code></pre>
+<p>里面最关键的是三样东西：</p>
+<div class="tbl"><table>
+<thead><tr><th>字段</th><th>是什么</th><th>为什么关键</th></tr></thead>
+<tbody>
+<tr><td><code>PrivateKey</code></td><td>Attestation Key（AK）私钥</td><td>用来给后续的“密钥认证”签名，必须和证书里的公钥配对</td></tr>
+<tr><td><code>CertificateChain</code></td><td>三张证书组成的链</td><td>服务端靠它验到 Google 根，链断一张就全废</td></tr>
+<tr><td>扩展字段</td><td>boot 状态、锁定状态、补丁级别、challenge 等</td><td>这些字段是服务端判断“设备可信”的直接依据</td></tr>
+</tbody></table></div>
+<p>那这些证书从哪来？正常情况下，是每一台真机在出厂产线上，由 TEE 生成一对 AK，再让厂商的中间证书签出一张叶子证书。这份材料如果被从某些工程机、售后工具或泄露的产线数据里导出，就成了一份“通用的 keybox”。</p>
+
+<figure>
+<img src="../assets/f_kb01_chain.png" alt="keybox 证书链与信任根" width="1080">
+<figcaption><b>图 3B-1</b><span>一份 keybox 里的三张证书，以及它们如何一路验到 Google 根</span></figcaption>
+</figure>
+
+<aside class="note"><span class="note-tag">要点</span><div>
+keybox 的证书里记录的是<b>签发那一刻那台机器</b>的状态，不是你现在这台机器。所以拿它来用，本质上是“借用别人的身份”。这也决定了它的两个天然破绽：<b>会被吊销</b>、<b>会和人重复</b>。
+</div></aside>
+
+<h2 id="sec-3">03B.3 证书链是怎么验的：一条不能断的信任线</h2>
+<p>服务端拿到证书链之后，验签顺序是从下往上：</p>
+<figure class="flow" data-key="kb_verify_chain">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">验签五步：叶子 → 中间 → 根 → 扩展 → challenge</b>
+    <span class="flow-sub">每一级都用上一级的公钥验证下一级的签名</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">取叶子证书，确认它绑定的公钥与本次请求的密钥一致</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">用中间证书的公钥验证叶子证书的签名</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">用 Google 硬件证明根证书的公钥验证中间证书的签名</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">把链尾根证书与本地内置的根做逐字节比对，防止“换根”</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">解析叶子里的 KeyDescription 扩展，读出启动状态与 challenge</span></div>
+  </div>
+</figure>
+<p>在本地用 OpenSSL 看一份 keybox 里的证书，命令很简单：</p>
+<pre><code># 把三张证书拆出来
+csplit -z keybox.pem '/-----BEGIN CERTIFICATE-----/' '{*}' 2&gt;/dev/null
+
+# 看叶子证书的扩展字段
+openssl x509 -in xx01 -noout -text | sed -n '/Android Key Attestation/,/Signature Algorithm/p'
+
+# 手动验一遍链
+openssl verify -CAfile root.pem -untrusted intermediate.pem leaf.pem</code></pre>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>验签这件事，本质上就是“盖章验章”：叶子证书上盖着中间证书的章，中间证书上盖着根的章，根证书的章是它自己盖的。服务端只要信根，就能顺着章一路信到叶子。</p>
+<p>所以伪造者的难点不在“造一张假证书”，而在“造一张能盖出同样章、还能对上根指纹的证书”——那需要根私钥，而根私钥在 Google 手里。</p>
+</div></aside>
+
+<h2 id="sec-4">03B.4 Tricky Store 的拦截点：证书链与 boot 状态</h2>
+<p>既然造不出真证书，那就换。Tricky Store 这类方案干的事情，可以用一句话概括：<b>不碰 TEE，只在“结果返回上层”的路上把它换掉。</b></p>
+<figure>
+<img src="../assets/f_kb02_inject.png" alt="免解 BL 三绿的注入路径" width="1080">
+<figcaption><b>图 3B-2</b><span>请求照常进 TEE，返回时被拦截层替换成 keybox 的证书链，同时伪造 boot 状态读取</span></figcaption>
+</figure>
+<p>具体有两个拦截点，缺一不可：</p>
+<div class="tbl"><table>
+<thead><tr><th>拦截点</th><th>拦什么</th><th>换成什么</th></tr></thead>
+<tbody>
+<tr><td>证书链返回处</td><td>Keystore 返回给 App 的 attestation 证书链</td><td>keybox 里的叶子证书 + 完整链</td></tr>
+<tr><td>boot 状态读取处</td><td><code>verifiedBootState</code>、<code>deviceLocked</code>、补丁级别等系统属性</td><td>GREEN / true / 指定的补丁级别</td></tr>
+</tbody></table></div>
+<p>为什么要同时拦？因为 Play Integrity 不只是看证书，它还会综合设备上报的状态。如果证书说 GREEN，但系统属性说 ORANGE，两边对不上，照样掉档。</p>
+<figure class="anim" data-delay="900" data-n="5" data-key="a_kb_inject">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">拦截替换：不碰 TEE，只换回来的那份证书</span>
+  </div>
+  <p class="anim-sub">请求照发 → 返回被换 → 上层以为 TEE 说了 GREEN</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_kb_inject/f00.png" alt="拦截替换 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>App 通过 Keystore 发起 attestation 请求，带上 challenge 与密钥参数</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. App 通过 Keystore 发起 attestation 请求，带上 challenge 与密钥参数</button>
+    <button type="button" data-i="1">2. 请求照常进入 Keystore2，TEE 也会真的生成一份证明</button>
+    <button type="button" data-i="2">3. 在结果返回给上层的路上，拦截层把叶子证书换成 keybox 里的那一张</button>
+    <button type="button" data-i="3">4. 替换时把 keybox 的中间证书与根证书一起附上，保证链能走通</button>
+    <button type="button" data-i="4">5. 上层验签成功，读到的 boot 状态是 GREEN、deviceLocked 为 true，于是 STRONG 通过</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kb_inject.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["App 通过 Keystore 发起 attestation 请求，带上 challenge 与密钥参数", "请求照常进入 Keystore2，TEE 也会真的生成一份证明", "在结果返回给上层的路上，拦截层把叶子证书换成 keybox 里的那一张", "替换时把 keybox 的中间证书与根证书一起附上，保证链能走通", "上层验签成功，读到的 boot 状态是 GREEN、deviceLocked 为 true，于是 STRONG 通过"]</script>
+
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>把这一节想成快递：App 下单要一份“设备健康证明”，TEE 真的做了并寄出，拦截层在半路把包裹里的文件换成另一份已经盖好章的。收件人（服务端）只看文件，看不出寄件人中途被调包。</p>
+<p>但调包有个前提：换进去的那份文件，得和“这次订单的编号（challenge）”对得上。这就是下一节要讲的东西。</p>
+</div></aside>
+
+<h2 id="sec-5">03B.5 服务器那一侧：Play Integrity 到底验了什么</h2>
+<p>很多人以为服务端只验“链通不通”，其实它验的东西要多得多：</p>
+<figure class="flow" data-key="kb_server">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">服务端的五道检查</b>
+    <span class="flow-sub">链、challenge、启动状态、锁定状态、设备指纹</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">验证书链：叶子 → 中间 → Google 硬件证明根</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">验 challenge：证书里的 attestationChallenge 必须等于本次下发的随机数</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">验启动状态：verifiedBootState 必须是 GREEN</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">验锁定状态：deviceLocked 必须是 true</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">验设备指纹：型号、补丁级别等与 Google 认证记录相符</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="900" data-n="5" data-key="a_kb_verify">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">服务器那一侧：Play Integrity 到底验了什么</span>
+  </div>
+  <p class="anim-sub">验链 → 验 challenge → 验字段 → 看设备指纹</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_kb_verify/f00.png" alt="服务器验签 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>第一步验链：叶子 → 中间 → Google 硬件证明根，任何一级签名不对直接拒</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 第一步验链：叶子 → 中间 → Google 硬件证明根，任何一级签名不对直接拒</button>
+    <button type="button" data-i="1">2. 第二步验 challenge：证书里的 attestationChallenge 必须等于本次下发的随机数，防重放</button>
+    <button type="button" data-i="2">3. 第三步验启动状态：verifiedBootState 必须是 GREEN</button>
+    <button type="button" data-i="3">4. 第四步验锁定：deviceLocked 必须是 true，解锁过的设备拿不到 STRONG</button>
+    <button type="button" data-i="4">5. 第五步看设备指纹：型号、补丁级别等要与 Google 的认证记录对得上，否则降档</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kb_verify.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["第一步验链：叶子 → 中间 → Google 硬件证明根，任何一级签名不对直接拒", "第二步验 challenge：证书里的 attestationChallenge 必须等于本次下发的随机数，防重放", "第三步验启动状态：verifiedBootState 必须是 GREEN", "第四步验锁定：deviceLocked 必须是 true，解锁过的设备拿不到 STRONG", "第五步看设备指纹：型号、补丁级别等要与 Google 的认证记录对得上，否则降档"]</script>
+
+<h2 id="sec-6">03B.6 四个破绽：为什么“能过”不等于“没问题”</h2>
+<p>keybox 方案之所以能骗过 Play Integrity，是因为它交上去的东西<b>确实自洽</b>。但它有三处“自洽不了”的地方，检测方就从这里翻盘：</p>
+<div class="tbl"><table>
+<thead><tr><th>破绽</th><th>表现</th><th>检测方怎么查</th></tr></thead>
+<tbody>
+<tr><td>challenge 对不上</td><td>换进去的证书里没有本次随机数，或随机数是旧的</td><td>每次请求下发新随机数，核对证书里的 attestationChallenge</td></tr>
+<tr><td>多设备共用</td><td>一堆机器返回同一张叶子证书、同一个序列号</td><td>统计证书指纹与序列号，跨设备去重</td></tr>
+<tr><td>字段与系统矛盾</td><td>证书写 Pixel 8 / 补丁 2024-01，系统 Build 却是别的</td><td>对比 <code>Build.MODEL</code>、补丁级别等运行时信息</td></tr>
+<tr><td>时延异常</td><td>拦截替换比真实 TEE 快一个数量级</td><td>统计 attestation 调用耗时分布</td></tr>
+</tbody></table></div>
+<figure class="anim" data-delay="900" data-n="5" data-key="a_kb_detect">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">检测方的翻盘：不看结果，看一致性</span>
+  </div>
+  <p class="anim-sub">证书 vs 运行时 → 多次请求 → 多设备 → 时延分布</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_kb_detect/f00.png" alt="一致性检测 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>把证书里的机型、补丁级别与运行时能读到的 Build 信息逐项比对，矛盾即露馅</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. 把证书里的机型、补丁级别与运行时能读到的 Build 信息逐项比对，矛盾即露馅</button>
+    <button type="button" data-i="1">2. 连续发起多次请求：challenge 必须每次不同，uniqueId 必须稳定但不与他人重复</button>
+    <button type="button" data-i="2">3. 在多台设备上收集证书链，若出现完全相同的序列号或公钥，说明共用了同一份 keybox</button>
+    <button type="button" data-i="3">4. 统计 attestation 调用耗时：真实 TEE 有固定开销，拦截替换往往快一个数量级</button>
+    <button type="button" data-i="4">5. 断开网络再请求：能立刻成功说明是本地替换，需要联网才成功则可能是转发</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kb_detect.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["把证书里的机型、补丁级别与运行时能读到的 Build 信息逐项比对，矛盾即露馅", "连续发起多次请求：challenge 必须每次不同，uniqueId 必须稳定但不与他人重复", "在多台设备上收集证书链，若出现完全相同的序列号或公钥，说明共用了同一份 keybox", "统计 attestation 调用耗时：真实 TEE 有固定开销，拦截替换往往快一个数量级", "断开网络再请求：能立刻成功说明是本地替换，需要联网才成功则可能是转发"]</script>
+
+<h2 id="sec-7">03B.7 动手：把 keybox 拆开看</h2>
+<p>拿到一份 keybox.xml，第一件事是把它拆开，确认链是否完整、字段是否对得上。下面是一段最小的 Python 检查脚本：</p>
+<pre><code>import xml.etree.ElementTree as ET
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+
+tree = ET.parse("keybox.xml")
+key = tree.find(".//Key")
+priv_pem = key.find("PrivateKey").text.encode()
+priv = serialization.load_pem_private_key(priv_pem, password=None)
+
+certs = [x509.load_pem_x509_certificate(c.text.encode())
+         for c in key.findall(".//Certificate")]
+
+print("链长度:", len(certs))
+print("叶子序列号:", hex(certs[0].serial_number))
+print("叶子公钥 == 私钥对应公钥:",
+      certs[0].public_key().public_numbers() == priv.public_key().public_numbers())
+print("叶子有效期:", certs[0].not_valid_before, "→", certs[0].not_valid_after)
+
+# 逐级验签
+for i in range(len(certs) - 1):
+    certs[i].verify_directly_issued_by(certs[i + 1])
+    print("第", i + 1, "级签名验证通过")</code></pre>
+<aside class="note"><span class="note-tag">要点</span><div>
+检查顺序建议：<b>先看链长度是否为 3 → 再看叶子和私钥是否配对 → 再逐级验签 → 最后看扩展字段</b>。很多“能用但过不了”的 keybox，问题出在叶子证书的公钥和私钥不配对，或者中间证书缺失。
+</div></aside>
+
+<h2 id="sec-8">03B.8 四条路线对比：代价各在哪</h2>
+<p>把前面所有方案摆在一起看，会发现没有“最强”，只有“你愿意接受哪种约束”：</p>
+<figure>
+<img src="../assets/f_kb03_routes.png" alt="拿到 STRONG 的四条路线对比" width="1080">
+<figcaption><b>图 3B-3</b><span>真机 TEE、keybox 注入、三绿转发、改 ROM 伪造状态，四条路线的代价对比</span></figcaption>
+</figure>
+<div class="tbl"><table>
+<thead><tr><th>路线</th><th>原理</th><th>优点</th><th>代价</th></tr></thead>
+<tbody>
+<tr><td>真机 TEE（未解锁）</td><td>硬件现签，链天然自洽</td><td>最稳，无法被一致性检测挑刺</td><td>必须锁 BL、不能 root</td></tr>
+<tr><td>keybox + 拦截替换</td><td>用泄露的真机证书替换返回结果</td><td>离线可用、时延低、实现简单</td><td>证书是借来的，会被吊销，多设备共用易被抓</td></tr>
+<tr><td>三绿转发</td><td>把请求发给一台干净真机代签</td><td>不用改本机证书</td><td>必须联网、时延可测、离线即失败</td></tr>
+<tr><td>改 ROM 伪造状态</td><td>改系统让 TEE 认为状态是 GREEN</td><td>不依赖外部证书</td><td>要过 AVB / vbmeta 校验，改动大、易被完整性检测发现</td></tr>
+</tbody></table></div>
+
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>这四条路可以类比成四种“证明身份”的方式：</p>
+<p>真机 TEE 是本人带着身份证去办；keybox 是捡到别人的身份证去办；转发是让本人替你跑一趟；改 ROM 是把身份证上的字改掉。</p>
+<p>哪一种最不容易被发现？本人去。哪一种最省事？捡身份证。这就是现实里 keybox 方案流行的原因——它省事，但风险全在“这张身份证不是你的”。</p>
+</div></aside>
+
+<h2 id="sec-9">03B.9 本章自测</h2>
+<ul>
+<li>keybox.xml 里最关键的三样东西是什么？为什么三者缺一不可？</li>
+<li>证书链验签的顺序是什么？为什么最后要“对根指纹”而不是只看签名？</li>
+<li>Tricky Store 为什么要同时拦截“证书链返回”和“boot 状态读取”？只拦一个会怎样？</li>
+<li>如果让你设计检测，除了证书内容，你还会查哪四项？</li>
+<li>为什么说“keybox 方案能过三绿，但不代表设备真的可信”？</li>
+</ul>
+</article>
+<div class="pager"><a href="03-tee.html"><span class="dir">上一讲</span>03 Android 硬件证明</a><a href="04.html" style="text-align:right"><span class="dir">下一讲</span>04 Android root 检测</a></div>
+</main>
+<script src="../app.js"></script>
+</body>
+</html>

@@ -7,7 +7,7 @@
 ## 这一版有什么
 
 - **讲得更细**：每一讲都补了现场引子、逐拍拆解、可复现实验、对照表与反直觉要点，把"是什么"讲成"怎么一步步发生"。
-- **看得见的过程**：97 幅流程图，启动链、COW 缺页、Inline Hook、Stalker、Text Shadow、SELinux 判定、Binder、DEX 回填、VMP 解释循环，以及 PLT/GOT 懒绑定、ptrace 注入时序、Zygisk specialize 窗口、ArtMethod 入口、KASLR 重定位、BTF 类型信息、ARM64 异常向量表、KPM 生命周期、硬件断点 Hook、ClassLoader 加载、scrcpy 推流链路、TEE 证书链、VFS 路径查找、kprobe 探针、trampoline、单步追踪、Chrome 多开、GumJS 事件循环、deopt 去优化、root 检测线索、注入检测痕迹、Java.perform 等待时机、frida-server IPC 通道、SELinux avc denied 解读、Interceptor 改指令、fork 写时复制、Binder 一次拷贝、Promon 三层检测、线程名隐藏、linker 重定位、bionic 线程结构体、maps 隐藏、标识泛化、JVMTI 根因定位、侧信道差分、hook 脚本骨架、混淆与 IR 化简、内核 VMA 观察面、分层适配、验证矩阵、训练营流程、Unicorn 执行循环、unidbg 调用链路、补环境与排错，以及 ARM64 的函数调用、寄存器接力、svc 往返等过程都能顺着箭头一步步看清。
+- **看得见的过程**：100 幅流程图，启动链、COW 缺页、Inline Hook、Stalker、Text Shadow、SELinux 判定、Binder、DEX 回填、VMP 解释循环，以及 PLT/GOT 懒绑定、ptrace 注入时序、Zygisk specialize 窗口、ArtMethod 入口、KASLR 重定位、BTF 类型信息、ARM64 异常向量表、KPM 生命周期、硬件断点 Hook、ClassLoader 加载、scrcpy 推流链路、TEE 证书链、VFS 路径查找、kprobe 探针、trampoline、单步追踪、Chrome 多开、GumJS 事件循环、deopt 去优化、root 检测线索、注入检测痕迹、Java.perform 等待时机、frida-server IPC 通道、SELinux avc denied 解读、Interceptor 改指令、fork 写时复制、Binder 一次拷贝、Promon 三层检测、线程名隐藏、linker 重定位、bionic 线程结构体、maps 隐藏、标识泛化、JVMTI 根因定位、侧信道差分、hook 脚本骨架、混淆与 IR 化简、内核 VMA 观察面、分层适配、验证矩阵、训练营流程、Unicorn 执行循环、unidbg 调用链路、补环境与排错，以及 ARM64 的函数调用、寄存器接力、svc 往返等过程都能顺着箭头一步步看清。
 
 全书围绕三条主线展开：**可信链**（怎么验证）、**运行链**（怎么执行）、**检测链**（怎么发现）。所有技术，都是在这三条线上的某个点做文章。
 
@@ -38,7 +38,7 @@
 ## 技术说明
 
 - 纯静态站点，无构建依赖，无 JavaScript 框架
-- 101 幅原理图（1080px 宽，扁平风格）+ 97 幅流程图 + 119 组可播放动图演示
+- 104 幅原理图（1080px 宽，扁平风格）+ 100 幅流程图 + 123 组可播放动图演示
 - 流程图以步骤卡片 + 箭头呈现，每张流程图后面都跟着一组可播放动图：支持播放/暂停、上一帧/下一帧、点击步骤跳转
 - 支持移动端、代码一键复制、目录搜索
 - `.nojekyll` 已启用，绕过 Jekyll 处理（文件名含下划线/特殊字符也能正常访问）

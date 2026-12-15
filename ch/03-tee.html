@@ -21,6 +21,7 @@
 <a class="item" href="../ch/01-patch.html"><span class="num">01</span>APatch 的 root 原理</a>
 <a class="item" href="../ch/02-abl.html"><span class="num">02</span>Android 手机启动过程</a>
 <a class="item" href="../ch/03-tee.html"><span class="num">03</span>Android 硬件证明</a>
+<a class="item" href="../ch/03b-keybox.html"><span class="num">03B</span>Google 认证 TEE 证书</a>
 <a class="item" href="../ch/04.html"><span class="num">04</span>Android root 检测</a>
 <a class="item" href="../ch/05-zygote.html"><span class="num">05</span>Android App 启动过程</a>
 <a class="item" href="../ch/06-open.html"><span class="num">06</span>Android linker 启动过程</a>
@@ -373,7 +374,7 @@ openssl verify -CAfile google-root.pem attest.pem # 验链是否追到信任根<
 <script type="application/json" class="anim-data">["App 请求在 TEE 内生成一对密钥，私钥永不离开安全世界", "构造 attestation challenge，把公钥与设备状态一起编码", "厂商的 Attestation Key 对请求签名，生成设备叶子证书", "叶子证书与厂商证书、Google 根证书串成完整证书链", "服务器逐级验签，并核对 challenge 与设备锁定状态"]</script>
 
 </article>
-<div class="pager"><a href="02-abl.html"><span class="dir">上一讲</span>02 Android 手机启动过程</a><a href="04.html" style="text-align:right"><span class="dir">下一讲</span>04 Android root 检测</a></div>
+<div class="pager"><a href="02-abl.html"><span class="dir">上一讲</span>02 Android 手机启动过程</a><a href="03b-keybox.html" style="text-align:right"><span class="dir">下一讲</span>03B Google 认证 TEE 证书</a></div>
 </main>
 <script src="../app.js"></script>
 </body>
