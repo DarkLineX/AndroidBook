@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AR04 分支、调用与栈帧</title>
+<link rel="stylesheet" href="../style.css">
+
+</head>
+<body class="">
+<input type="checkbox" id="nav-toggle" hidden>
+<label for="nav-toggle" class="nav-btn" aria-label="目录">☰</label>
+<aside class="sidebar">
+  <div class="brand"><a href="../index.html">
+    <span class="brand-k">ANDROID</span>
+    <span class="brand-t">安卓系统 逆向 · 内核 · 运行时</span>
+  </a></div>
+  <div class="search-wrap"><input id="q" type="search" placeholder="搜索章名…" autocomplete="off"></div>
+  <nav class="toc">
+<a class="part" href="../part/01-foundation.html">第一部 · 系统与检测基础</a>
+<a class="item" href="../ch/01-patch.html"><span class="num">01</span>APatch 的 root 原理</a>
+<a class="item" href="../ch/02-abl.html"><span class="num">02</span>Android 手机启动过程</a>
+<a class="item" href="../ch/03-tee.html"><span class="num">03</span>Android 硬件证明</a>
+<a class="item" href="../ch/04.html"><span class="num">04</span>Android root 检测</a>
+<a class="item" href="../ch/05-zygote.html"><span class="num">05</span>Android App 启动过程</a>
+<a class="item" href="../ch/06-open.html"><span class="num">06</span>Android linker 启动过程</a>
+<a class="item" href="../ch/07-ptrace.html"><span class="num">07</span>Android ptrace 原理</a>
+<a class="item" href="../ch/08-fork.html"><span class="num">08</span>Android zygisk 原理</a>
+<a class="item" href="../ch/09-frida.html"><span class="num">09</span>Android hook 原理</a>
+<a class="item" href="../ch/10-frida.html"><span class="num">10</span>Android frida 源码讲解</a>
+<a class="item" href="../ch/11.html"><span class="num">11</span>Android 注入检测</a>
+<a class="item" href="../ch/12-java.html"><span class="num">12</span>Android Java Hook 原理</a>
+<a class="item" href="../ch/13-binder.html"><span class="num">13</span>Android IPC 相关内容</a>
+<a class="item" href="../ch/14-dex.html"><span class="num">14</span>Android dex 详解</a>
+<a class="item" href="../ch/15-scrcpy.html"><span class="num">15</span>Android 自动化</a>
+<a class="item" href="../ch/16.html"><span class="num">16</span>基础 hook 脚本、检测与算法分析</a>
+<a class="part" href="../part/02-kernel.html">第二部 · 内核基础</a>
+<a class="item" href="../ch/k01-fork.html"><span class="num">K01</span>Linux 进程、线程与调度</a>
+<a class="item" href="../ch/k02-vma.html"><span class="num">K02</span>Linux 内存管理</a>
+<a class="item" href="../ch/k03-vector.html"><span class="num">K03</span>ARM64 异常、中断与信号</a>
+<a class="item" href="../ch/k04-file.html"><span class="num">K04</span>VFS、文件系统与 procfs</a>
+<a class="item" href="../ch/k05-printk.html"><span class="num">K05</span>Linux 内核调试与追踪</a>
+<a class="item" href="../ch/k06-image.html"><span class="num">K06</span>BTF、vmlinux 与内核类型</a>
+<a class="item" href="../ch/k07-kallsyms.html"><span class="num">K07</span>内核符号、KASLR 与运行地址</a>
+<a class="item" href="../ch/k08-domain.html"><span class="num">K08</span>SELinux 安全模型</a>
+<a class="part" href="../part/03-frida.html">第三部 · Frida 详解：源码与兼容工程</a>
+<a class="item" href="../ch/f01-server.html"><span class="num">F01</span>Frida 整体启动、进程注入与 Zygote 门控</a>
+<a class="item" href="../ch/f02-gumjs.html"><span class="num">F02</span>Frida 第一个脚本运行时机</a>
+<a class="item" href="../ch/f03-java.html"><span class="num">F03</span>Frida Java.perform 原理</a>
+<a class="item" href="../ch/f04-webservice.html"><span class="num">F04</span>Frida server IPC 逻辑</a>
+<a class="item" href="../ch/f05-patch.html"><span class="num">F05</span>Frida server 与 Android SELinux</a>
+<a class="item" href="../ch/f06-pthread.html"><span class="num">F06</span>Frida 默认 Hook</a>
+<a class="item" href="../ch/f07-follow.html"><span class="num">F07</span>Frida Stalker 原理与修复</a>
+<a class="item" href="../ch/f08-glib.html"><span class="num">F08</span>Frida 线程名称处理</a>
+<a class="item" href="../ch/f09-relocation.html"><span class="num">F09</span>Frida 自定义 linker</a>
+<a class="item" href="../ch/f10-bionic.html"><span class="num">F10</span>Frida 线程结构体处理</a>
+<a class="item" href="../ch/f11-maps.html"><span class="num">F11</span>当前工程隐藏与兼容处理总表</a>
+<a class="part" href="../part/04-kpm.html">第四部 · 内核模块详解：KPM 内核工程</a>
+<a class="item" href="../ch/m01-kpm.html"><span class="num">M01</span>KPM 模块设计、装载与生命周期</a>
+<a class="item" href="../ch/m02-maps.html"><span class="num">M02</span>内核观察面与基础检测处理</a>
+<a class="item" href="../ch/m03-trampoline.html"><span class="num">M03</span>ARM64 指令 Hook 与 Text Shadow</a>
+<a class="item" href="../ch/m04-cpu.html"><span class="num">M04</span>ARM64 内核单步 Trace</a>
+<a class="item" href="../ch/m05-inherit.html"><span class="num">M05</span>硬件断点 Hook 与 Perf 生命周期</a>
+<a class="item" href="../ch/m06-inode.html"><span class="num">M06</span>SELinux 与 FD 安全扩展</a>
+<a class="item" href="../ch/m07-oem.html"><span class="num">M07</span>Android Chrome 多进程多开</a>
+<a class="part" href="../part/05-lsposed.html">第五部 · LSPosed 详解：运行时工程</a>
+<a class="item" href="../ch/l01-zygisk.html"><span class="num">L01</span>LSPosed 总体设计与进程进入</a>
+<a class="item" href="../ch/l02-artmethod.html"><span class="num">L02</span>LSPlant Java Hook 原理</a>
+<a class="item" href="../ch/l03-hookitem.html"><span class="num">L03</span>多模块回调与去优化</a>
+<a class="item" href="../ch/l04-sharedmemory.html"><span class="num">L04</span>模块 ClassLoader 与 DEX 生命周期</a>
+<a class="item" href="../ch/l05-native.html"><span class="num">L05</span>标识泛化与字符串源头治理</a>
+<a class="item" href="../ch/l06-bridge.html"><span class="num">L06</span>Binder、FD 与 linker 账本收口</a>
+<a class="item" href="../ch/l07-generated.html"><span class="num">L07</span>Android 16 ART / JVMTI 根因修复</a>
+<a class="item" href="../ch/l08-moving.html"><span class="num">L08</span>Android 14 / 16 分层适配</a>
+<a class="item" href="../ch/l09-classloader.html"><span class="num">L09</span>侧信道与结构差分检测</a>
+<a class="item" href="../ch/l10-hook.html"><span class="num">L10</span>验证矩阵与工程交付</a>
+<a class="part" href="../part/06-shell.html">企业壳实战 · 持续更新</a>
+<a class="item" href="../ch/d01.html"><span class="num">D01</span>DexProtect 的检测逻辑拆解</a>
+<a class="item" href="../ch/d02-vmp.html"><span class="num">D02</span>DexProtect 的加固结构与脱壳路径</a>
+<a class="item" href="../ch/d03.html"><span class="num">D03</span>Promon 类方案的对抗思路</a>
+<a class="part" href="../part/07-plan.html">二期规划 · 混淆与 VMP</a>
+<a class="item" href="../ch/p01-cfg.html"><span class="num">P01</span>二期主线：从编译原理到 VMP</a>
+<a class="item" href="../ch/p02.html"><span class="num">P02</span>混淆与反混淆的基本盘</a>
+<a class="part" href="../part/08-training.html">实战训练营</a>
+<a class="item" href="../ch/t01.html"><span class="num">T01</span>训练营一：给自写靶场 App 加一道检测，再绕过它</a>
+<a class="item" href="../ch/t02-hook.html"><span class="num">T02</span>训练营二：从一个陌生 App 里挖出一个算法</a>
+<a class="item" href="../ch/t03.html"><span class="num">T03</span>训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a>
+<a class="part" href="../part/09-unidbg.html">第九部 · 模拟执行：Unicorn 与 unidbg</a>
+<a class="item" href="../ch/u01-unicorn.html"><span class="num">U01</span>Unicorn 与 unidbg：把 so 放进沙盒里跑</a>
+<a class="part" href="../part/10-kernel-re.html">第十部 · 内核逆向与漏洞利用</a>
+<a class="item" href="../ch/kr01-image.html"><span class="num">KR01</span>内核镜像：boot.img、vmlinux 与设备树拆解</a>
+<a class="item" href="../ch/kr02-symbols.html"><span class="num">KR02</span>符号、地址与 KASLR</a>
+<a class="item" href="../ch/kr03-memory.html"><span class="num">KR03</span>内核内存原语：读、写与权限</a>
+<a class="item" href="../ch/kr04-heap.html"><span class="num">KR04</span>内核堆布局：SLUB、缓存与跨缓存</a>
+<a class="item" href="../ch/kr05-vuln.html"><span class="num">KR05</span>常见内核漏洞类型：越界、UAF 与类型混淆</a>
+<a class="item" href="../ch/kr06-exploit.html"><span class="num">KR06</span>典型利用链：msg_msg 与 pipe_buffer</a>
+<a class="item" href="../ch/kr07-privesc.html"><span class="num">KR07</span>提权落点与稳定化</a>
+<a class="item" href="../ch/kr08-hardening.html"><span class="num">KR08</span>内核加固与对抗：PAC、BTI、CFI 与 seccomp</a>
+<a class="item" href="../ch/kr09-debug.html"><span class="num">KR09</span>内核调试与追踪：QEMU、ftrace 与 kprobe</a>
+<a class="item" href="../ch/kr10-module.html"><span class="num">KR10</span>内核模块：编写、加载与逆向</a>
+<a class="part" href="../part/11-rom.html">第十一部 · ROM 编译与定制</a>
+<a class="item" href="../ch/r01-aosp.html"><span class="num">R01</span>AOSP 源码树与构建系统总览</a>
+<a class="item" href="../ch/r02-device.html"><span class="num">R02</span>设备树、产品配置与 Vendor Blobs</a>
+<a class="item" href="../ch/r03-soong.html"><span class="num">R03</span>Soong 与 Android.bp：模块怎么描述</a>
+<a class="item" href="../ch/r04-kernel.html"><span class="num">R04</span>内核编译与 GKI</a>
+<a class="item" href="../ch/r05-avb.html"><span class="num">R05</span>AVB、vbmeta 与签名</a>
+<a class="item" href="../ch/r06-partitions.html"><span class="num">R06</span>分区布局：静态分区与动态分区</a>
+<a class="item" href="../ch/r07-custom.html"><span class="num">R07</span>系统镜像定制：替换、增删与签名</a>
+<a class="item" href="../ch/r08-selinux.html"><span class="num">R08</span>SELinux 策略与定制适配</a>
+<a class="item" href="../ch/r09-ota.html"><span class="num">R09</span>OTA 与回滚：把改好的系统安全送上去</a>
+<a class="item" href="../ch/r10-porting.html"><span class="num">R10</span>移植一个 ROM 的完整路线</a>
+<a class="part" href="../part/12-arm64.html">第十二部 · ARM64 汇编</a>
+<a class="item" href="../ch/ar01-regs.html"><span class="num">AR01</span>ARM64 指令集与寄存器全景</a>
+<a class="item" href="../ch/ar02-loadstore.html"><span class="num">AR02</span>加载、存储与寻址模式</a>
+<a class="item" href="../ch/ar03-alu.html"><span class="num">AR03</span>运算、位操作与条件码</a>
+<a class="item" href="../ch/ar04-branch.html"><span class="num">AR04</span>分支、调用与栈帧</a>
+<a class="item" href="../ch/ar05-syscall.html"><span class="num">AR05</span>系统调用与异常进入</a>
+<a class="item" href="../ch/ar06-neon.html"><span class="num">AR06</span>浮点、NEON 与算法识别</a>
+<a class="item" href="../ch/ar07-read.html"><span class="num">AR07</span>读汇编实战：从函数到逻辑</a>
+<a class="item" href="../ch/ar08-tools.html"><span class="num">AR08</span>反汇编与动态验证</a>
+<a class="part" href="../part/99-appendix.html">附录</a>
+<a class="item" href="../ch/a01.html"><span class="num">A01</span>附录 A · 全书速查表</a>
+<a class="item" href="../ch/a02.html"><span class="num">A02</span>附录 B · 术语表</a>
+<a class="item" href="../ch/a03.html"><span class="num">A03</span>附录 C · 学习路线与实验环境</a>
+<a class="item" href="../ch/a04.html"><span class="num">A04</span>附录 D · 全书自测参考答案</a>
+<a class="item" href="../ch/a05.html"><span class="num">A05</span>附录 E · 常见问题与排错清单</a>
+</nav>
+  <div class="side-foot">V1.0 · 2026</div>
+</aside>
+<main class="content">
+<article class="chapter">
+<div class="ch-head"><span class="ch-no">AR04</span><h1>分支、调用与栈帧</h1><p class="ch-en">b / bl / blr / ret，以及 x29 链怎么回溯</p></div>
+<p class="lead">控制流只有几种改法：直接跳、带链接跳、跳寄存器、返回。把这几种分清楚，函数边界和调用关系就出来了。</p>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+
+<p><code>bl</code> 是“打电话”：拨过去，同时记下回来该接哪一行（写进 X30）。<code>ret</code> 是“挂电话”：按 X30 回去。<code>b</code> 是“直接走过去”，不记路。跳到寄存器（<code>br xN</code> / <code>blr xN</code>）常用于函数指针、虚函数表、跳转表——也是分析时最需要盯的地方。</p>
+
+</div></aside>
+
+<h2 id="sec-1">AR04.1 跳转指令</h2>
+<figure>
+<img src="../assets/f_ar03_branch.png" alt="图 AR04-1" width="1080">
+<figcaption><b>图 AR04-1</b><span>分支与调用：b / bl / blr / ret 与条件码</span></figcaption>
+</figure>
+
+<div class="tbl"><table>
+<thead><tr><th>指令</th><th>是否写 X30</th><th>典型用途</th></tr></thead><tbody>
+<tr><td>b label</td><td>否</td><td>循环、if 分支、尾调用</td></tr>
+<tr><td>bl func</td><td>是</td><td>普通函数调用</td></tr>
+<tr><td>blr xN</td><td>是</td><td>函数指针、虚函数、PLT</td></tr>
+<tr><td>br xN</td><td>否</td><td>跳转表（switch）、尾调用优化</td></tr>
+<tr><td>ret</td><td>否</td><td>函数返回（跳到 X30）</td></tr>
+<tr><td>cbz / cbnz</td><td>否</td><td>判零跳转，不依赖 NZCV</td></tr>
+<tr><td>tbz / tbnz</td><td>否</td><td>测某一位是否为 0 / 1</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-2">AR04.2 栈帧与回溯</h2>
+<figure>
+<img src="../assets/f_ar04_stack.png" alt="图 AR04-2" width="1080">
+<figcaption><b>图 AR04-2</b><span>栈帧布局：从 sp 到 x29 的一条链</span></figcaption>
+</figure>
+
+<div class="code">
+<div class="code-title">手动走一遍 x29 链</div>
+<pre><code># 假设崩溃现场给出 x29 和 x30
+frame = x29
+while frame:
+    print(&quot;saved x29:&quot;, read64(frame))
+    print(&quot;return addr:&quot;, read64(frame + 8))
+    frame = read64(frame)</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
+<p>栈帧里 <code>[x29]</code> 存的是上一帧的 x29，<code>[x29+8]</code> 存的是返回地址。很多设备的崩溃栈就是靠这条链一路走回去的。开了 <code>-fomit-frame-pointer</code> 的库可能没有 x29 链，这时要靠 <code>.eh_frame</code> / unwind 表。</p>
+
+<h2 id="sec-3">AR04.3 switch 跳转表</h2>
+<figure class="flow" data-key="ar_switch_table">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">switch 被编译成跳转表</b>
+    <span class="flow-sub">边界检查 → 查表 → 加到基址 → 间接跳转</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">cmp w0, #N；b.hi default 做越界检查</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">adrp / add 取跳转表基址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">ldrsw x1, [table, w0, lsl #2] 读表项（32 位相对偏移）</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">add x1, table, x1 算出目标地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">br x1 间接跳到对应的 case 块</span></div>
+  </div>
+</figure>
+<figure class="anim" data-delay="860" data-n="5" data-key="a_ar_switch">
+  <div class="anim-head">
+    <span class="anim-badge">动图演示</span>
+    <span class="anim-title">switch 被编译成跳转表</span>
+  </div>
+  <p class="anim-sub">越界检查 → 查表 → 加基址 → 间接跳转</p>
+  <div class="anim-stage">
+    <img class="anim-frame" src="../assets/anim/a_ar_switch/f00.png" alt="switch 被编译成跳转表 第 1 帧" width="1000">
+    <button class="anim-big" type="button" aria-label="播放">▶</button>
+  </div>
+  <div class="anim-bar">
+    <button class="anim-play" type="button">▶ 播放</button>
+    <button class="anim-prev" type="button" title="上一帧">‹</button>
+    <div class="anim-track"><div class="anim-fill"></div></div>
+    <button class="anim-next" type="button" title="下一帧">›</button>
+    <span class="anim-count">1 / 5</span>
+  </div>
+  <div class="anim-caption"><b>第 1 步</b><span>cmp w0, #N；b.hi default 做越界检查</span></div>
+  <div class="anim-steps">
+    <button type="button" data-i="0">1. cmp w0, #N；b.hi default 做越界检查</button>
+    <button type="button" data-i="1">2. adrp / add 取跳转表基址</button>
+    <button type="button" data-i="2">3. ldrsw x1, [table, w0, lsl #2] 读表项（32 位相对偏移）</button>
+    <button type="button" data-i="3">4. add x1, table, x1 算出目标地址</button>
+    <button type="button" data-i="4">5. br x1 间接跳到对应的 case 块</button>
+  </div>
+  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_switch.gif">GIF 自动播放版</a>。</p></noscript>
+</figure>
+<script type="application/json" class="anim-data">["cmp w0, #N；b.hi default 做越界检查", "adrp / add 取跳转表基址", "ldrsw x1, [table, w0, lsl #2] 读表项（32 位相对偏移）", "add x1, table, x1 算出目标地址", "br x1 间接跳到对应的 case 块"]</script>
+
+<aside class="note"><span class="note-tag">要点</span><div>看到 <code>br xN</code> 前面紧跟一次 <code>ldr</code> 和 <code>add</code>，基本就是 switch 跳转表。静态分析时要把表里的偏移读出来，才能恢复每个 case 的去向。</div></aside>
+
+<h2 id="sec-4">AR04.4 本章自测</h2>
+<ul>
+<li><code>bl</code> 和 <code>br</code> 的关键区别是什么？</li>
+<li>x29 链断了还能怎么恢复调用栈？</li>
+<li>怎么从汇编识别一个 switch 跳转表？</li>
+<li>尾调用为什么可以省掉一次 <code>bl</code>？</li>
+</ul>
+<h2 id="deep-1">深入：栈帧就是“每次调用都新开一张白纸”</h2>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>函数调用时，CPU 会把返回地址放进 <code>X30</code>，但嵌套调用会把它覆盖，所以每个函数开头先把 <code>X29</code>、<code>X30</code> 压到栈上，再把当前栈指针记到 <code>X29</code> 里——这就是<b>栈帧</b>。</p>
+<p>函数返回时再弹回来，恢复现场。栈回溯（backtrace）就是顺着 <code>X29</code> 这条链一级一级往上找返回地址。</p>
+</div></aside>
+<p>标准开场白长这样：</p>
+<div class="code">
+<div class="code-title">典型函数序言与尾声</div>
+<pre><code>stp x29, x30, [sp, #-16]!   ; 压入旧帧指针和返回地址
+mov x29, sp                 ; 记录本帧基址
+sub sp, sp, #32             ; 给局部变量腾空间
+...
+ldp x29, x30, [sp], #16     ; 恢复
+ret                         ; 跳回 x30</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>看到 <code>stp x29, x30</code> 就知道“一个新函数开始了”；看到 <code>ldp x29, x30 ... ret</code> 就知道“这个函数结束了”。中间出现的 <code>BL</code> 是函数调用（跳过去并把返回地址放 X30），<code>B</code> 是无条件跳转（不返回，常是尾调用或循环）。</p>
+<aside class="note"><span class="note-tag">要点</span><div>有些优化后的函数没有标准序言（叶子函数），这时不要硬按栈帧模板去套，直接看它用了哪些寄存器。</div></aside>
+
+</article>
+<div class="pager"><a href="ar03-alu.html"><span class="dir">上一讲</span>AR03 运算、位操作与条件码</a><a href="ar05-syscall.html" style="text-align:right"><span class="dir">下一讲</span>AR05 系统调用与异常进入</a></div>
+</main>
+<script src="../app.js"></script>
+</body>
+</html>
