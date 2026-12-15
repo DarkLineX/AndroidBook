@@ -869,5 +869,355 @@
     "title": "unidbg 排错：PC 跑飞了先看哪里",
     "sub": "PC 非法 → 查符号解析；空指针 → 查 JNIEnv；死循环 → 查回调",
     "delay": 860
+  },
+  "a_arm64_call": {
+    "key": "a_arm64_call",
+    "n": 5,
+    "labels": [
+      "调用前：前 8 个整型或指针参数依次放进 x0–x7",
+      "如果函数返回大结构体，x8 存放结果缓冲区地址",
+      "bl 指令把下一条指令地址写进 LR（x30），函数返回时跳回",
+      "SP 指向栈顶，栈帧里保存局部变量与被调用者保存寄存器",
+      "函数返回时把结果放进 x0，调用方读 x0 拿返回值"
+    ],
+    "title": "ARM64 函数调用约定：参数和返回值放在哪",
+    "sub": "x0–x7 传参，x0 回值，LR 记住返回地址，SP 指向栈顶",
+    "delay": 860
+  },
+  "a_unicorn_mem": {
+    "key": "a_unicorn_mem",
+    "n": 5,
+    "labels": [
+      "mem_map 按 4KB 页对齐申请一段虚拟内存",
+      "为这段内存设置权限：可读、可写、可执行",
+      "mem_write 把代码或数据写进已映射区域",
+      "CPU 取指与读写时，按页权限检查每次访问",
+      "访问未映射地址或越权，触发 UC_HOOK_MEM_INVALID 回调"
+    ],
+    "title": "Unicorn 内存映射：一块内存怎么被管起来",
+    "sub": "mem_map 按页建立映射并设权限，越界或越权都会触发异常",
+    "delay": 860
+  },
+  "a_unidbg_jni": {
+    "key": "a_unidbg_jni",
+    "n": 5,
+    "labels": [
+      "so 调 FindClass，传入类名，unidbg 返回一个 jclass 句柄",
+      "GetMethodID 按方法名与签名查到 jmethodID",
+      "NewObject 或 CallXxxMethod 创建对象、调用方法",
+      "GetField / SetField 读写 Java 字段值",
+      "最后处理异常检查与局部引用释放，完成一次 JNI 往返"
+    ],
+    "title": "unidbg 模拟 JNI：Java 调用怎么被接住",
+    "sub": "JNIEnv 函数表 → AbstractJni → Java 对象与反射",
+    "delay": 860
+  },
+  "a_unidbg_syscall": {
+    "key": "a_unidbg_syscall",
+    "n": 5,
+    "labels": [
+      "so 执行 svc #0，触发系统调用陷入",
+      "x8 里是调用号（如 openat），x0–x5 是参数",
+      "unidbg 的 SyscallHandler 按调用号分发处理",
+      "IOResolver 把 /proc/self/maps 这类路径映射到本地文件",
+      "把结果写回 x0，读不到就返回 -errno，与真机保持一致"
+    ],
+    "title": "一次 openat 在 unidbg 里的旅程",
+    "sub": "svc #0 → SyscallHandler → IOResolver → 本地文件",
+    "delay": 860
+  },
+  "a_unidbg_regress": {
+    "key": "a_unidbg_regress",
+    "n": 5,
+    "labels": [
+      "在真机上用 Frida 记录 N 组输入、输出与参数",
+      "把样本整理成固定格式的用例文件",
+      "在 unidbg 里循环调用同一个函数，记录返回值",
+      "逐条比对真机与模拟器的结果，标出不一致的用例",
+      "对不一致的用例单独排查：是环境补错，还是算法没复现对"
+    ],
+    "title": "回归验证：拿真机样本给模拟器打分",
+    "sub": "真机抓 N 组输入输出 → 模拟器批量跑 → 逐条比对",
+    "delay": 860
+  },
+  "a_bootimg_unpack": {
+    "key": "a_bootimg_unpack",
+    "n": 5,
+    "labels": [
+      "读 boot header：确认魔数、版本、各段的大小与加载地址",
+      "取出 kernel 段，通常是 gzip 或 lz4 压缩的内核镜像",
+      "取出 ramdisk，里面是 init 与第一阶段挂载脚本",
+      "取出 dtb 设备树，它描述内存、中断与设备节点",
+      "读出 cmdline 与 bootconfig，它们决定内核启动参数"
+    ],
+    "title": "boot.img 拆包：一个镜像里装了什么",
+    "sub": "boot header → kernel → ramdisk → dtb → 各自落到不同地址",
+    "delay": 860
+  },
+  "a_vmlinux_reloc": {
+    "key": "a_vmlinux_reloc",
+    "n": 5,
+    "labels": [
+      "解压压缩过的内核镜像，得到可执行的 ELF 内容",
+      "按 ELF 段把 .text、.data、.bss 放到各自的虚拟地址",
+      "处理重定位表：修正绝对地址与长跳转",
+      "叠加 KASLR 随机偏移，整个内核在虚拟地址空间里平移",
+      "跳到内核入口开始执行，随后建立页表、初始化子系统"
+    ],
+    "title": "内核解压与重定位：vmlinux 是怎么被摆好的",
+    "sub": "解压 → 按段加载 → 重定位 → 处理绝对地址 → 跳到入口",
+    "delay": 860
+  },
+  "a_kallsyms_lookup": {
+    "key": "a_kallsyms_lookup",
+    "n": 5,
+    "labels": [
+      "names 段是一段压缩过的字符串表，按符号顺序排列",
+      "按 token 表逐字节展开，得到每个符号的名字",
+      "在按地址排序的符号表里二分，定位目标符号",
+      "用 kallsyms_offsets 里的相对偏移加上基址，得到运行地址",
+      "反查时给一个地址，找最近的符号用于栈回溯与打印"
+    ],
+    "title": "kallsyms 查找：内核怎么把地址翻译成名字",
+    "sub": "按名字二分 → 命中符号表 → 返回地址；反查则按地址定位最近符号",
+    "delay": 860
+  },
+  "a_kaslr_leak": {
+    "key": "a_kaslr_leak",
+    "n": 5,
+    "labels": [
+      "启动时内核在允许范围内随机选一个偏移，整个镜像平移",
+      "从 /proc、内核日志或某个驱动的返回值里拿到一个内核指针",
+      "用泄露地址减去 vmlinux 里该符号的静态地址，得到偏移",
+      "这个偏移对所有内核符号都一样，于是能推出整个基址",
+      "基址已知后，任意内核函数的运行地址都能算出来"
+    ],
+    "title": "KASLR 与地址泄露：随机化怎么被绕开",
+    "sub": "内核整体随机平移 → 泄露一个指针 → 算偏移 → 推出全部地址",
+    "delay": 860
+  },
+  "a_kernel_rw": {
+    "key": "a_kernel_rw",
+    "n": 5,
+    "labels": [
+      "/dev/mem 把物理内存映射出来，很多设备上默认不可用",
+      "/proc/kcore 以 ELF 形式暴露内核虚拟内存，读取受权限约束",
+      "通过对象越界读写，把相邻的内存当数据来读或改",
+      "先用泄露的地址定位 task_struct 或 cred 结构",
+      "改完要验证：权限是否真的变了，是否触发校验或崩溃"
+    ],
+    "title": "内核任意读写：三条常见路径",
+    "sub": "/dev/mem、/proc/kcore、以及通过对象越界读写",
+    "delay": 860
+  },
+  "a_msg_msg": {
+    "key": "a_msg_msg",
+    "n": 5,
+    "labels": [
+      "msgsnd 会为每条消息分配一个 msg_msg 结构",
+      "结构头部有链表指针、类型、长度与 next 指针",
+      "消息体紧跟在头部后面，长度由发送方控制",
+      "如果能改掉长度字段，读消息时就会多读一截",
+      "多读出来的部分落在相邻对象上，泄露里面的指针"
+    ],
+    "title": "msg_msg 堆布局：越界读是怎么读到别人的数据",
+    "sub": "消息头 + 消息体连续分配 → 溢出长度 → 读到相邻对象",
+    "delay": 860
+  },
+  "a_uaf_chain": {
+    "key": "a_uaf_chain",
+    "n": 5,
+    "labels": [
+      "某个对象被释放，但还有地方保存着指向它的指针",
+      "用同样大小的对象去分配，复用刚释放的那块内存",
+      "往这块内存里写内容，把函数指针改成想要的值",
+      "触发一次对旧指针的调用，内核跳到被改写的地址",
+      "落到 gadget 或伪造的对象上，完成提权或逃逸"
+    ],
+    "title": "UAF 利用链：释放之后怎么重新占住",
+    "sub": "释放对象 → 用同类对象占位 → 触发回调 → 拿到控制流",
+    "delay": 860
+  },
+  "a_pipe_buffer": {
+    "key": "a_pipe_buffer",
+    "n": 5,
+    "labels": [
+      "每个 pipe_buffer 记录一段页、偏移、长度、操作表与标志位",
+      "如果能改掉 flags，把可合并标志打开",
+      "接下来向管道写数据，就会写进那块只读的文件页",
+      "页表页如果能被改，就能把任意物理页映射成可写",
+      "最后覆写只读文件或内核数据，完成提权或持久化"
+    ],
+    "title": "pipe_buffer 覆盖：一块页引用能做什么",
+    "sub": "pipe_buffer 描述页与偏移 → 改 flags → 释放或写脏页",
+    "delay": 860
+  },
+  "a_pac_bti": {
+    "key": "a_pac_bti",
+    "n": 5,
+    "labels": [
+      "PAC 用密钥对返回地址做签名，把签名塞进指针高位",
+      "函数返回前验证签名，不匹配就触发异常",
+      "BTI 要求间接跳转的目标必须以 bti 指令开头",
+      "改指令做 hook 时要同时处理签名与落点，否则直接崩",
+      "绕过通常不是硬碰，而是找没被签名的指针或直接改数据"
+    ],
+    "title": "PAC 与 BTI：指针认证与跳转目标校验",
+    "sub": "PAC 在指针里塞签名，BTI 限制可以跳到哪些指令",
+    "delay": 860
+  },
+  "a_seccomp": {
+    "key": "a_seccomp",
+    "n": 5,
+    "labels": [
+      "线程用 prctl 或 seccomp() 安装一段 BPF 过滤器",
+      "每次进入系统调用，内核先执行这段 BPF",
+      "BPF 按调用号与参数匹配规则",
+      "返回动作：允许、返回错误码，或直接杀死进程",
+      "被拦的调用会返回 EPERM，表现为「功能突然不可用」"
+    ],
+    "title": "seccomp 过滤：系统调用是怎么被拦下来的",
+    "sub": "每个线程挂一个 BPF 程序 → 每次 syscall 先过它 → 允许/拒绝/杀死",
+    "delay": 860
+  },
+  "a_aosp_build": {
+    "key": "a_aosp_build",
+    "n": 5,
+    "labels": [
+      "repo sync 把几百个 git 仓库同步到本地源码树",
+      "lunch 选择产品与构建变体：user、userdebug 或 eng",
+      "Soong 读取 Android.bp，生成 ninja 构建规则",
+      "ninja 按依赖并行编译、链接，产出目标文件",
+      "最后打包成 system.img、vendor.img、boot.img 等镜像"
+    ],
+    "title": "AOSP 构建：一条命令背后的流水线",
+    "sub": "lunch → soong 生成 ninja → 编译 → 打包镜像",
+    "delay": 860
+  },
+  "a_soong": {
+    "key": "a_soong",
+    "n": 5,
+    "labels": [
+      "cc_binary 声明一个可执行文件，写清 srcs 与依赖",
+      "cc_library 声明静态库或动态库，供其他模块链接",
+      "android_app 声明一个 APK，指定源码与资源目录",
+      "install 相关属性决定产物装进 system 还是 vendor 分区",
+      "static_libs、shared_libs、srcs 这些依赖决定链接顺序与产物"
+    ],
+    "title": "Soong 与 Blueprint：模块是怎么被描述的",
+    "sub": "Android.bp 声明模块 → 生成 ninja → 产物进入镜像",
+    "delay": 860
+  },
+  "a_device_tree": {
+    "key": "a_device_tree",
+    "n": 5,
+    "labels": [
+      "设备树描述内存、中断、引脚与外设节点，内核按它初始化硬件",
+      "BoardConfig.mk 定义分区大小、内核路径与 AVB 参数",
+      "从原厂包提取 vendor blobs：闭源的 so 与固件",
+      "init 脚本在启动时挂载分区、设置属性、拉起服务",
+      "最后能 lunch 通过并编出完整镜像，移植才算起步"
+    ],
+    "title": "Device Tree 与 Vendor：让一台机器能被编出来",
+    "sub": "device tree 描述硬件 → vendor blobs 提供闭源库 → 两者一起被加载",
+    "delay": 860
+  },
+  "a_vendor_blobs": {
+    "key": "a_vendor_blobs",
+    "n": 5,
+    "labels": [
+      "把原厂的 system.img、vendor.img 解开，得到文件树",
+      "筛选出闭源的 so、固件与配置文件",
+      "写 vendor.mk，为每个文件声明模块名与安装路径",
+      "补齐依赖：缺的库要么从别处取，要么自己编一份",
+      "验证 init 脚本与 SELinux 标签，确保开机时能被加载"
+    ],
+    "title": "提取 Vendor Blobs：从原厂包里把闭源部分挖出来",
+    "sub": "解包原厂镜像 → 找 so 与固件 → 写 vendor.mk → 补齐依赖",
+    "delay": 860
+  },
+  "a_gki": {
+    "key": "a_gki",
+    "n": 5,
+    "labels": [
+      "GKI 内核是通用镜像，同一版本可给多台设备使用",
+      "厂商把驱动编成 .ko 模块，放在 vendor 分区",
+      "内核通过符号列表决定哪些函数可以被模块调用",
+      "ABI 检查确保模块引用的符号与内核导出的接口一致",
+      "内核启动时按 modules.load 加载 vendor 模块"
+    ],
+    "title": "GKI 与 vendor 模块：内核被拆成了两部分",
+    "sub": "通用内核镜像 + 厂商模块，接口靠 symbol list 对齐",
+    "delay": 860
+  },
+  "a_bootimg_pack": {
+    "key": "a_bootimg_pack",
+    "n": 5,
+    "labels": [
+      "编译内核得到 vmlinux，再按平台要求生成 Image",
+      "准备 ramdisk：用原厂的，或自己改过的 init 与脚本",
+      "拼接 dtb 设备树，确保与目标硬件匹配",
+      "按 boot header 打包：各段大小、加载地址、命令行必须对齐",
+      "用 fastboot 或 Odin 刷入，重启后看内核日志确认启动"
+    ],
+    "title": "boot.img 打包：改完内核怎么重新装回去",
+    "sub": "vmlinux → Image → 与 ramdisk、dtb 一起按头打包 → 刷入",
+    "delay": 860
+  },
+  "a_avb": {
+    "key": "a_avb",
+    "n": 5,
+    "labels": [
+      "vbmeta 分区记录各分区哈希、大小与描述符",
+      "发布方用私钥对 vbmeta 签名，公钥内置在设备里",
+      "开机时读入分区，计算其哈希",
+      "把算出的哈希与 vbmeta 里记录的值比较",
+      "匹配则继续启动；不匹配就停住，进入恢复或直接报错"
+    ],
+    "title": "AVB 校验链：设备为什么只认签过名的镜像",
+    "sub": "vbmeta 存哈希与签名 → boot 时逐级校验 → 不通过就拒绝启动",
+    "delay": 860
+  },
+  "a_vbmeta": {
+    "key": "a_vbmeta",
+    "n": 5,
+    "labels": [
+      "每块数据的哈希逐层汇总成一棵哈希树",
+      "树的根哈希写进 vbmeta，作为信任起点",
+      "dm-verity 把分区挂成只读设备",
+      "每次读一个块，就按树校验一次它的哈希",
+      "对不上就返回 I/O 错误，篡改当场暴露"
+    ],
+    "title": "vbmeta 与 dm-verity：运行时也要验",
+    "sub": "启动时校验一次，运行时按块校验；改一块数据就露馅",
+    "delay": 860
+  },
+  "a_system_custom": {
+    "key": "a_system_custom",
+    "n": 5,
+    "labels": [
+      "先看分区布局：system、vendor、product、odm 各管什么",
+      "替换 APK、so、脚本或配置文件",
+      "文件改了，SELinux 标签也要跟着改，否则服务起不来",
+      "按原分区的大小与文件系统格式重新打包",
+      "刷入后验证：能否开机、服务是否正常、日志有没有报错"
+    ],
+    "title": "系统镜像定制：改哪些地方最安全",
+    "sub": "分区布局 → 改文件 → 重新打包 → 刷入验证",
+    "delay": 860
+  },
+  "a_ota": {
+    "key": "a_ota",
+    "n": 5,
+    "labels": [
+      "生成 OTA 包：完整包，或基于旧版本的差分包",
+      "用发布密钥给包签名，设备端用公钥验签",
+      "设备端检查签名与版本是否匹配",
+      "把新系统写入非活动的 A/B 槽位",
+      "新槽启动失败时，自动切回旧槽，保证还能开机"
+    ],
+    "title": "OTA 与回滚：把改好的系统安全送上去",
+    "sub": "生成差分包 → 校验签名 → 写入 → 失败回滚",
+    "delay": 860
   }
 }

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KR05 常见内核漏洞类型：越界、UAF 与类型混淆</title>
+<link rel="stylesheet" href="../style.css">
+
+</head>
+<body class="">
+<input type="checkbox" id="nav-toggle" hidden>
+<label for="nav-toggle" class="nav-btn" aria-label="目录">☰</label>
+<aside class="sidebar">
+  <div class="brand"><a href="../index.html">
+    <span class="brand-k">ANDROID</span>
+    <span class="brand-t">安卓系统 逆向 · 内核 · 运行时</span>
+  </a></div>
+  <div class="search-wrap"><input id="q" type="search" placeholder="搜索章名…" autocomplete="off"></div>
+  <nav class="toc">
+<a class="part" href=".././part/01-foundation.html">第一部 · 系统与检测基础</a>
+<a class="item" href=".././ch/01-patch.html"><span class="num">01</span>APatch 的 root 原理</a>
+<a class="item" href=".././ch/02-abl.html"><span class="num">02</span>Android 手机启动过程</a>
+<a class="item" href=".././ch/03-tee.html"><span class="num">03</span>Android 硬件证明</a>
+<a class="item" href=".././ch/04.html"><span class="num">04</span>Android root 检测</a>
+<a class="item" href=".././ch/05-zygote.html"><span class="num">05</span>Android App 启动过程</a>
+<a class="item" href=".././ch/06-open.html"><span class="num">06</span>Android linker 启动过程</a>
+<a class="item" href=".././ch/07-ptrace.html"><span class="num">07</span>Android ptrace 原理</a>
+<a class="item" href=".././ch/08-fork.html"><span class="num">08</span>Android zygisk 原理</a>
+<a class="item" href=".././ch/09-frida.html"><span class="num">09</span>Android hook 原理</a>
+<a class="item" href=".././ch/10-frida.html"><span class="num">10</span>Android frida 源码讲解</a>
+<a class="item" href=".././ch/11.html"><span class="num">11</span>Android 注入检测</a>
+<a class="item" href=".././ch/12-java.html"><span class="num">12</span>Android Java Hook 原理</a>
+<a class="item" href=".././ch/13-binder.html"><span class="num">13</span>Android IPC 相关内容</a>
+<a class="item" href=".././ch/14-dex.html"><span class="num">14</span>Android dex 详解</a>
+<a class="item" href=".././ch/15-scrcpy.html"><span class="num">15</span>Android 自动化</a>
+<a class="item" href=".././ch/16.html"><span class="num">16</span>基础 hook 脚本、检测与算法分析</a>
+<a class="part" href=".././part/02-kernel.html">第二部 · 内核基础</a>
+<a class="item" href=".././ch/k01-fork.html"><span class="num">K01</span>Linux 进程、线程与调度</a>
+<a class="item" href=".././ch/k02-vma.html"><span class="num">K02</span>Linux 内存管理</a>
+<a class="item" href=".././ch/k03-vector.html"><span class="num">K03</span>ARM64 异常、中断与信号</a>
+<a class="item" href=".././ch/k04-file.html"><span class="num">K04</span>VFS、文件系统与 procfs</a>
+<a class="item" href=".././ch/k05-printk.html"><span class="num">K05</span>Linux 内核调试与追踪</a>
+<a class="item" href=".././ch/k06-image.html"><span class="num">K06</span>BTF、vmlinux 与内核类型</a>
+<a class="item" href=".././ch/k07-kallsyms.html"><span class="num">K07</span>内核符号、KASLR 与运行地址</a>
+<a class="item" href=".././ch/k08-domain.html"><span class="num">K08</span>SELinux 安全模型</a>
+<a class="part" href=".././part/03-frida.html">第三部 · Frida 详解：源码与兼容工程</a>
+<a class="item" href=".././ch/f01-server.html"><span class="num">F01</span>Frida 整体启动、进程注入与 Zygote 门控</a>
+<a class="item" href=".././ch/f02-gumjs.html"><span class="num">F02</span>Frida 第一个脚本运行时机</a>
+<a class="item" href=".././ch/f03-java.html"><span class="num">F03</span>Frida Java.perform 原理</a>
+<a class="item" href=".././ch/f04-webservice.html"><span class="num">F04</span>Frida server IPC 逻辑</a>
+<a class="item" href=".././ch/f05-patch.html"><span class="num">F05</span>Frida server 与 Android SELinux</a>
+<a class="item" href=".././ch/f06-pthread.html"><span class="num">F06</span>Frida 默认 Hook</a>
+<a class="item" href=".././ch/f07-follow.html"><span class="num">F07</span>Frida Stalker 原理与修复</a>
+<a class="item" href=".././ch/f08-glib.html"><span class="num">F08</span>Frida 线程名称处理</a>
+<a class="item" href=".././ch/f09-relocation.html"><span class="num">F09</span>Frida 自定义 linker</a>
+<a class="item" href=".././ch/f10-bionic.html"><span class="num">F10</span>Frida 线程结构体处理</a>
+<a class="item" href=".././ch/f11-maps.html"><span class="num">F11</span>当前工程隐藏与兼容处理总表</a>
+<a class="part" href=".././part/04-kpm.html">第四部 · 内核模块详解：KPM 内核工程</a>
+<a class="item" href=".././ch/m01-kpm.html"><span class="num">M01</span>KPM 模块设计、装载与生命周期</a>
+<a class="item" href=".././ch/m02-maps.html"><span class="num">M02</span>内核观察面与基础检测处理</a>
+<a class="item" href=".././ch/m03-trampoline.html"><span class="num">M03</span>ARM64 指令 Hook 与 Text Shadow</a>
+<a class="item" href=".././ch/m04-cpu.html"><span class="num">M04</span>ARM64 内核单步 Trace</a>
+<a class="item" href=".././ch/m05-inherit.html"><span class="num">M05</span>硬件断点 Hook 与 Perf 生命周期</a>
+<a class="item" href=".././ch/m06-inode.html"><span class="num">M06</span>SELinux 与 FD 安全扩展</a>
+<a class="item" href=".././ch/m07-oem.html"><span class="num">M07</span>Android Chrome 多进程多开</a>
+<a class="part" href=".././part/05-lsposed.html">第五部 · LSPosed 详解：运行时工程</a>
+<a class="item" href=".././ch/l01-zygisk.html"><span class="num">L01</span>LSPosed 总体设计与进程进入</a>
+<a class="item" href=".././ch/l02-artmethod.html"><span class="num">L02</span>LSPlant Java Hook 原理</a>
+<a class="item" href=".././ch/l03-hookitem.html"><span class="num">L03</span>多模块回调与去优化</a>
+<a class="item" href=".././ch/l04-sharedmemory.html"><span class="num">L04</span>模块 ClassLoader 与 DEX 生命周期</a>
+<a class="item" href=".././ch/l05-native.html"><span class="num">L05</span>标识泛化与字符串源头治理</a>
+<a class="item" href=".././ch/l06-bridge.html"><span class="num">L06</span>Binder、FD 与 linker 账本收口</a>
+<a class="item" href=".././ch/l07-generated.html"><span class="num">L07</span>Android 16 ART / JVMTI 根因修复</a>
+<a class="item" href=".././ch/l08-moving.html"><span class="num">L08</span>Android 14 / 16 分层适配</a>
+<a class="item" href=".././ch/l09-classloader.html"><span class="num">L09</span>侧信道与结构差分检测</a>
+<a class="item" href=".././ch/l10-hook.html"><span class="num">L10</span>验证矩阵与工程交付</a>
+<a class="part" href=".././part/06-shell.html">企业壳实战 · 持续更新</a>
+<a class="item" href=".././ch/d01.html"><span class="num">D01</span>DexProtect 的检测逻辑拆解</a>
+<a class="item" href=".././ch/d02-vmp.html"><span class="num">D02</span>DexProtect 的加固结构与脱壳路径</a>
+<a class="item" href=".././ch/d03.html"><span class="num">D03</span>Promon 类方案的对抗思路</a>
+<a class="part" href=".././part/07-plan.html">二期规划 · 混淆与 VMP</a>
+<a class="item" href=".././ch/p01-cfg.html"><span class="num">P01</span>二期主线：从编译原理到 VMP</a>
+<a class="item" href=".././ch/p02.html"><span class="num">P02</span>混淆与反混淆的基本盘</a>
+<a class="part" href=".././part/08-training.html">实战训练营</a>
+<a class="item" href=".././ch/t01.html"><span class="num">T01</span>训练营一：给自写靶场 App 加一道检测，再绕过它</a>
+<a class="item" href=".././ch/t02-hook.html"><span class="num">T02</span>训练营二：从一个陌生 App 里挖出一个算法</a>
+<a class="item" href=".././ch/t03.html"><span class="num">T03</span>训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a>
+<a class="part" href=".././part/09-unidbg.html">第九部 · 模拟执行：Unicorn 与 unidbg</a>
+<a class="item" href=".././ch/u01-unicorn.html"><span class="num">U01</span>Unicorn 与 unidbg：把 so 放进沙盒里跑</a>
+<a class="part" href=".././part/10-kernel-re.html">第十部 · 内核逆向与漏洞利用</a>
+<a class="item" href=".././ch/kr01-image.html"><span class="num">KR01</span>内核镜像：boot.img、vmlinux 与设备树拆解</a>
+<a class="item" href=".././ch/kr02-symbols.html"><span class="num">KR02</span>符号、地址与 KASLR</a>
+<a class="item" href=".././ch/kr03-memory.html"><span class="num">KR03</span>内核内存原语：读、写与权限</a>
+<a class="item" href=".././ch/kr04-heap.html"><span class="num">KR04</span>内核堆布局：SLUB、缓存与跨缓存</a>
+<a class="item" href=".././ch/kr05-vuln.html"><span class="num">KR05</span>常见内核漏洞类型：越界、UAF 与类型混淆</a>
+<a class="item" href=".././ch/kr06-exploit.html"><span class="num">KR06</span>典型利用链：msg_msg 与 pipe_buffer</a>
+<a class="item" href=".././ch/kr07-privesc.html"><span class="num">KR07</span>提权落点与稳定化</a>
+<a class="item" href=".././ch/kr08-hardening.html"><span class="num">KR08</span>内核加固与对抗：PAC、BTI、CFI 与 seccomp</a>
+<a class="item" href=".././ch/kr09-debug.html"><span class="num">KR09</span>内核调试与追踪：QEMU、ftrace 与 kprobe</a>
+<a class="item" href=".././ch/kr10-module.html"><span class="num">KR10</span>内核模块：编写、加载与逆向</a>
+<a class="part" href=".././part/11-rom.html">第十一部 · ROM 编译与定制</a>
+<a class="item" href=".././ch/r01-aosp.html"><span class="num">R01</span>AOSP 源码树与构建系统总览</a>
+<a class="item" href=".././ch/r02-device.html"><span class="num">R02</span>设备树、产品配置与 Vendor Blobs</a>
+<a class="item" href=".././ch/r03-soong.html"><span class="num">R03</span>Soong 与 Android.bp：模块怎么描述</a>
+<a class="item" href=".././ch/r04-kernel.html"><span class="num">R04</span>内核编译与 GKI</a>
+<a class="item" href=".././ch/r05-avb.html"><span class="num">R05</span>AVB、vbmeta 与签名</a>
+<a class="item" href=".././ch/r06-partitions.html"><span class="num">R06</span>分区布局：静态分区与动态分区</a>
+<a class="item" href=".././ch/r07-custom.html"><span class="num">R07</span>系统镜像定制：替换、增删与签名</a>
+<a class="item" href=".././ch/r08-selinux.html"><span class="num">R08</span>SELinux 策略与定制适配</a>
+<a class="item" href=".././ch/r09-ota.html"><span class="num">R09</span>OTA 与回滚：把改好的系统安全送上去</a>
+<a class="item" href=".././ch/r10-porting.html"><span class="num">R10</span>移植一个 ROM 的完整路线</a>
+<a class="part" href="../part/10-kernel-re.html">第十部 · 内核逆向与漏洞利用</a>
+<a class="item" href="../ch/kr01-image.html"><span class="num">KR01</span>内核镜像：boot.img、vmlinux 与设备树拆解</a>
+<a class="item" href="../ch/kr02-symbols.html"><span class="num">KR02</span>符号、地址与 KASLR</a>
+<a class="item" href="../ch/kr03-memory.html"><span class="num">KR03</span>内核内存原语：读、写与权限</a>
+<a class="item" href="../ch/kr04-heap.html"><span class="num">KR04</span>内核堆布局：SLUB、缓存与跨缓存</a>
+<a class="item" href="../ch/kr05-vuln.html"><span class="num">KR05</span>常见内核漏洞类型：越界、UAF 与类型混淆</a>
+<a class="item" href="../ch/kr06-exploit.html"><span class="num">KR06</span>典型利用链：msg_msg 与 pipe_buffer</a>
+<a class="item" href="../ch/kr07-privesc.html"><span class="num">KR07</span>提权落点与稳定化</a>
+<a class="item" href="../ch/kr08-hardening.html"><span class="num">KR08</span>内核加固与对抗：PAC、BTI、CFI 与 seccomp</a>
+<a class="item" href="../ch/kr09-debug.html"><span class="num">KR09</span>内核调试与追踪：QEMU、ftrace 与 kprobe</a>
+<a class="item" href="../ch/kr10-module.html"><span class="num">KR10</span>内核模块：编写、加载与逆向</a>
+<a class="part" href="../part/11-rom.html">第十一部 · ROM 编译与定制</a>
+<a class="item" href="../ch/r01-aosp.html"><span class="num">R01</span>AOSP 源码树与构建系统总览</a>
+<a class="item" href="../ch/r02-device.html"><span class="num">R02</span>设备树、产品配置与 Vendor Blobs</a>
+<a class="item" href="../ch/r03-soong.html"><span class="num">R03</span>Soong 与 Android.bp：模块怎么描述</a>
+<a class="item" href="../ch/r04-kernel.html"><span class="num">R04</span>内核编译与 GKI</a>
+<a class="item" href="../ch/r05-avb.html"><span class="num">R05</span>AVB、vbmeta 与签名</a>
+<a class="item" href="../ch/r06-partitions.html"><span class="num">R06</span>分区布局：静态分区与动态分区</a>
+<a class="item" href="../ch/r07-custom.html"><span class="num">R07</span>系统镜像定制：替换、增删与签名</a>
+<a class="item" href="../ch/r08-selinux.html"><span class="num">R08</span>SELinux 策略与定制适配</a>
+<a class="item" href="../ch/r09-ota.html"><span class="num">R09</span>OTA 与回滚：把改好的系统安全送上去</a>
+<a class="item" href="../ch/r10-porting.html"><span class="num">R10</span>移植一个 ROM 的完整路线</a>
+<a class="part" href=".././part/99-appendix.html">附录</a>
+<a class="item" href=".././ch/a01.html"><span class="num">A01</span>附录 A · 全书速查表</a>
+<a class="item" href=".././ch/a02.html"><span class="num">A02</span>附录 B · 术语表</a>
+<a class="item" href=".././ch/a03.html"><span class="num">A03</span>附录 C · 学习路线与实验环境</a>
+<a class="item" href=".././ch/a04.html"><span class="num">A04</span>附录 D · 全书自测参考答案</a>
+<a class="item" href=".././ch/a05.html"><span class="num">A05</span>附录 E · 常见问题与排错清单</a>
+</nav>
+  <div class="side-foot">V1.0 · 2026</div>
+</aside>
+<main class="content">
+<article class="chapter">
+<div class="ch-head"><span class="ch-no">KR05</span><h1>常见内核漏洞类型：越界、UAF 与类型混淆</h1><p class="ch-en">先会认 bug，再谈利用</p></div>
+<p class="lead">内核漏洞五花八门，但按“原语”归类其实就几类：越界读写、释放后使用、类型混淆、以及逻辑错误导致的权限绕过。认清类别，才知道该找什么原语。</p>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+
+<p>把漏洞想成“门没锁好”。越界是门框太大，你能伸手够到隔壁；UAF 是门锁拆了但钥匙还在你手里；类型混淆是把仓库当成了办公室，按错的图纸去用里面的东西。</p>
+<p>这一章讲怎么从代码或补丁里认出它们，以及每一类通常能给什么原语。</p>
+
+</div></aside>
+
+<h2 id="sec-1">KR05.1 四类漏洞对照</h2>
+<div class="tbl"><table>
+<thead><tr><th>类型</th><th>典型成因</th><th>常见原语</th><th>利用难点</th></tr></thead><tbody>
+<tr><td>越界读/写</td><td>长度校验缺失、整数溢出</td><td>相邻对象读写</td><td>控制布局、找到有价值邻居</td></tr>
+<tr><td>UAF</td><td>释放后仍有指针引用</td><td>读写已释放对象</td><td>重新占位、时机控制</td></tr>
+<tr><td>类型混淆</td><td>错误的 union / 强转</td><td>按错误结构解释内存</td><td>构造合法但语义错误的对象</td></tr>
+<tr><td>逻辑漏洞</td><td>权限检查缺失或可绕过</td><td>绕过访问控制</td><td>不涉及内存破坏，靠语义</td></tr>
+</tbody></table></div>
+
+<figure>
+<img src="../assets/f_kr03_chain.png" alt="图 KR05-1" width="1080">
+<figcaption><b>图 KR05-1</b><span>内核漏洞利用的通用链：从 bug 到原语，再到地址、布局与改写</span></figcaption>
+</figure>
+
+<h2 id="sec-2">KR05.2 UAF 的典型形态</h2>
+<p>UAF 的本质是“还拿着指针”。常见来源：</p>
+<ul>
+<li>并发竞争：一个线程释放，另一个线程仍在用；</li>
+<li>错误处理路径：出错分支释放了对象，但调用方继续使用；</li>
+<li>引用计数错误：少加一次引用，对象被提前释放。</li>
+</ul>
+<figure class="flow" data-key="a_uaf_chain">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">UAF 利用链：释放之后怎么重新占住</b>
+    <span class="flow-sub">释放对象 → 用同类对象占位 → 触发回调 → 拿到控制流</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">某个对象被释放，但还有地方保存着指向它的指针</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">用同样大小的对象去分配，复用刚释放的那块内存</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">往这块内存里写内容，把函数指针改成想要的值</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">触发一次对旧指针的调用，内核跳到被改写的地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">落到 gadget 或伪造的对象上，完成提权或逃逸</span></div>
+  </div>
+</figure>
+
+<h2 id="sec-3">KR05.3 类型混淆长什么样</h2>
+<p>典型写法是 <code>union</code> 或 <code>container_of</code> 用错。比如同一个指针既被当成 <code>struct file</code> 又被当成 <code>struct socket</code>，字段偏移完全不同，于是读到的“函数指针”其实是别的数据。</p>
+<p>这类漏洞的利用往往是：构造一个对象，让它在 A 视角下是合法数据，在 B 视角下是可控的函数指针。</p>
+<h2 id="sec-4">KR05.4 从补丁反推漏洞</h2>
+<p>最有效的学习方式是看真实补丁：一个 <code>if (len > sizeof(buf)) return -EINVAL;</code> 的新增，往往对应一个越界。把补丁前后的代码对比，再去找触发路径，比空想快得多。</p>
+<div class="code">
+<div class="code-title">从补丁看漏洞（示意）</div>
+<pre><code>--- a/drivers/foo/bar.c
++++ b/drivers/foo/bar.c
+@@ -120,6 +120,9 @@ static long foo_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
+     struct foo_req req;
+     if (copy_from_user(&amp;req, (void __user *)arg, sizeof(req)))
+         return -EFAULT;
++    if (req.len &gt; sizeof(req.buf))
++        return -EINVAL;
+     memcpy(kbuf, req.buf, req.len);   // 修复前：req.len 未校验 → 越界</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
+<aside class="note"><span class="note-tag">要点</span><div>看补丁时先问三个问题：<strong>谁触发、触发条件是什么、修复前会越界到哪里</strong>。三个都答上来，才算真看懂了。</div></aside>
+
+<h2 id="sec-5">KR05.5 本章自测</h2>
+<ul>
+<li>UAF 和“悬空指针”是同一个东西吗？</li>
+<li>类型混淆为什么能绕过类型检查？</li>
+<li>从补丁反推漏洞时，最该关注哪几行？</li>
+<li>逻辑漏洞为什么不需要内存破坏也能提权？</li>
+</ul>
+</article>
+<div class="pager"><a href="kr04-heap.html"><span class="dir">上一讲</span>KR04 内核堆布局：SLUB、缓存与跨缓存</a><a href="kr06-exploit.html" style="text-align:right"><span class="dir">下一讲</span>KR06 典型利用链：msg_msg 与 pipe_buffer</a></div>
+</main>
+<script src="../app.js"></script>
+</body>
+</html>

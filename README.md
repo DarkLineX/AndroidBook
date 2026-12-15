@@ -7,7 +7,7 @@
 ## 这一版有什么
 
 - **讲得更细**：每一讲都补了现场引子、逐拍拆解、可复现实验、对照表与反直觉要点，把"是什么"讲成"怎么一步步发生"。
-- **看得见的过程**：62 组逐帧动图（共 313 帧），启动链、COW 缺页、Inline Hook、Stalker、Text Shadow、SELinux 判定、Binder、DEX 回填、VMP 解释循环，以及 PLT/GOT 懒绑定、ptrace 注入时序、Zygisk specialize 窗口、ArtMethod 入口、KASLR 重定位、BTF 类型信息、ARM64 异常向量表、KPM 生命周期、硬件断点 Hook、ClassLoader 加载、scrcpy 推流链路、TEE 证书链、VFS 路径查找、kprobe 探针、trampoline、单步追踪、Chrome 多开、GumJS 事件循环、deopt 去优化、root 检测线索、注入检测痕迹、Java.perform 等待时机、frida-server IPC 通道、SELinux avc denied 解读、Interceptor 改指令、fork 写时复制、Binder 一次拷贝、Promon 三层检测、线程名隐藏、linker 重定位、bionic 线程结构体、maps 隐藏、标识泛化、JVMTI 根因定位、侧信道差分、hook 脚本骨架、混淆与 IR 化简、内核 VMA 观察面、分层适配、验证矩阵、训练营流程、Unicorn 执行循环、unidbg 调用链路、补环境与排错等过程都能一帧一帧跟着走。网页版可播放 / 暂停 / 逐帧点选，GitBook 版为自动循环 GIF。
+- **看得见的过程**：87 幅流程图，启动链、COW 缺页、Inline Hook、Stalker、Text Shadow、SELinux 判定、Binder、DEX 回填、VMP 解释循环，以及 PLT/GOT 懒绑定、ptrace 注入时序、Zygisk specialize 窗口、ArtMethod 入口、KASLR 重定位、BTF 类型信息、ARM64 异常向量表、KPM 生命周期、硬件断点 Hook、ClassLoader 加载、scrcpy 推流链路、TEE 证书链、VFS 路径查找、kprobe 探针、trampoline、单步追踪、Chrome 多开、GumJS 事件循环、deopt 去优化、root 检测线索、注入检测痕迹、Java.perform 等待时机、frida-server IPC 通道、SELinux avc denied 解读、Interceptor 改指令、fork 写时复制、Binder 一次拷贝、Promon 三层检测、线程名隐藏、linker 重定位、bionic 线程结构体、maps 隐藏、标识泛化、JVMTI 根因定位、侧信道差分、hook 脚本骨架、混淆与 IR 化简、内核 VMA 观察面、分层适配、验证矩阵、训练营流程、Unicorn 执行循环、unidbg 调用链路、补环境与排错等过程都能顺着箭头一步步看清。
 
 全书围绕三条主线展开：**可信链**（怎么验证）、**运行链**（怎么执行）、**检测链**（怎么发现）。所有技术，都是在这三条线上的某个点做文章。
 
@@ -24,6 +24,8 @@
 | 二期 · 混淆与 VMP | 编译原理 → VMP 分析 | 2 |
 | 实战训练营 | 造检测 → 破 → 加固 → 再破 | 3 |
 | 第九部 · 模拟执行 | Unicorn / unidbg / 补环境 / 排错 | 1 |
+| 第十部 · 内核逆向与漏洞利用 | 内核镜像 / 符号与 KASLR / 内核堆 / 漏洞类型 / msg_msg 与 pipe_buffer / 提权 / 加固 / 调试 / 模块 | 10 |
+| 第十一部 · ROM 编译与定制 | AOSP 构建 / 设备树 / Soong / 内核与 GKI / AVB / 分区 / 镜像定制 / SELinux / OTA / 移植 | 10 |
 | 附录 | 速查表 / 术语 / 学习路线 / 自测答案 / 排错 | 5 |
 
 ## 怎么读
@@ -35,8 +37,8 @@
 ## 技术说明
 
 - 纯静态站点，无构建依赖，无 JavaScript 框架
-- 55 幅原理图（1080px 宽，扁平风格）+ 62 组动图演示（逐帧 PNG + GIF 双版本）
-- 动图播放器支持播放 / 暂停 / 上一帧 / 下一帧 / 点选步骤 / 离屏自动暂停
+- 77 幅原理图（1080px 宽，扁平风格）+ 87 幅流程图
+- 流程图以步骤卡片 + 箭头呈现，步骤编号一目了然
 - 支持移动端、代码一键复制、目录搜索
 - `.nojekyll` 已启用，绕过 Jekyll 处理（文件名含下划线/特殊字符也能正常访问）
 

@@ -17,83 +17,127 @@
   </a></div>
   <div class="search-wrap"><input id="q" type="search" placeholder="搜索章名…" autocomplete="off"></div>
   <nav class="toc">
-<a class="part" href="../part/01-foundation.html">第一部 · 系统与检测基础</a>
-<a class="item" href="../ch/01-patch.html"><span class="num">01</span>APatch 的 root 原理</a>
-<a class="item" href="../ch/02-abl.html"><span class="num">02</span>Android 手机启动过程</a>
-<a class="item" href="../ch/03-tee.html"><span class="num">03</span>Android 硬件证明</a>
-<a class="item" href="../ch/04.html"><span class="num">04</span>Android root 检测</a>
-<a class="item" href="../ch/05-zygote.html"><span class="num">05</span>Android App 启动过程</a>
-<a class="item" href="../ch/06-open.html"><span class="num">06</span>Android linker 启动过程</a>
-<a class="item" href="../ch/07-ptrace.html"><span class="num">07</span>Android ptrace 原理</a>
-<a class="item" href="../ch/08-fork.html"><span class="num">08</span>Android zygisk 原理</a>
-<a class="item" href="../ch/09-frida.html"><span class="num">09</span>Android hook 原理</a>
-<a class="item" href="../ch/10-frida.html"><span class="num">10</span>Android frida 源码讲解</a>
-<a class="item" href="../ch/11.html"><span class="num">11</span>Android 注入检测</a>
-<a class="item" href="../ch/12-java.html"><span class="num">12</span>Android Java Hook 原理</a>
-<a class="item" href="../ch/13-binder.html"><span class="num">13</span>Android IPC 相关内容</a>
-<a class="item" href="../ch/14-dex.html"><span class="num">14</span>Android dex 详解</a>
-<a class="item" href="../ch/15-scrcpy.html"><span class="num">15</span>Android 自动化</a>
-<a class="item" href="../ch/16.html"><span class="num">16</span>基础 hook 脚本、检测与算法分析</a>
-<a class="part" href="../part/02-kernel.html">第二部 · 内核基础</a>
-<a class="item" href="../ch/k01-fork.html"><span class="num">K01</span>Linux 进程、线程与调度</a>
-<a class="item" href="../ch/k02-vma.html"><span class="num">K02</span>Linux 内存管理</a>
-<a class="item" href="../ch/k03-vector.html"><span class="num">K03</span>ARM64 异常、中断与信号</a>
-<a class="item" href="../ch/k04-file.html"><span class="num">K04</span>VFS、文件系统与 procfs</a>
-<a class="item" href="../ch/k05-printk.html"><span class="num">K05</span>Linux 内核调试与追踪</a>
-<a class="item" href="../ch/k06-image.html"><span class="num">K06</span>BTF、vmlinux 与内核类型</a>
-<a class="item" href="../ch/k07-kallsyms.html"><span class="num">K07</span>内核符号、KASLR 与运行地址</a>
-<a class="item" href="../ch/k08-domain.html"><span class="num">K08</span>SELinux 安全模型</a>
-<a class="part" href="../part/03-frida.html">第三部 · Frida 详解：源码与兼容工程</a>
-<a class="item" href="../ch/f01-server.html"><span class="num">F01</span>Frida 整体启动、进程注入与 Zygote 门控</a>
-<a class="item" href="../ch/f02-gumjs.html"><span class="num">F02</span>Frida 第一个脚本运行时机</a>
-<a class="item" href="../ch/f03-java.html"><span class="num">F03</span>Frida Java.perform 原理</a>
-<a class="item" href="../ch/f04-webservice.html"><span class="num">F04</span>Frida server IPC 逻辑</a>
-<a class="item" href="../ch/f05-patch.html"><span class="num">F05</span>Frida server 与 Android SELinux</a>
-<a class="item" href="../ch/f06-pthread.html"><span class="num">F06</span>Frida 默认 Hook</a>
-<a class="item" href="../ch/f07-follow.html"><span class="num">F07</span>Frida Stalker 原理与修复</a>
-<a class="item" href="../ch/f08-glib.html"><span class="num">F08</span>Frida 线程名称处理</a>
-<a class="item" href="../ch/f09-relocation.html"><span class="num">F09</span>Frida 自定义 linker</a>
-<a class="item" href="../ch/f10-bionic.html"><span class="num">F10</span>Frida 线程结构体处理</a>
-<a class="item" href="../ch/f11-maps.html"><span class="num">F11</span>当前工程隐藏与兼容处理总表</a>
-<a class="part" href="../part/04-kpm.html">第四部 · 内核模块详解：KPM 内核工程</a>
-<a class="item" href="../ch/m01-kpm.html"><span class="num">M01</span>KPM 模块设计、装载与生命周期</a>
-<a class="item" href="../ch/m02-maps.html"><span class="num">M02</span>内核观察面与基础检测处理</a>
-<a class="item" href="../ch/m03-trampoline.html"><span class="num">M03</span>ARM64 指令 Hook 与 Text Shadow</a>
-<a class="item" href="../ch/m04-cpu.html"><span class="num">M04</span>ARM64 内核单步 Trace</a>
-<a class="item" href="../ch/m05-inherit.html"><span class="num">M05</span>硬件断点 Hook 与 Perf 生命周期</a>
-<a class="item" href="../ch/m06-inode.html"><span class="num">M06</span>SELinux 与 FD 安全扩展</a>
-<a class="item" href="../ch/m07-oem.html"><span class="num">M07</span>Android Chrome 多进程多开</a>
-<a class="part" href="../part/05-lsposed.html">第五部 · LSPosed 详解：运行时工程</a>
-<a class="item" href="../ch/l01-zygisk.html"><span class="num">L01</span>LSPosed 总体设计与进程进入</a>
-<a class="item" href="../ch/l02-artmethod.html"><span class="num">L02</span>LSPlant Java Hook 原理</a>
-<a class="item" href="../ch/l03-hookitem.html"><span class="num">L03</span>多模块回调与去优化</a>
-<a class="item" href="../ch/l04-sharedmemory.html"><span class="num">L04</span>模块 ClassLoader 与 DEX 生命周期</a>
-<a class="item" href="../ch/l05-native.html"><span class="num">L05</span>标识泛化与字符串源头治理</a>
-<a class="item" href="../ch/l06-bridge.html"><span class="num">L06</span>Binder、FD 与 linker 账本收口</a>
-<a class="item" href="../ch/l07-generated.html"><span class="num">L07</span>Android 16 ART / JVMTI 根因修复</a>
-<a class="item" href="../ch/l08-moving.html"><span class="num">L08</span>Android 14 / 16 分层适配</a>
-<a class="item" href="../ch/l09-classloader.html"><span class="num">L09</span>侧信道与结构差分检测</a>
-<a class="item" href="../ch/l10-hook.html"><span class="num">L10</span>验证矩阵与工程交付</a>
-<a class="part" href="../part/06-shell.html">企业壳实战 · 持续更新</a>
-<a class="item active" href="../ch/d01.html"><span class="num">D01</span>DexProtect 的检测逻辑拆解</a>
-<a class="item" href="../ch/d02-vmp.html"><span class="num">D02</span>DexProtect 的加固结构与脱壳路径</a>
-<a class="item" href="../ch/d03.html"><span class="num">D03</span>Promon 类方案的对抗思路</a>
-<a class="part" href="../part/07-plan.html">二期规划 · 混淆与 VMP</a>
-<a class="item" href="../ch/p01-cfg.html"><span class="num">P01</span>二期主线：从编译原理到 VMP</a>
-<a class="item" href="../ch/p02.html"><span class="num">P02</span>混淆与反混淆的基本盘</a>
-<a class="part" href="../part/08-training.html">实战训练营</a>
-<a class="item" href="../ch/t01.html"><span class="num">T01</span>训练营一：给自写靶场 App 加一道检测，再绕过它</a>
-<a class="item" href="../ch/t02-hook.html"><span class="num">T02</span>训练营二：从一个陌生 App 里挖出一个算法</a>
-<a class="item" href="../ch/t03.html"><span class="num">T03</span>训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a>
-<a class="part" href="../part/09-unidbg.html">第九部 · 模拟执行：Unicorn 与 unidbg</a>
-<a class="item" href="../ch/u01-unicorn.html"><span class="num">U01</span>Unicorn 与 unidbg：把 so 放进沙盒里跑</a>
-<a class="part" href="../part/99-appendix.html">附录</a>
-<a class="item" href="../ch/a01.html"><span class="num">A01</span>附录 A · 全书速查表</a>
-<a class="item" href="../ch/a02.html"><span class="num">A02</span>附录 B · 术语表</a>
-<a class="item" href="../ch/a03.html"><span class="num">A03</span>附录 C · 学习路线与实验环境</a>
-<a class="item" href="../ch/a04.html"><span class="num">A04</span>附录 D · 全书自测参考答案</a>
-<a class="item" href="../ch/a05.html"><span class="num">A05</span>附录 E · 常见问题与排错清单</a>
-  </nav>
+<a class="part" href=".././part/01-foundation.html">第一部 · 系统与检测基础</a>
+<a class="item" href=".././ch/01-patch.html"><span class="num">01</span>APatch 的 root 原理</a>
+<a class="item" href=".././ch/02-abl.html"><span class="num">02</span>Android 手机启动过程</a>
+<a class="item" href=".././ch/03-tee.html"><span class="num">03</span>Android 硬件证明</a>
+<a class="item" href=".././ch/04.html"><span class="num">04</span>Android root 检测</a>
+<a class="item" href=".././ch/05-zygote.html"><span class="num">05</span>Android App 启动过程</a>
+<a class="item" href=".././ch/06-open.html"><span class="num">06</span>Android linker 启动过程</a>
+<a class="item" href=".././ch/07-ptrace.html"><span class="num">07</span>Android ptrace 原理</a>
+<a class="item" href=".././ch/08-fork.html"><span class="num">08</span>Android zygisk 原理</a>
+<a class="item" href=".././ch/09-frida.html"><span class="num">09</span>Android hook 原理</a>
+<a class="item" href=".././ch/10-frida.html"><span class="num">10</span>Android frida 源码讲解</a>
+<a class="item" href=".././ch/11.html"><span class="num">11</span>Android 注入检测</a>
+<a class="item" href=".././ch/12-java.html"><span class="num">12</span>Android Java Hook 原理</a>
+<a class="item" href=".././ch/13-binder.html"><span class="num">13</span>Android IPC 相关内容</a>
+<a class="item" href=".././ch/14-dex.html"><span class="num">14</span>Android dex 详解</a>
+<a class="item" href=".././ch/15-scrcpy.html"><span class="num">15</span>Android 自动化</a>
+<a class="item" href=".././ch/16.html"><span class="num">16</span>基础 hook 脚本、检测与算法分析</a>
+<a class="part" href=".././part/02-kernel.html">第二部 · 内核基础</a>
+<a class="item" href=".././ch/k01-fork.html"><span class="num">K01</span>Linux 进程、线程与调度</a>
+<a class="item" href=".././ch/k02-vma.html"><span class="num">K02</span>Linux 内存管理</a>
+<a class="item" href=".././ch/k03-vector.html"><span class="num">K03</span>ARM64 异常、中断与信号</a>
+<a class="item" href=".././ch/k04-file.html"><span class="num">K04</span>VFS、文件系统与 procfs</a>
+<a class="item" href=".././ch/k05-printk.html"><span class="num">K05</span>Linux 内核调试与追踪</a>
+<a class="item" href=".././ch/k06-image.html"><span class="num">K06</span>BTF、vmlinux 与内核类型</a>
+<a class="item" href=".././ch/k07-kallsyms.html"><span class="num">K07</span>内核符号、KASLR 与运行地址</a>
+<a class="item" href=".././ch/k08-domain.html"><span class="num">K08</span>SELinux 安全模型</a>
+<a class="part" href=".././part/03-frida.html">第三部 · Frida 详解：源码与兼容工程</a>
+<a class="item" href=".././ch/f01-server.html"><span class="num">F01</span>Frida 整体启动、进程注入与 Zygote 门控</a>
+<a class="item" href=".././ch/f02-gumjs.html"><span class="num">F02</span>Frida 第一个脚本运行时机</a>
+<a class="item" href=".././ch/f03-java.html"><span class="num">F03</span>Frida Java.perform 原理</a>
+<a class="item" href=".././ch/f04-webservice.html"><span class="num">F04</span>Frida server IPC 逻辑</a>
+<a class="item" href=".././ch/f05-patch.html"><span class="num">F05</span>Frida server 与 Android SELinux</a>
+<a class="item" href=".././ch/f06-pthread.html"><span class="num">F06</span>Frida 默认 Hook</a>
+<a class="item" href=".././ch/f07-follow.html"><span class="num">F07</span>Frida Stalker 原理与修复</a>
+<a class="item" href=".././ch/f08-glib.html"><span class="num">F08</span>Frida 线程名称处理</a>
+<a class="item" href=".././ch/f09-relocation.html"><span class="num">F09</span>Frida 自定义 linker</a>
+<a class="item" href=".././ch/f10-bionic.html"><span class="num">F10</span>Frida 线程结构体处理</a>
+<a class="item" href=".././ch/f11-maps.html"><span class="num">F11</span>当前工程隐藏与兼容处理总表</a>
+<a class="part" href=".././part/04-kpm.html">第四部 · 内核模块详解：KPM 内核工程</a>
+<a class="item" href=".././ch/m01-kpm.html"><span class="num">M01</span>KPM 模块设计、装载与生命周期</a>
+<a class="item" href=".././ch/m02-maps.html"><span class="num">M02</span>内核观察面与基础检测处理</a>
+<a class="item" href=".././ch/m03-trampoline.html"><span class="num">M03</span>ARM64 指令 Hook 与 Text Shadow</a>
+<a class="item" href=".././ch/m04-cpu.html"><span class="num">M04</span>ARM64 内核单步 Trace</a>
+<a class="item" href=".././ch/m05-inherit.html"><span class="num">M05</span>硬件断点 Hook 与 Perf 生命周期</a>
+<a class="item" href=".././ch/m06-inode.html"><span class="num">M06</span>SELinux 与 FD 安全扩展</a>
+<a class="item" href=".././ch/m07-oem.html"><span class="num">M07</span>Android Chrome 多进程多开</a>
+<a class="part" href=".././part/05-lsposed.html">第五部 · LSPosed 详解：运行时工程</a>
+<a class="item" href=".././ch/l01-zygisk.html"><span class="num">L01</span>LSPosed 总体设计与进程进入</a>
+<a class="item" href=".././ch/l02-artmethod.html"><span class="num">L02</span>LSPlant Java Hook 原理</a>
+<a class="item" href=".././ch/l03-hookitem.html"><span class="num">L03</span>多模块回调与去优化</a>
+<a class="item" href=".././ch/l04-sharedmemory.html"><span class="num">L04</span>模块 ClassLoader 与 DEX 生命周期</a>
+<a class="item" href=".././ch/l05-native.html"><span class="num">L05</span>标识泛化与字符串源头治理</a>
+<a class="item" href=".././ch/l06-bridge.html"><span class="num">L06</span>Binder、FD 与 linker 账本收口</a>
+<a class="item" href=".././ch/l07-generated.html"><span class="num">L07</span>Android 16 ART / JVMTI 根因修复</a>
+<a class="item" href=".././ch/l08-moving.html"><span class="num">L08</span>Android 14 / 16 分层适配</a>
+<a class="item" href=".././ch/l09-classloader.html"><span class="num">L09</span>侧信道与结构差分检测</a>
+<a class="item" href=".././ch/l10-hook.html"><span class="num">L10</span>验证矩阵与工程交付</a>
+<a class="part" href=".././part/06-shell.html">企业壳实战 · 持续更新</a>
+<a class="item" href=".././ch/d01.html"><span class="num">D01</span>DexProtect 的检测逻辑拆解</a>
+<a class="item" href=".././ch/d02-vmp.html"><span class="num">D02</span>DexProtect 的加固结构与脱壳路径</a>
+<a class="item" href=".././ch/d03.html"><span class="num">D03</span>Promon 类方案的对抗思路</a>
+<a class="part" href=".././part/07-plan.html">二期规划 · 混淆与 VMP</a>
+<a class="item" href=".././ch/p01-cfg.html"><span class="num">P01</span>二期主线：从编译原理到 VMP</a>
+<a class="item" href=".././ch/p02.html"><span class="num">P02</span>混淆与反混淆的基本盘</a>
+<a class="part" href=".././part/08-training.html">实战训练营</a>
+<a class="item" href=".././ch/t01.html"><span class="num">T01</span>训练营一：给自写靶场 App 加一道检测，再绕过它</a>
+<a class="item" href=".././ch/t02-hook.html"><span class="num">T02</span>训练营二：从一个陌生 App 里挖出一个算法</a>
+<a class="item" href=".././ch/t03.html"><span class="num">T03</span>训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a>
+<a class="part" href=".././part/09-unidbg.html">第九部 · 模拟执行：Unicorn 与 unidbg</a>
+<a class="item" href=".././ch/u01-unicorn.html"><span class="num">U01</span>Unicorn 与 unidbg：把 so 放进沙盒里跑</a>
+<a class="part" href=".././part/10-kernel-re.html">第十部 · 内核逆向与漏洞利用</a>
+<a class="item" href=".././ch/kr01-image.html"><span class="num">KR01</span>内核镜像：boot.img、vmlinux 与设备树拆解</a>
+<a class="item" href=".././ch/kr02-symbols.html"><span class="num">KR02</span>符号、地址与 KASLR</a>
+<a class="item" href=".././ch/kr03-memory.html"><span class="num">KR03</span>内核内存原语：读、写与权限</a>
+<a class="item" href=".././ch/kr04-heap.html"><span class="num">KR04</span>内核堆布局：SLUB、缓存与跨缓存</a>
+<a class="item" href=".././ch/kr05-vuln.html"><span class="num">KR05</span>常见内核漏洞类型：越界、UAF 与类型混淆</a>
+<a class="item" href=".././ch/kr06-exploit.html"><span class="num">KR06</span>典型利用链：msg_msg 与 pipe_buffer</a>
+<a class="item" href=".././ch/kr07-privesc.html"><span class="num">KR07</span>提权落点与稳定化</a>
+<a class="item" href=".././ch/kr08-hardening.html"><span class="num">KR08</span>内核加固与对抗：PAC、BTI、CFI 与 seccomp</a>
+<a class="item" href=".././ch/kr09-debug.html"><span class="num">KR09</span>内核调试与追踪：QEMU、ftrace 与 kprobe</a>
+<a class="item" href=".././ch/kr10-module.html"><span class="num">KR10</span>内核模块：编写、加载与逆向</a>
+<a class="part" href=".././part/11-rom.html">第十一部 · ROM 编译与定制</a>
+<a class="item" href=".././ch/r01-aosp.html"><span class="num">R01</span>AOSP 源码树与构建系统总览</a>
+<a class="item" href=".././ch/r02-device.html"><span class="num">R02</span>设备树、产品配置与 Vendor Blobs</a>
+<a class="item" href=".././ch/r03-soong.html"><span class="num">R03</span>Soong 与 Android.bp：模块怎么描述</a>
+<a class="item" href=".././ch/r04-kernel.html"><span class="num">R04</span>内核编译与 GKI</a>
+<a class="item" href=".././ch/r05-avb.html"><span class="num">R05</span>AVB、vbmeta 与签名</a>
+<a class="item" href=".././ch/r06-partitions.html"><span class="num">R06</span>分区布局：静态分区与动态分区</a>
+<a class="item" href=".././ch/r07-custom.html"><span class="num">R07</span>系统镜像定制：替换、增删与签名</a>
+<a class="item" href=".././ch/r08-selinux.html"><span class="num">R08</span>SELinux 策略与定制适配</a>
+<a class="item" href=".././ch/r09-ota.html"><span class="num">R09</span>OTA 与回滚：把改好的系统安全送上去</a>
+<a class="item" href=".././ch/r10-porting.html"><span class="num">R10</span>移植一个 ROM 的完整路线</a>
+<a class="part" href="../part/10-kernel-re.html">第十部 · 内核逆向与漏洞利用</a>
+<a class="item" href="../ch/kr01-image.html"><span class="num">KR01</span>内核镜像：boot.img、vmlinux 与设备树拆解</a>
+<a class="item" href="../ch/kr02-symbols.html"><span class="num">KR02</span>符号、地址与 KASLR</a>
+<a class="item" href="../ch/kr03-memory.html"><span class="num">KR03</span>内核内存原语：读、写与权限</a>
+<a class="item" href="../ch/kr04-heap.html"><span class="num">KR04</span>内核堆布局：SLUB、缓存与跨缓存</a>
+<a class="item" href="../ch/kr05-vuln.html"><span class="num">KR05</span>常见内核漏洞类型：越界、UAF 与类型混淆</a>
+<a class="item" href="../ch/kr06-exploit.html"><span class="num">KR06</span>典型利用链：msg_msg 与 pipe_buffer</a>
+<a class="item" href="../ch/kr07-privesc.html"><span class="num">KR07</span>提权落点与稳定化</a>
+<a class="item" href="../ch/kr08-hardening.html"><span class="num">KR08</span>内核加固与对抗：PAC、BTI、CFI 与 seccomp</a>
+<a class="item" href="../ch/kr09-debug.html"><span class="num">KR09</span>内核调试与追踪：QEMU、ftrace 与 kprobe</a>
+<a class="item" href="../ch/kr10-module.html"><span class="num">KR10</span>内核模块：编写、加载与逆向</a>
+<a class="part" href="../part/11-rom.html">第十一部 · ROM 编译与定制</a>
+<a class="item" href="../ch/r01-aosp.html"><span class="num">R01</span>AOSP 源码树与构建系统总览</a>
+<a class="item" href="../ch/r02-device.html"><span class="num">R02</span>设备树、产品配置与 Vendor Blobs</a>
+<a class="item" href="../ch/r03-soong.html"><span class="num">R03</span>Soong 与 Android.bp：模块怎么描述</a>
+<a class="item" href="../ch/r04-kernel.html"><span class="num">R04</span>内核编译与 GKI</a>
+<a class="item" href="../ch/r05-avb.html"><span class="num">R05</span>AVB、vbmeta 与签名</a>
+<a class="item" href="../ch/r06-partitions.html"><span class="num">R06</span>分区布局：静态分区与动态分区</a>
+<a class="item" href="../ch/r07-custom.html"><span class="num">R07</span>系统镜像定制：替换、增删与签名</a>
+<a class="item" href="../ch/r08-selinux.html"><span class="num">R08</span>SELinux 策略与定制适配</a>
+<a class="item" href="../ch/r09-ota.html"><span class="num">R09</span>OTA 与回滚：把改好的系统安全送上去</a>
+<a class="item" href="../ch/r10-porting.html"><span class="num">R10</span>移植一个 ROM 的完整路线</a>
+<a class="part" href=".././part/99-appendix.html">附录</a>
+<a class="item" href=".././ch/a01.html"><span class="num">A01</span>附录 A · 全书速查表</a>
+<a class="item" href=".././ch/a02.html"><span class="num">A02</span>附录 B · 术语表</a>
+<a class="item" href=".././ch/a03.html"><span class="num">A03</span>附录 C · 学习路线与实验环境</a>
+<a class="item" href=".././ch/a04.html"><span class="num">A04</span>附录 D · 全书自测参考答案</a>
+<a class="item" href=".././ch/a05.html"><span class="num">A05</span>附录 E · 常见问题与排错清单</a>
+</nav>
   <div class="side-foot">V1.0 · 2026</div>
 </aside>
 <main class="content">
@@ -193,33 +237,22 @@ alert = sum(v for k, v in W.items() if hit(k)) &gt;= 45</code></pre>
 <h2 id="sec-12">凌晨一点，测试机还亮着屏</h2>
 <p>测试机上刚装好加固包，logcat 滚得飞快，但没有一行写着「检测到风险」。你把 frida-server 挂上去，脚本刚 attach，界面照常进了主页面，什么都没发生。这不是壳没工作，恰恰相反：它已经把六项数据全采完、打完分，只是把处置动作压到了后面。真正的线索不在界面上，而在时间线上——某些 native 函数只在启动后的第 380 毫秒前后密集跑了一批，之后每 5 秒稀疏地跑一次。你要做的第一件事不是 hook 它返回安全，是把这个节奏量出来。</p>
 <p>把手机横放好，左边开 <code>adb logcat -v time</code>，右边开 <code>frida-trace</code> 的调用时间戳。你会看到检测不是一个开关，而是一条有呼吸的流水线：便宜的动作密集跑，昂贵的动作只在关键操作前跑一次。理解这条节奏比记住任何一条绕过技巧都管用，因为它直接决定了「哪一段窗口里做的改动不会被采样到」。前面把六层按代价排过序，这里要看的是同一套分层在真实时间轴上怎么排队、谁先动手、谁最后才结算。</p>
-<figure class="anim" data-delay="820" data-n="4" data-key="a_detect">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">隐藏与检测：一轮完整闭环</span>
+<figure class="flow" data-key="a_detect">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">隐藏与检测：一轮完整闭环</b>
+    <span class="flow-sub">造 → 验 → 破 → 加固，四步循环才是真正的训练</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">在靶场 App 里写一道具体、可证伪的检测</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">干净环境与修改环境各跑一遍，确认差异可复现</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">找出检测依赖的事实，让事实本身恢复正常</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">换维度交叉校验，把闭环再跑一轮并记录</span></div>
   </div>
-  <p class="anim-sub">造 → 验 → 破 → 加固，四步循环才是真正的训练</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_detect/f00.png" alt="隐藏与检测：一轮完整闭环 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 4</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>在靶场 App 里写一道具体、可证伪的检测</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 在靶场 App 里写一道具体、可证伪的检测</button>
-    <button type="button" data-i="1">2. 干净环境与修改环境各跑一遍，确认差异可复现</button>
-    <button type="button" data-i="2">3. 找出检测依赖的事实，让事实本身恢复正常</button>
-    <button type="button" data-i="3">4. 换维度交叉校验，把闭环再跑一轮并记录</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_detect.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["在靶场 App 里写一道具体、可证伪的检测", "干净环境与修改环境各跑一遍，确认差异可复现", "找出检测依赖的事实，让事实本身恢复正常", "换维度交叉校验，把闭环再跑一轮并记录"]</script>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>检测和反检测经常最后落到“时间”上：某个操作比正常情况慢了零点几毫秒，就能被判定为被 hook 了。可时间是最难测准的东西——因为操作系统本来就在不停切换线程。</p><p>这一节讲的不是“怎么测更快”，而是“为什么你测到的数字本身就带着噪声”。先承认噪声存在，再谈怎么把它和真实差异分开，这是所有侧信道工作的第一步。</p></div></aside>
 <h2 id="sec-13">采样调度器先动了谁</h2>
 <ol><li><strong>调度器</strong> → 对 <strong>L1 静态项</strong>（包名、<code>su</code> 路径、系统属性、调试开关）→ 在 Application 初始化最开头读一批字符串和 <code>getprop</code> → 结果只是给内部计数器加一个很小的权重，既不写日志也不弹窗。</li><li><strong>调度器</strong> → 对 <strong>进程自身</strong>（<code>/proc/self/maps</code>、<code>/proc/self/task</code>、<code>/proc/self/fd</code>）→ 在启动后约 300~500 毫秒连续采三次 → 结果得到一份「结构基线」，后面每一轮周期采样都拿它当参照，而不是拿一个写死的常量。</li><li><strong>调度器</strong> → 对 <strong>自身代码段</strong> → 只在登录、支付、下发密钥这类关键操作前做一次 CRC → 结果是一次高置信度判定，命中就把计数器直接推过阈值。</li><li><strong>调度器</strong> → 对 <strong>证明链</strong> → 按需向 TEE 请求一次 attestation → 结果不落本地缓存，因为壳自己也怕缓存被改。</li><li><strong>调度器</strong> → 对 <strong>行为时序</strong> → 在后台按 5~30 秒间隔抽样 → 结果用来修正前几层的误报，而不是单独定罪。</li></ol>

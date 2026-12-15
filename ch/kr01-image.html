@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KR01 内核镜像：boot.img、vmlinux 与设备树拆解</title>
+<link rel="stylesheet" href="../style.css">
+
+</head>
+<body class="">
+<input type="checkbox" id="nav-toggle" hidden>
+<label for="nav-toggle" class="nav-btn" aria-label="目录">☰</label>
+<aside class="sidebar">
+  <div class="brand"><a href="../index.html">
+    <span class="brand-k">ANDROID</span>
+    <span class="brand-t">安卓系统 逆向 · 内核 · 运行时</span>
+  </a></div>
+  <div class="search-wrap"><input id="q" type="search" placeholder="搜索章名…" autocomplete="off"></div>
+  <nav class="toc">
+<a class="part" href=".././part/01-foundation.html">第一部 · 系统与检测基础</a>
+<a class="item" href=".././ch/01-patch.html"><span class="num">01</span>APatch 的 root 原理</a>
+<a class="item" href=".././ch/02-abl.html"><span class="num">02</span>Android 手机启动过程</a>
+<a class="item" href=".././ch/03-tee.html"><span class="num">03</span>Android 硬件证明</a>
+<a class="item" href=".././ch/04.html"><span class="num">04</span>Android root 检测</a>
+<a class="item" href=".././ch/05-zygote.html"><span class="num">05</span>Android App 启动过程</a>
+<a class="item" href=".././ch/06-open.html"><span class="num">06</span>Android linker 启动过程</a>
+<a class="item" href=".././ch/07-ptrace.html"><span class="num">07</span>Android ptrace 原理</a>
+<a class="item" href=".././ch/08-fork.html"><span class="num">08</span>Android zygisk 原理</a>
+<a class="item" href=".././ch/09-frida.html"><span class="num">09</span>Android hook 原理</a>
+<a class="item" href=".././ch/10-frida.html"><span class="num">10</span>Android frida 源码讲解</a>
+<a class="item" href=".././ch/11.html"><span class="num">11</span>Android 注入检测</a>
+<a class="item" href=".././ch/12-java.html"><span class="num">12</span>Android Java Hook 原理</a>
+<a class="item" href=".././ch/13-binder.html"><span class="num">13</span>Android IPC 相关内容</a>
+<a class="item" href=".././ch/14-dex.html"><span class="num">14</span>Android dex 详解</a>
+<a class="item" href=".././ch/15-scrcpy.html"><span class="num">15</span>Android 自动化</a>
+<a class="item" href=".././ch/16.html"><span class="num">16</span>基础 hook 脚本、检测与算法分析</a>
+<a class="part" href=".././part/02-kernel.html">第二部 · 内核基础</a>
+<a class="item" href=".././ch/k01-fork.html"><span class="num">K01</span>Linux 进程、线程与调度</a>
+<a class="item" href=".././ch/k02-vma.html"><span class="num">K02</span>Linux 内存管理</a>
+<a class="item" href=".././ch/k03-vector.html"><span class="num">K03</span>ARM64 异常、中断与信号</a>
+<a class="item" href=".././ch/k04-file.html"><span class="num">K04</span>VFS、文件系统与 procfs</a>
+<a class="item" href=".././ch/k05-printk.html"><span class="num">K05</span>Linux 内核调试与追踪</a>
+<a class="item" href=".././ch/k06-image.html"><span class="num">K06</span>BTF、vmlinux 与内核类型</a>
+<a class="item" href=".././ch/k07-kallsyms.html"><span class="num">K07</span>内核符号、KASLR 与运行地址</a>
+<a class="item" href=".././ch/k08-domain.html"><span class="num">K08</span>SELinux 安全模型</a>
+<a class="part" href=".././part/03-frida.html">第三部 · Frida 详解：源码与兼容工程</a>
+<a class="item" href=".././ch/f01-server.html"><span class="num">F01</span>Frida 整体启动、进程注入与 Zygote 门控</a>
+<a class="item" href=".././ch/f02-gumjs.html"><span class="num">F02</span>Frida 第一个脚本运行时机</a>
+<a class="item" href=".././ch/f03-java.html"><span class="num">F03</span>Frida Java.perform 原理</a>
+<a class="item" href=".././ch/f04-webservice.html"><span class="num">F04</span>Frida server IPC 逻辑</a>
+<a class="item" href=".././ch/f05-patch.html"><span class="num">F05</span>Frida server 与 Android SELinux</a>
+<a class="item" href=".././ch/f06-pthread.html"><span class="num">F06</span>Frida 默认 Hook</a>
+<a class="item" href=".././ch/f07-follow.html"><span class="num">F07</span>Frida Stalker 原理与修复</a>
+<a class="item" href=".././ch/f08-glib.html"><span class="num">F08</span>Frida 线程名称处理</a>
+<a class="item" href=".././ch/f09-relocation.html"><span class="num">F09</span>Frida 自定义 linker</a>
+<a class="item" href=".././ch/f10-bionic.html"><span class="num">F10</span>Frida 线程结构体处理</a>
+<a class="item" href=".././ch/f11-maps.html"><span class="num">F11</span>当前工程隐藏与兼容处理总表</a>
+<a class="part" href=".././part/04-kpm.html">第四部 · 内核模块详解：KPM 内核工程</a>
+<a class="item" href=".././ch/m01-kpm.html"><span class="num">M01</span>KPM 模块设计、装载与生命周期</a>
+<a class="item" href=".././ch/m02-maps.html"><span class="num">M02</span>内核观察面与基础检测处理</a>
+<a class="item" href=".././ch/m03-trampoline.html"><span class="num">M03</span>ARM64 指令 Hook 与 Text Shadow</a>
+<a class="item" href=".././ch/m04-cpu.html"><span class="num">M04</span>ARM64 内核单步 Trace</a>
+<a class="item" href=".././ch/m05-inherit.html"><span class="num">M05</span>硬件断点 Hook 与 Perf 生命周期</a>
+<a class="item" href=".././ch/m06-inode.html"><span class="num">M06</span>SELinux 与 FD 安全扩展</a>
+<a class="item" href=".././ch/m07-oem.html"><span class="num">M07</span>Android Chrome 多进程多开</a>
+<a class="part" href=".././part/05-lsposed.html">第五部 · LSPosed 详解：运行时工程</a>
+<a class="item" href=".././ch/l01-zygisk.html"><span class="num">L01</span>LSPosed 总体设计与进程进入</a>
+<a class="item" href=".././ch/l02-artmethod.html"><span class="num">L02</span>LSPlant Java Hook 原理</a>
+<a class="item" href=".././ch/l03-hookitem.html"><span class="num">L03</span>多模块回调与去优化</a>
+<a class="item" href=".././ch/l04-sharedmemory.html"><span class="num">L04</span>模块 ClassLoader 与 DEX 生命周期</a>
+<a class="item" href=".././ch/l05-native.html"><span class="num">L05</span>标识泛化与字符串源头治理</a>
+<a class="item" href=".././ch/l06-bridge.html"><span class="num">L06</span>Binder、FD 与 linker 账本收口</a>
+<a class="item" href=".././ch/l07-generated.html"><span class="num">L07</span>Android 16 ART / JVMTI 根因修复</a>
+<a class="item" href=".././ch/l08-moving.html"><span class="num">L08</span>Android 14 / 16 分层适配</a>
+<a class="item" href=".././ch/l09-classloader.html"><span class="num">L09</span>侧信道与结构差分检测</a>
+<a class="item" href=".././ch/l10-hook.html"><span class="num">L10</span>验证矩阵与工程交付</a>
+<a class="part" href=".././part/06-shell.html">企业壳实战 · 持续更新</a>
+<a class="item" href=".././ch/d01.html"><span class="num">D01</span>DexProtect 的检测逻辑拆解</a>
+<a class="item" href=".././ch/d02-vmp.html"><span class="num">D02</span>DexProtect 的加固结构与脱壳路径</a>
+<a class="item" href=".././ch/d03.html"><span class="num">D03</span>Promon 类方案的对抗思路</a>
+<a class="part" href=".././part/07-plan.html">二期规划 · 混淆与 VMP</a>
+<a class="item" href=".././ch/p01-cfg.html"><span class="num">P01</span>二期主线：从编译原理到 VMP</a>
+<a class="item" href=".././ch/p02.html"><span class="num">P02</span>混淆与反混淆的基本盘</a>
+<a class="part" href=".././part/08-training.html">实战训练营</a>
+<a class="item" href=".././ch/t01.html"><span class="num">T01</span>训练营一：给自写靶场 App 加一道检测，再绕过它</a>
+<a class="item" href=".././ch/t02-hook.html"><span class="num">T02</span>训练营二：从一个陌生 App 里挖出一个算法</a>
+<a class="item" href=".././ch/t03.html"><span class="num">T03</span>训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a>
+<a class="part" href=".././part/09-unidbg.html">第九部 · 模拟执行：Unicorn 与 unidbg</a>
+<a class="item" href=".././ch/u01-unicorn.html"><span class="num">U01</span>Unicorn 与 unidbg：把 so 放进沙盒里跑</a>
+<a class="part" href=".././part/10-kernel-re.html">第十部 · 内核逆向与漏洞利用</a>
+<a class="item" href=".././ch/kr01-image.html"><span class="num">KR01</span>内核镜像：boot.img、vmlinux 与设备树拆解</a>
+<a class="item" href=".././ch/kr02-symbols.html"><span class="num">KR02</span>符号、地址与 KASLR</a>
+<a class="item" href=".././ch/kr03-memory.html"><span class="num">KR03</span>内核内存原语：读、写与权限</a>
+<a class="item" href=".././ch/kr04-heap.html"><span class="num">KR04</span>内核堆布局：SLUB、缓存与跨缓存</a>
+<a class="item" href=".././ch/kr05-vuln.html"><span class="num">KR05</span>常见内核漏洞类型：越界、UAF 与类型混淆</a>
+<a class="item" href=".././ch/kr06-exploit.html"><span class="num">KR06</span>典型利用链：msg_msg 与 pipe_buffer</a>
+<a class="item" href=".././ch/kr07-privesc.html"><span class="num">KR07</span>提权落点与稳定化</a>
+<a class="item" href=".././ch/kr08-hardening.html"><span class="num">KR08</span>内核加固与对抗：PAC、BTI、CFI 与 seccomp</a>
+<a class="item" href=".././ch/kr09-debug.html"><span class="num">KR09</span>内核调试与追踪：QEMU、ftrace 与 kprobe</a>
+<a class="item" href=".././ch/kr10-module.html"><span class="num">KR10</span>内核模块：编写、加载与逆向</a>
+<a class="part" href=".././part/11-rom.html">第十一部 · ROM 编译与定制</a>
+<a class="item" href=".././ch/r01-aosp.html"><span class="num">R01</span>AOSP 源码树与构建系统总览</a>
+<a class="item" href=".././ch/r02-device.html"><span class="num">R02</span>设备树、产品配置与 Vendor Blobs</a>
+<a class="item" href=".././ch/r03-soong.html"><span class="num">R03</span>Soong 与 Android.bp：模块怎么描述</a>
+<a class="item" href=".././ch/r04-kernel.html"><span class="num">R04</span>内核编译与 GKI</a>
+<a class="item" href=".././ch/r05-avb.html"><span class="num">R05</span>AVB、vbmeta 与签名</a>
+<a class="item" href=".././ch/r06-partitions.html"><span class="num">R06</span>分区布局：静态分区与动态分区</a>
+<a class="item" href=".././ch/r07-custom.html"><span class="num">R07</span>系统镜像定制：替换、增删与签名</a>
+<a class="item" href=".././ch/r08-selinux.html"><span class="num">R08</span>SELinux 策略与定制适配</a>
+<a class="item" href=".././ch/r09-ota.html"><span class="num">R09</span>OTA 与回滚：把改好的系统安全送上去</a>
+<a class="item" href=".././ch/r10-porting.html"><span class="num">R10</span>移植一个 ROM 的完整路线</a>
+<a class="part" href="../part/10-kernel-re.html">第十部 · 内核逆向与漏洞利用</a>
+<a class="item" href="../ch/kr01-image.html"><span class="num">KR01</span>内核镜像：boot.img、vmlinux 与设备树拆解</a>
+<a class="item" href="../ch/kr02-symbols.html"><span class="num">KR02</span>符号、地址与 KASLR</a>
+<a class="item" href="../ch/kr03-memory.html"><span class="num">KR03</span>内核内存原语：读、写与权限</a>
+<a class="item" href="../ch/kr04-heap.html"><span class="num">KR04</span>内核堆布局：SLUB、缓存与跨缓存</a>
+<a class="item" href="../ch/kr05-vuln.html"><span class="num">KR05</span>常见内核漏洞类型：越界、UAF 与类型混淆</a>
+<a class="item" href="../ch/kr06-exploit.html"><span class="num">KR06</span>典型利用链：msg_msg 与 pipe_buffer</a>
+<a class="item" href="../ch/kr07-privesc.html"><span class="num">KR07</span>提权落点与稳定化</a>
+<a class="item" href="../ch/kr08-hardening.html"><span class="num">KR08</span>内核加固与对抗：PAC、BTI、CFI 与 seccomp</a>
+<a class="item" href="../ch/kr09-debug.html"><span class="num">KR09</span>内核调试与追踪：QEMU、ftrace 与 kprobe</a>
+<a class="item" href="../ch/kr10-module.html"><span class="num">KR10</span>内核模块：编写、加载与逆向</a>
+<a class="part" href="../part/11-rom.html">第十一部 · ROM 编译与定制</a>
+<a class="item" href="../ch/r01-aosp.html"><span class="num">R01</span>AOSP 源码树与构建系统总览</a>
+<a class="item" href="../ch/r02-device.html"><span class="num">R02</span>设备树、产品配置与 Vendor Blobs</a>
+<a class="item" href="../ch/r03-soong.html"><span class="num">R03</span>Soong 与 Android.bp：模块怎么描述</a>
+<a class="item" href="../ch/r04-kernel.html"><span class="num">R04</span>内核编译与 GKI</a>
+<a class="item" href="../ch/r05-avb.html"><span class="num">R05</span>AVB、vbmeta 与签名</a>
+<a class="item" href="../ch/r06-partitions.html"><span class="num">R06</span>分区布局：静态分区与动态分区</a>
+<a class="item" href="../ch/r07-custom.html"><span class="num">R07</span>系统镜像定制：替换、增删与签名</a>
+<a class="item" href="../ch/r08-selinux.html"><span class="num">R08</span>SELinux 策略与定制适配</a>
+<a class="item" href="../ch/r09-ota.html"><span class="num">R09</span>OTA 与回滚：把改好的系统安全送上去</a>
+<a class="item" href="../ch/r10-porting.html"><span class="num">R10</span>移植一个 ROM 的完整路线</a>
+<a class="part" href=".././part/99-appendix.html">附录</a>
+<a class="item" href=".././ch/a01.html"><span class="num">A01</span>附录 A · 全书速查表</a>
+<a class="item" href=".././ch/a02.html"><span class="num">A02</span>附录 B · 术语表</a>
+<a class="item" href=".././ch/a03.html"><span class="num">A03</span>附录 C · 学习路线与实验环境</a>
+<a class="item" href=".././ch/a04.html"><span class="num">A04</span>附录 D · 全书自测参考答案</a>
+<a class="item" href=".././ch/a05.html"><span class="num">A05</span>附录 E · 常见问题与排错清单</a>
+</nav>
+  <div class="side-foot">V1.0 · 2026</div>
+</aside>
+<main class="content">
+<article class="chapter">
+<div class="ch-head"><span class="ch-no">KR01</span><h1>内核镜像：boot.img、vmlinux 与设备树拆解</h1><p class="ch-en">动手之前，先知道手里这几个文件分别是什么</p></div>
+<p class="lead">内核逆向的起点不是 IDA，而是把一个 <code>boot.img</code> 拆开，弄清楚哪一段是内核、哪一段是 ramdisk、哪一段是设备树，以及它们各自会被加载到哪里。</p>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+
+<p>很多人一上来就找 <code>vmlinux</code>，但手机给你的往往只有一个 <code>boot.img</code>。它像一个快递盒：外面是头，里面塞着内核、ramdisk、设备树和启动参数。先把盒子拆对，后面才有得谈。</p>
+<p>这一章只做一件事：<strong>把镜像里的每一段认出来</strong>。认错了，后面所有地址、符号、偏移全是错的。</p>
+
+</div></aside>
+
+<h2 id="sec-1">KR01.1 镜像里到底有几段</h2>
+<p>Android 的 boot 镜像格式（boot header v0–v4）基本固定：头部记录版本、各段大小与加载地址，后面紧跟各段内容。</p>
+<div class="tbl"><table>
+<thead><tr><th>段</th><th>内容</th><th>常见格式</th><th>加载到</th></tr></thead><tbody>
+<tr><td>kernel</td><td>内核镜像</td><td>gzip / lz4 / 未压缩 Image</td><td>内核加载地址（如 0x80008000）</td></tr>
+<tr><td>ramdisk</td><td>init 与第一阶段脚本</td><td>cpio.gz / lz4</td><td>ramdisk 加载地址</td></tr>
+<tr><td>dtb</td><td>设备树</td><td>FDT blob</td><td>dtb 加载地址</td></tr>
+<tr><td>cmdline</td><td>内核命令行</td><td>ASCII</td><td>—</td></tr>
+<tr><td>bootconfig</td><td>附加参数（新版本）</td><td>文本</td><td>—</td></tr>
+</tbody></table></div>
+
+<p>头部里的 <code>magic</code> 是判断格式的第一步。看到 <code>ANDROID!</code> 就是标准 boot header；看到 <code>VNDRBOOT</code> 是 vendor_boot；看到 <code>AVB0</code> 说明这个镜像带 AVB 签名尾巴。</p>
+<figure>
+<img src="../assets/f_kr01_layers.png" alt="图 KR01-1" width="1080">
+<figcaption><b>图 KR01-1</b><span>同一份内核被包装、压缩、重定位了三次：boot.img → 压缩 kernel → Image → 运行时内存</span></figcaption>
+</figure>
+
+<h2 id="sec-2">KR01.2 解包：三条命令</h2>
+<div class="code">
+<div class="code-title">解包 boot.img（Magisk 的 magiskboot 最好用）</div>
+<pre><code># 1) 最省事：magiskboot
+magiskboot unpack boot.img
+# 产出：kernel、ramdisk.cpio、dtb、header、kernel_dtb 等
+
+# 2) 看头部信息
+magiskboot unpack -h boot.img
+
+# 3) AOSP 自带：unpack_bootimg（需要 Python 环境）
+unpack_bootimg --boot_img boot.img --out boot_out/
+
+# 4) 打包回去（改完内核后）
+magiskboot repack boot.img new_boot.img</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
+<p>解包之后先别急着反编译，先做三个确认：</p>
+<ol>
+<li><code>file kernel</code>：它是 gzip、lz4 还是裸 Image？</li>
+<li><code>hexdump -C kernel | head</code>：前 4 字节是不是压缩魔数（<code>1f 8b</code> 是 gzip，<code>04 22 4d 18</code> 是 lz4）？</li>
+<li><code>strings kernel | grep -i "Linux version"</code>：能读到内核版本与编译者。</li>
+</ol>
+<figure class="flow" data-key="a_bootimg_unpack">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">boot.img 拆包：一个镜像里装了什么</b>
+    <span class="flow-sub">boot header → kernel → ramdisk → dtb → 各自落到不同地址</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">读 boot header：确认魔数、版本、各段的大小与加载地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">取出 kernel 段，通常是 gzip 或 lz4 压缩的内核镜像</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">取出 ramdisk，里面是 init 与第一阶段挂载脚本</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">取出 dtb 设备树，它描述内存、中断与设备节点</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">读出 cmdline 与 bootconfig，它们决定内核启动参数</span></div>
+  </div>
+</figure>
+
+<h2 id="sec-3">KR01.3 从 Image 到 vmlinux</h2>
+<p>解压出来的是裸的 <code>Image</code>（ARM64 通常是 <code>Image.gz</code> 解压后得到的 ELF 或 binary）。它没有符号表，但内核镜像里其实<strong>自带压缩的 kallsyms</strong>，用 <code>vmlinux-to-elf</code> 可以把它还原成带符号的 ELF。</p>
+<div class="code">
+<div class="code-title">还原 vmlinux</div>
+<pre><code># 解压（如果还没解）
+gunzip -c kernel &gt; Image
+
+# vmlinux-to-elf 会把内嵌的 kallsyms 还原成符号表
+pip install vmlinux-to-elf
+vmlinux-to-elf Image vmlinux.elf
+
+# 验证
+nm vmlinux.elf | head
+readelf -S vmlinux.elf | grep -E &quot;text|rodata|data&quot;</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
+<p>拿到带符号的 <code>vmlinux.elf</code> 后，IDA / Ghidra 才能正确识别函数边界。如果还原失败，说明这个内核的 kallsyms 被裁剪或压缩格式不标准，退一步可以用 <code>System.map</code>（如果设备树或源码里有）或直接从运行时读 <code>/proc/kallsyms</code>。</p>
+<figure>
+<img src="../assets/f_kr02_symbols.png" alt="图 KR01-2" width="1080">
+<figcaption><b>图 KR01-2</b><span>拿到内核地址的几条路：静态符号、运行时表、指针泄露与结构反推</span></figcaption>
+</figure>
+
+<h2 id="sec-4">KR01.4 设备树：硬件的地图</h2>
+<p>设备树（DTB）是内核了解硬件布局的唯一途径：内存基址与大小、中断控制器、串口、GPIO、电源管理芯片都在里面。做内核调试时，它决定了你串口打印能不能出来。</p>
+<div class="code">
+<div class="code-title">查看设备树</div>
+<pre><code># 反编译 dtb
+dtc -I dtb -O dts dtb &gt; board.dts
+
+# 看关键节点
+grep -n -E &quot;memory|chosen|serial|interrupt&quot; board.dts | head -40</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
+<aside class="note"><span class="note-tag">要点</span><div>镜像拆解的顺序是固定的：<strong>头部 → kernel → ramdisk → dtb → cmdline</strong>。任何一步的格式判断错了，后面都会连锁出错。</div></aside>
+
+<h2 id="sec-5">KR01.5 本章自测</h2>
+<ul>
+<li>怎么判断 <code>kernel</code> 段是 gzip 还是 lz4？</li>
+<li><code>vmlinux-to-elf</code> 还原的符号从哪来？为什么没有符号表也能还原？</li>
+<li>设备树里的 <code>memory</code> 节点写错了，会发生什么？</li>
+<li>ramdisk 里的 <code>init</code> 是谁写的？它和内核的关系是什么？</li>
+</ul>
+</article>
+<div class="pager"><a href="kr02-symbols.html" style="text-align:right"><span class="dir">下一讲</span>KR02 符号、地址与 KASLR</a></div>
+</main>
+<script src="../app.js"></script>
+</body>
+</html>
