@@ -223,33 +223,73 @@
 <div class="ch-head"><span class="ch-no">T06</span><h1>训练营六：Flutter 应用逆向实战</h1><p class="ch-en">没有 smali、没有 dex，逻辑全在 libapp.so 里</p></div>
 <p class="lead">Flutter 用 Dart 编写业务，AOT 编译成 libapp.so。传统 Java/native 逆向方法在这里会失灵：需要先识别 Flutter 的特征，再用 Dart 专用工具恢复类与函数，最后用 Frida 或 uprobe 挂钩。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>用 jadx 打开一个 Flutter 包，会看到 MainActivity 很薄，启动 <code>libflutter.so</code>，然后加载 <code>libapp.so</code>。Java 层几乎没有业务逻辑，字符串和类名都消失在 Dart AOT 快照里。这不是壳，而是语言变了。</p>
+<p>Flutter 应用像把整个业务装进一个「Dart 专用集装箱」（<code>libapp.so</code>）：外面看是安卓 App，里面却是一套自己的对象、类名和调用约定，跟 C++/Java 都不一样。用 IDA 直接打开 so 只能看到一大片函数，找不着北。</p>
+<p>实战顺序是：先确认 Flutter 和版本 → 用匹配工具恢复 Dart 类/函数名与结构 → 从字符串、Network 请求、平台通道找线索 → 用 Frida/uprobe 在关键函数上观察参数。我们用一个自己编译的 Flutter 训练 App（或公开授权样本）来走通。</p>
 </div></aside>
+
 <h2 id="sec-1">T06.1 Flutter 包的结构</h2>
-<p>一个 Android Flutter 包的核心文件：</p>
-<div class="tbl"><table>
-<thead><tr><th>文件</th><th>作用</th><th>特征</th></tr></thead><tbody>
-<tr><td>lib/arm64-v8a/libflutter.so</td><td>Flutter 引擎</td><td>完整引擎，导出大量 dart 相关符号</td></tr>
-<tr><td>lib/arm64-v8a/libapp.so</td><td>Dart AOT 业务代码</td><td>体积大、字符串在快照中</td></tr>
-<tr><td>assets/flutter_assets/kernel_blob.bin</td><td>调试模式下存在</td><td>JIT 内核快照，可直接用工具解析</td></tr>
-<tr><td>assets/flutter_assets/AssetManifest.json</td><td>资源清单</td><td>可看图片/字体/配置</td></tr>
-<tr><td>lib/arm64-v8a/libvmservice.so 等</td><td>调试/Profile 相关</td><td>Release 包通常裁剪</td></tr>
-</tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>Flutter 的 Release 包走 AOT，核心逻辑全在 libapp.so；Debug 包有 kernel_blob.bin，难度完全不同。先判断包类型。</div></aside>
+<ul>
+<li><code>lib/&lt;abi&gt;/libflutter.so</code>：Flutter 引擎与 Dart 运行时；</li>
+<li><code>lib/&lt;abi&gt;/libapp.so</code>：Dart AOT 快照，包含业务代码、类与对象数据；</li>
+<li><code>assets/flutter_assets/</code>：资源、字体、配置、<code>AssetManifest</code>、可能包含字符串数据；</li>
+<li>Android 壳代码：MainActivity 通常只是启动 FlutterEngine，真正的业务在 Dart 层；</li>
+<li>插件：MethodChannel/EventChannel 连接原生能力（相机、文件、存储、网络等）。</li>
+</ul>
+<p>先解包看 <code>lib/</code> 是否包含 <code>libapp.so</code>，再看 Manifest 入口与资源目录，建立基本结构图。</p>
+
 <h2 id="sec-2">T06.2 确认它是 Flutter，并看版本</h2>
-<p>Flutter 包很好认：<code>libflutter.so</code>、<code>flutter_assets</code> 目录、Dart VM 相关字符串。版本信息可以从引擎字符串或 <code>engine.version</code> 一类资源里看。版本很重要，因为 Dart 快照与函数偏移随版本变化。</p>
-<p>在 Frida 里确认 <code>libflutter.so</code> 与 <code>libapp.so</code> 是否加载，以及是否存在关联的 Dart 符号（如 <code>Dart_Initialize</code>、<code>dart::</code> 命名空间）。</p>
-<h2 id="sec-3">T06.3 用工具还原 Dart 类与函数</h2>
-<p>主流工具是 blutter 与 reFlutter：blutter 直接分析 libapp.so 的 Dart 快照，输出类、方法、字段、字符串与调用关系；reFlutter 通过 patch 引擎生成更容易分析的快照或开启 VM service。</p>
 <div class="code">
-<div class="code-title">blutter 的典型使用方式（概念示例）</div>
-<pre><code># 从 APK 提取 libapp.so 与 libflutter.so（arm64-v8a）
-# blutter 会根据 flutter 版本下载对应 Dart SDK 快照
-./blutter path/to/apk_dir out_dir
-# 输出：asm/ 目录（每个 Dart 函数的反汇编）、classes.json、strings.json</code></pre>
+<div class="code-title">检查命令与线索</div>
+<pre><code>unzip -l app.apk | grep -E "libapp\.so|libflutter\.so|flutter_assets"
+strings libapp.so | grep -iE "dart|flutter" | head
+# 查看 Flutter 引擎版本线索：libflutter.so 字符串 / flutter_assets/version / 依赖元数据
+strings libflutter.so | grep -E "^[0-9]+\.[0-9]+\.[0-9]+" | head</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<p>拿到 <code>out_dir</code> 后重点看三个东西：<strong>字符串</strong>（接口路径、参数名、错误提示）、<strong>类与字段</strong>（业务对象）、<strong>函数列表与偏移</strong>（用于 Frida hook）。</p>
+<p>版本很重要：Dart AOT 快照格式随 Flutter/Dart 版本变化，符号恢复工具需要匹配版本。如果版本识别不确定，用多个线索交叉验证（引擎字符串、资源文件、Dart 版本字符串），仍不确定就准备多套工具版本测试。</p>
+
+<h2 id="sec-3">T06.3 用工具还原 Dart 类与函数</h2>
+<ol>
+<li>选择支持对应 Flutter 版本的 Dart 快照分析工具（如社区常见的 blutter 等），按其文档准备环境；</li>
+<li>输入 <code>libapp.so</code> 与 Flutter 引擎相关文件，输出类/函数符号、反汇编（Dart 指令或伪代码）；</li>
+<li>检查输出质量：是否能列出业务类名、方法名、字符串常量与地址；</li>
+<li>把符号导入 IDA/Ghidra 辅助阅读，或直接在工具输出中搜索关键字符串；</li>
+<li>记录失败时的错误日志与版本，尝试匹配版本而不是反复重试。</li>
+</ol>
+<p>不同工具产物格式不同，有的给汇编列表加符号，有的支持筛选类/函数地址。重点不是「一键还原全部源码」，而是拿到可搜索的类名、方法名、地址与字符串，支撑下一步定位。</p>
+
+<h2 id="sec-4">T06.4 定位关键逻辑</h2>
+<ul>
+<li><strong>从字符串切入</strong>：在 <code>libapp.so</code> 与 <code>flutter_assets</code> 中搜索接口路径、错误提示、加密关键字、协议字段名；</li>
+<li><strong>从网络请求切入</strong>：抓包拿到 URL 与参数，回到符号输出里找引用该 URL 的方法；</li>
+<li><strong>从平台通道切入</strong>：Hook MethodChannel 的调用，记录 method 名、参数与返回值，反推 Dart 侧业务；</li>
+<li><strong>从状态/对象布局切入</strong>：需要读取或修改内存对象时，利用工具输出的类字段偏移；</li>
+<li><strong>从调用关系切入</strong>：围绕候选函数查看调用者与被调用者，确认它在请求链路中的位置。</li>
+</ul>
+<p>训练 App 建议包含一个明确目标（如登录请求里的签名字段），方便验证每一步是否找对。</p>
+
+<h2 id="sec-5">T06.5 hook Dart 函数：Frida 与 uprobe</h2>
+<p>三种常见 Hook 方式：</p>
+<div class="tbl"><table>
+<thead><tr><th>方式</th><th>原理</th><th>适用</th></tr></thead><tbody>
+<tr><td>Frida 按地址 Hook</td><td>拿到函数偏移后 <code>Module.base + offset</code>，Interceptor.attach</td><td>已知函数地址，需自己按 Dart 调用约定解析参数</td></tr>
+<tr><td>Dart 运行时/桥接工具</td><td>利用 Dart 运行时结构或社区脚本，按类/方法名查找并 Hook</td><td>工具支持对应版本时最省力</td></tr>
+<tr><td>uprobe/eBPF</td><td>内核/用户探针，在函数入口记录参数</td><td>不方便注入 Frida 的环境，需权限与符号</td></tr>
+</tbody></table></div>
+<p>Dart AOT 函数调用约定与 C 不同：参数可能通过专用寄存器/栈传递，对象指针需按 Dart 堆对象布局解析。直接照 C 函数读参数常导致崩溃。实操时先用工具/文档确认该版本的调用约定，或 Hook 在函数入口只记录指针与调用次数，再逐步解析。</p>
+
+<h2 id="sec-6">T06.6 网络与证书</h2>
+<p>Flutter 使用 Dart 的 <code>HttpClient</code>（dart:io）而不是 Android 的 OkHttp/系统代理设置，因此：</p>
+<ul>
+<li>Android 系统/用户证书与代理设置不一定对 Dart 网络生效，抓包可能失败或需要额外配置；</li>
+<li>可在测试 App 中允许代理/信任测试证书，或通过 Frida Hook Dart 网络层记录请求；</li>
+<li>若启用 SSL Pinning，检查 Dart 侧的证书校验逻辑（常自定义 <code>HttpOverrides</code>/<code>badCertificateCallback</code>），在授权测试包中处理；</li>
+<li>记录请求 URL、Header、Body 与签名生成处，与符号分析结果对照。</li>
+</ul>
+<p>重要：只抓取自己训练 App 或授权样本的流量，不对第三方线上服务做拦截或篡改。</p>
+
+<h2 id="sec-7">T06.7 边界与交付</h2>
+<p>训练交付：目标说明与授权范围、Flutter/引擎版本、所用工具与版本、关键类/函数地址与截图、Hook 脚本与运行结果、请求/校验逻辑说明、未解决项。总结踩坑：版本不匹配导致的符号错误、调用约定读参崩溃、代理失效等，并给出下次快速排查清单。分析仅限授权应用，不绕过付费/登录/访问控制，不传播闭源应用反编译产物。</p>
 <figure class="flow" data-key="t06_flutter">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -270,45 +310,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">抓包验证请求参数与业务逻辑</span></div>
   </div>
 </figure>
-<h2 id="sec-4">T06.4 定位关键逻辑</h2>
-<p>Flutter 的字符串常量是定位入口的金矿。比如搜索 <code>/api/</code>、<code>sign</code>、<code>token</code>、<code>encrypt</code>，找到引用这些字符串的函数，再顺着调用图找核心方法。</p>
-<div class="tbl"><table>
-<thead><tr><th>线索</th><th>用途</th></tr></thead><tbody>
-<tr><td>接口路径</td><td>找网络请求与签名拼接位置</td></tr>
-<tr><td>字段名（如 password）</td><td>找模型类与序列化方法</td></tr>
-<tr><td>错误文案</td><td>找校验逻辑与分支</td></tr>
-<tr><td>Dart 类名</td><td>判断状态管理、业务模块划分</td></tr>
-</tbody></table></div>
-<p>拿到函数后记录它在 <code>libapp.so</code> 里的偏移。与 IL2CPP 类似，Frida 用模块基址 + 偏移来挂 hook。</p>
-<h2 id="sec-5">T06.5 hook Dart 函数：Frida 与 uprobe</h2>
-<p>Frida 直接 attach 到 release 版 Dart 函数会遇到两个问题：函数地址是快照里的相对偏移、调用约定与 C 不同。常见做法：</p>
-<ol>
-<li>**按偏移直接拦截**：用 <code>Module.findBaseAddress("libapp.so").add(offset)</code> 下 <code>Interceptor.attach</code>，只读参数寄存器或观察执行，先确认不会崩。</li>
-<li>**uprobe**：在 Linux 层用 uprobe 挂到 libapp.so 的函数偏移，通过打印寄存器/栈内容观察参数，绕过进程内 hook 的复杂度。</li>
-<li>**Flutter 引擎层 hook**：hook <code>libflutter.so</code> 里 JNI/网络相关函数，或 Dart runtime 的常见入口，间接观察业务。</li>
-<li>**VM service**：Debug/Profile 包可能开启 VM service，可直接通过 Dart VM API 观察对象与调用栈（Release 默认关闭）。</li>
-</ol>
-<aside class="note"><span class="note-tag">要点</span><div>Dart 的函数调用约定与 C ABI 不同，不要直接拿 <code>args[0]</code> 当 C 参数解释。先确认函数用途，hook 时以观察与打印为主，修改返回值要非常谨慎。</div></aside>
-<h2 id="sec-6">T06.6 网络与证书</h2>
-<p>Flutter 自带网络栈不经过 Java 的 <code>OkHttp</code>，常规的 Java 层 SSL Pinning hook 可能完全看不到请求。抓包思路：</p>
-<ul>
-<li>代理仍可用于 HTTP/HTTPS，因为底层大多还是走系统 socket；但要处理 Dart 层自己的证书校验（<code>badCertificateCallback</code>）。</li>
-<li>证书校验可以通过 patch 或 hook 对应回调绕过，前提是确认 App 使用了自定义校验。</li>
-<li>如果 App 用了 Flutter 静态编译的 TLS 库，Java 层 Frida hook 无效，需要从 libapp.so 定位 ssl 相关函数或使用内核/网卡层抓包。</li>
-<li>抓包后记录协议结构，再回 libapp.so 找序列化与签名函数。</li>
-</ul>
-<h2 id="sec-7">T06.7 边界与交付</h2>
-<p>Flutter 逆向的交付物：Flutter 版本与文件清单、blutter 输出、目标函数偏移、hook 脚本、抓包与协议说明。它的工具链更新很快，版本对不上就要换工具或换策略。</p>
-<p>如果 libapp.so 还加了壳或混淆，先按企业壳章节处理壳层，再做 Dart 层还原；不要混在一起排查。</p>
 <h2 id="sec-8">T06.8 本章自测</h2>
 <ul>
-<li>Flutter 与普通 Android 应用的代码结构差异是什么？</li>
-<li>Release 与 Debug 版 Flutter 包的逆向难度为什么不同？</li>
-<li>blutter/reFlutter 的主要用途是什么？</li>
-<li>为什么 Flutter 的网络层 Java hook 可能失效？</li>
-<li>hook Dart 函数时，uprobe 与 Frida Interceptor 各有什么注意点？</li>
+<li>Flutter 应用的关键文件有哪些？业务代码在哪里？</li>
+<li>为什么确认 Flutter 版本很重要？</li>
+<li>Dart 符号恢复工具通常输出什么？如何验证结果？</li>
+<li>定位 Flutter 业务逻辑可以从哪些线索切入？</li>
+<li>Hook Dart 函数有哪几种方式？调用约定上要注意什么？</li>
+<li>Flutter 抓包为什么可能不生效？在授权测试中如何处理？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>Flutter 逆向不是“更强的壳”，而是换了一门语言的运行时。先恢复 Dart 符号与字符串，再谈 hook 与协议。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>Flutter 逆向实战按「识别版本—恢复 Dart 符号—从字符串/网络/通道定位—按 Dart 约定 Hook—验证」推进。工具必须匹配 Flutter 版本，抓包注意 Dart 网络不遵循系统代理；所有练习限定在授权训练包。</div></aside>
 </article>
 <div class="pager"><a href="t05-unity.html"><span class="dir">上一讲</span>T05 训练营五：Unity IL2CPP 游戏逆向实战</a></div>
 </main>

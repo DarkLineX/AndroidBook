@@ -223,26 +223,77 @@
 <div class="ch-head"><span class="ch-no">T04</span><h1>训练营四：从抓包到签名算法复现</h1><p class="ch-en">一个请求、一个 sign 参数，把整条链路走通并交付可复现脚本</p></div>
 <p class="lead">这次训练的目标不是“破解某个 App”，而是完整走一遍协议分析的闭环：抓到一个带签名的请求，定位签名生成点，复现算法，并用多组样本验证到 100% 一致。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>你手上只有一个能联网的 App 和一台测试机。它发出的请求里有一个 <code>sign</code> 字段，改一个参数签名就不对。你要做的是把这个 sign 的生成规则还原出来，并能用自己的脚本算出同样的值。</p>
+<p>把协议分析想成「照着菜谱做菜」：抓包是看成品长什么样，定位签名点是找到后厨哪一步放了秘制酱料，参数对应是把配料表对上，复现就是自己按步骤做，最后多做几盘和别人对比，确保味道一致。</p>
+<p>本次训练使用你自己搭的本地靶场 App/服务，或公开授权的教学样本。不要对线上真实业务做签名伪造或重放攻击。</p>
 </div></aside>
+
 <h2 id="sec-1">T04.1 任务目标与靶场准备</h2>
-<p>靶场使用自写的最小 App 或公开练习靶场：它只有一个登录接口，参数为 <code>username</code>、<code>timestamp</code>、<code>nonce</code>、<code>sign</code>，其中 sign 由 username + timestamp + nonce + 固定盐做哈希得到。</p>
-<div class="tbl"><table>
-<thead><tr><th>交付物</th><th>验收标准</th></tr></thead><tbody>
-<tr><td>请求结构记录</td><td>能说明每个参数的类型、来源与是否参与签名</td></tr>
-<tr><td>签名定位证据</td><td>指出签名在 Java 层还是 native 层、对应函数与调用栈</td></tr>
-<tr><td>复现脚本</td><td>输入相同参数，输出与 App 完全一致的 sign</td></tr>
-<tr><td>回归样本</td><td>至少 20 组样本，复现成功率 100%</td></tr>
-</tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>先写清楚验收标准再动手。没有样本集的“复现成功”，很可能只是刚好对了一次。</div></aside>
+<p>交付物：一个能对任意给定参数生成正确 sign 的脚本 + 一份可复现报告。靶场建议包含：</p>
+<ul>
+<li>一个简单测试 App，发请求时带 <code>sign</code> 字段，签名由 Java 或 native 实现；</li>
+<li>一个本地测试服务端，只校验签名并返回结果（仅供训练）；</li>
+<li>抓包环境：模拟器/测试机 + 代理证书；若做 Pinning 训练，可用自签证书并配置允许；</li>
+<li>多组测试样本：不同输入、边界长度、特殊字符，用于回归。</li>
+</ul>
+<p>开始前固定版本与字段清单，记录目标接口和参与签名的参数名。目标是「100% 复现」，不是「差不多能发出去」。</p>
+
 <h2 id="sec-2">T04.2 第一步：抓包看清请求结构</h2>
-<p>把测试机代理到 mitmproxy / Reqable，安装并信任证书。启动 App 观察登录请求。你需要回答：请求方法、URL、请求头里有哪些字段、body 是 JSON 还是表单、sign 的长度与字符集（hex？Base64？）。</p>
 <ol>
-<li>抓 3 次以上同样的请求，只改一个参数，观察哪些字段变化。</li>
-<li>记录 sign 的长度与字符集，初步判断是 MD5/SHA1/SHA256/HMAC。</li>
-<li>尝试删掉某个字段或改时间戳，看服务端返回什么错误码。</li>
-<li>保存原始请求到样本目录，后续用同一批样本验证。</li>
+<li>启动代理，确认能抓到测试 App 的请求（HTTPS 需要安装/信任用户证书，或按训练靶场配置）；</li>
+<li>对比多次请求：哪些字段固定、哪些随请求变化（时间戳、nonce、业务参数、sign）；</li>
+<li>整理字段表：字段名、类型、是否参与签名（先猜测，再验证）、编码方式；</li>
+<li>观察 Body 是 JSON、表单还是自定义格式，注意排序和空格；</li>
+<li>记录一个完整原始请求作为基准样本。</li>
 </ol>
+<p>判断字段是否可能参与签名，可以改一个业务字段重放，看服务端是否报签名错误——只在本地靶场做。</p>
+
+<h2 id="sec-3">T04.3 第二步：定位签名生成点</h2>
+<p>常见定位路径：</p>
+<ol>
+<li>从 URL/请求构造处反向找：搜索接口路径字符串，沿调用栈找到参数组装与签名函数；</li>
+<li>搜索关键字：<code>sign</code>、<code>signature</code>、<code>md5</code>、<code>sha</code>、<code>hmac</code>、<code>append</code>；</li>
+<li>Java 层：用 jadx 看请求工具类，再用 Frida Hook 可疑函数打印输入输出；</li>
+<li>Native 层：JNI 注册或 <code>lib*.so</code> 符号/字符串线索，IDA/Ghidra 看参数拼接与哈希；</li>
+<li>若加固/混淆，先按壳与混淆章节处理，再回到业务代码。</li>
+</ol>
+<p>定位成功的标志：Hook 到该函数时，输入参数能对应上抓包中的业务字段，输出与服务端收到的 sign 一致。</p>
+
+<h2 id="sec-4">T04.4 第三步：把输入参数与算法对应起来</h2>
+<ul>
+<li><strong>确定拼接顺序</strong>：常见按参数名字典序或固定顺序拼接，再附加盐值/密钥；</li>
+<li><strong>确定分隔符</strong>：<code>&amp;</code>、<code>=</code>、空串、冒号等，空值/数组/编码如何处理；</li>
+<li><strong>确定编码</strong>：先 URLEncode 还是先哈希；输出是 Hex（大小写）还是 Base64；</li>
+<li><strong>确定算法</strong>：MD5/SHA1/SHA256/HMAC/AES 等，检查常量与库调用；</li>
+<li><strong>中间值验证</strong>：Hook 拼接后的字符串或哈希结果，和脚本计算的值对比。</li>
+</ul>
+<p>不要只靠猜，每一步都用 Hook 打印中间值验证；尤其要注意空参数、中文编码、大小写与时间戳单位。</p>
+
+<h2 id="sec-5">T04.5 第四步：复现并做全样本回归</h2>
+<div class="code">
+<div class="code-title">签名脚本骨架（示例）</div>
+<pre><code>def make_sign(params):
+    keys = sorted(params.keys())
+    s = "&".join(f"{k}={params[k]}" for k in keys) + salt
+    return hashlib.md5(s.encode()).hexdigest()
+
+# 对抓包样本逐条验证：sign 一致才算通过
+# 至少覆盖：正常、空值、特殊字符、超长参数、乱序输入</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>回归用例至少 20 组，边界必须包含空字符串、null、中文/符号、数组或嵌套结构（按协议规则处理），直到全部一致。任何一条不一致都要抓中间值定位，而不是在最终结果上碰运气。</p>
+
+<h2 id="sec-6">T04.6 第五步：升级难度，面对风控字段</h2>
+<p>在训练靶场里加入额外参数（时间戳、nonce、设备信息、版本号），观察签名如何变化：</p>
+<ul>
+<li>确认哪些字段只参与签名、哪些会真正上报；</li>
+<li>确认时间戳格式与有效期、nonce 是否一次性；</li>
+<li>设备字段从哪来，是否可由测试配置提供；</li>
+<li>若出现加密/风控 SDK，先判断是业务签名还是独立风控参数，必要时单独分析。</li>
+</ul>
+<p>风控加固训练只在自己的靶场进行。不要把针对真实平台的风控绕过方法用于实际服务。</p>
+
+<h2 id="sec-7">T04.7 交付：写一份别人能复现的报告</h2>
+<p>报告包含：目标与环境（授权说明）、请求结构表、定位过程与关键 Hook 脚本、算法描述与依赖（盐/密钥来源）、复现脚本与使用方法、回归测试结果（用例数量与通过率）、已知边界与未解决项。附上原始抓包（脱敏）与脚本，让别人能从零复现到同样结果。最后自检：换一台机器、换一组输入，脚本是否仍然正确。</p>
 <figure class="flow" data-key="t04_capture">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -263,85 +314,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">用 Python 复现并与样本对拍</span></div>
   </div>
 </figure>
-<h2 id="sec-3">T04.3 第二步：定位签名生成点</h2>
-<p>如果抓包工具能直接看到明文 sign，下一步就是找它在哪里被算出来。优先从常见入口下手：</p>
-<ul>
-<li><strong>Java 层</strong>：搜索 <code>sign</code>、<code>signature</code>、<code>hmac</code>、<code>md5</code>、<code>MessageDigest</code>、<code>Mac.getInstance</code>。</li>
-<li><strong>网络库</strong>：OkHttp 的 <code>Interceptor</code> 链、Retrofit 的 <code>Converter</code>、自研请求工具类。</li>
-<li><strong>native 层</strong>：抓包后如果 Java 层搜不到，用 Frida hook <code>MessageDigest.digest</code>、<code>Mac.doFinal</code>，看调用栈落在哪个 so。</li>
-<li><strong>字符串线索</strong>：在 jadx 与 so 里搜 URL 路径、参数名、盐值候选。</li>
-</ul>
-<div class="code">
-<div class="code-title">Frida 追踪常见哈希调用</div>
-<pre><code>Java.perform(function () {
-  var MessageDigest = Java.use(&quot;java.security.MessageDigest&quot;);
-  MessageDigest.digest.overload(&quot;[B&quot;).implementation = function (data) {
-    var ret = this.digest(data);
-    console.log(&quot;digest alg=&quot; + this.getAlgorithm() + &quot; in=&quot; + Java.array(&quot;byte&quot;, data));
-    console.log(&quot;  out=&quot; + bytesToHex(ret));
-    console.log(Java.use(&quot;android.util.Log&quot;).getStackTraceString(Java.use(&quot;java.lang.Exception&quot;).$new()));
-    return ret;
-  };
-  function bytesToHex(arr) {
-    var s = &quot;&quot;;
-    for (var i = 0; i &lt; arr.length; i++) s += (&quot;0&quot; + (arr[i] &amp; 0xff).toString(16)).slice(-2);
-    return s;
-  }
-});</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-4">T04.4 第三步：把输入参数与算法对应起来</h2>
-<p>找到哈希调用不一定等于找到签名函数：可能先做参数拼接，再排序，再加密。你需要在 hook 里把<strong>真正进入哈希的字节串</strong>打印出来，并把它和请求参数逐个对照。</p>
-<div class="tbl"><table>
-<thead><tr><th>观测点</th><th>要记录什么</th><th>判断</th></tr></thead><tbody>
-<tr><td>业务方法入口</td><td>全部参数、当前时间、随机数</td><td>哪些字段真正参与签名</td></tr>
-<tr><td>拼接结果</td><td>字符串原文（含分隔符与顺序）</td><td>参数排序规则、是否包含盐</td></tr>
-<tr><td>哈希函数</td><td>算法名、输入字节、输出字节</td><td>最终 sign 的生成方式</td></tr>
-<tr><td>二次处理</td><td>大小写、Base64、截断、urlencode</td><td>与线上 sign 格式对齐</td></tr>
-</tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>很多“复现对不上”的问题不在算法，而在细节：参数排序、空值是否参与、时间戳是秒还是毫秒、十六进制大小写。把中间值打印出来一比就清楚了。</div></aside>
-<h2 id="sec-5">T04.5 第四步：复现并做全样本回归</h2>
-<p>拿到规则后写成最小 Python 脚本，关键是把中间变量与 App 里的中间值逐项对比，而不是只比最后的 sign。</p>
-<div class="code">
-<div class="code-title">复现脚本的骨架（Python）</div>
-<pre><code>import hashlib, time, secrets
-
-def make_sign(username: str, timestamp: int, nonce: str, salt: str) -&gt; str:
-    raw = f&quot;username={username}&amp;timestamp={timestamp}&amp;nonce={nonce}&amp;salt={salt}&quot;
-    return hashlib.sha256(raw.encode()).hexdigest()
-
-if __name__ == &quot;__main__&quot;:
-    print(make_sign(&quot;demo&quot;, int(time.time() * 1000), secrets.token_hex(8), &quot;demo-salt&quot;))</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<ol>
-<li>从 hook 日志导出 20 组样本：输入参数 + App 产出的 sign。</li>
-<li>用复现脚本逐条计算，对比输出。</li>
-<li>如果有不一致，回到上一步对比中间拼接串，定位差异原因。</li>
-<li>把样本集保存成 JSON，作为后续改动的回归测试。</li>
-</ol>
-<h2 id="sec-6">T04.6 第五步：升级难度，面对风控字段</h2>
-<p>真实 App 的签名往往不只一个 sign：还可能有设备 ID、时间戳、随机数、版本号、渠道号。它们统称为风控参数，其中一部分来自设备环境，另一部分由 native so 计算。</p>
-<p>处理方式与本章一致：逐个参数问三个问题——它从哪来、它在哪个函数被组装、它是否参与最终签名。遇到 native 计算就转入 unidbg 路线（见第十二部）。</p>
-<div class="tbl"><table>
-<thead><tr><th>参数类型</th><th>来源</th><th>复现要点</th></tr></thead><tbody>
-<tr><td>时间戳/随机数</td><td>系统时钟 / SecureRandom</td><td>格式与单位要对齐</td></tr>
-<tr><td>设备标识</td><td>ANDROID_ID、构建属性、传感器</td><td>可能需要模拟器补环境</td></tr>
-<tr><td>版本/渠道</td><td>Manifest / 签名证书 / 渠道文件</td><td>从 APK 里读取</td></tr>
-<tr><td>native 签名</td><td>so 导出函数或 JNI</td><td>Frida 调用或 unidbg 模拟</td></tr>
-</tbody></table></div>
-<h2 id="sec-7">T04.7 交付：写一份别人能复现的报告</h2>
-<p>训练营的交付物不是“我会了”，而是一份能被他人照着复现的记录：请求样本、hook 脚本、复现脚本、差异分析、回归结果。把过程里踩过的坑写下来，比结论更有价值。</p>
-<p>最后检查两件事：一是脚本在没有 Frida、没有手机的情况下能否独立运行；二是回归样本能否在 CI 里一键跑完。</p>
 <h2 id="sec-8">T04.8 本章自测</h2>
 <ul>
-<li>这个训练营的四个交付物是什么？</li>
-<li>抓包后怎样快速判断 sign 可能是哪种哈希？</li>
-<li>Java 层搜不到签名函数时，下一步怎么定位？</li>
-<li>复现对不上时，最先该检查哪几类细节？</li>
-<li>为什么要把中间值一起对比而不是只对比最终 sign？</li>
+<li>训练营四的最终交付物是什么？</li>
+<li>抓包阶段如何判断字段是否参与签名？</li>
+<li>定位签名生成点常用哪些路径？</li>
+<li>还原签名算法时要确认哪些细节？</li>
+<li>回归测试应覆盖哪些输入类型？</li>
+<li>一份可复现的协议分析报告应包含什么？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>协议分析的核心是“输入—中间值—输出”逐项对齐。把中间值打出来对比，比盯着最终 sign 猜算法快得多。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>协议签名复现的闭环是「抓包结构化—定位签名点—逐字段确认拼接/编码/算法—脚本复现—全样本回归—报告」。每一步用 Hook 中间值验证，训练限定在本地或授权靶场。</div></aside>
 </article>
 <div class="pager"><a href="t03.html"><span class="dir">上一讲</span>T03 训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a><a href="t05-unity.html" style="text-align:right"><span class="dir">下一讲</span>T05 训练营五：Unity IL2CPP 游戏逆向实战</a></div>
 </main>
