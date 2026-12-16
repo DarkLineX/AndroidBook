@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RT01 ART 总览：dex2oat、AOT/JIT 与解释器</title>
+<link rel="stylesheet" href="../style.css">
+
+</head>
+<body class="">
+<input type="checkbox" id="nav-toggle" hidden>
+<label for="nav-toggle" class="nav-btn" aria-label="目录">☰</label>
+<aside class="sidebar">
+  <div class="brand"><a href="../index.html">
+    <span class="brand-k">ANDROID</span>
+    <span class="brand-t">安卓系统 逆向 · 内核 · 运行时</span>
+  </a></div>
+  <div class="search-wrap"><input id="q" type="search" placeholder="搜索章名…" autocomplete="off"></div>
+  <nav class="toc">
+<a class="part" href="../part/01-basics.html">第一部 · 入门与 Android 系统基础</a>
+<a class="item" href="../ch/tk01-tools.html"><span class="num">TK01</span>Android 逆向工具链地图</a>
+<a class="item" href="../ch/tk06-history.html"><span class="num">TK06</span>Android 加固与逆向对抗发展史</a>
+<a class="item" href="../ch/15-scrcpy.html"><span class="num">15</span>Android 自动化</a>
+<a class="item" href="../ch/02-abl.html"><span class="num">02</span>Android 手机启动过程</a>
+<a class="item" href="../ch/05-zygote.html"><span class="num">05</span>Android App 启动过程</a>
+<a class="item" href="../ch/06-open.html"><span class="num">06</span>Android linker 启动过程</a>
+<a class="item" href="../ch/14-dex.html"><span class="num">14</span>Android dex 详解</a>
+<a class="item" href="../ch/13-binder.html"><span class="num">13</span>Android IPC 相关内容</a>
+<a class="item" href="../ch/07-ptrace.html"><span class="num">07</span>Android ptrace 原理</a>
+<a class="item" href="../ch/08-fork.html"><span class="num">08</span>Android zygisk 原理</a>
+<a class="part" href="../part/02-arm64.html">第二部 · ARM64、ELF 与 Native 逆向</a>
+<a class="item" href="../ch/ar01-regs.html"><span class="num">AR01</span>ARM64 指令集与寄存器全景</a>
+<a class="item" href="../ch/ar02-loadstore.html"><span class="num">AR02</span>加载、存储与寻址模式</a>
+<a class="item" href="../ch/ar03-alu.html"><span class="num">AR03</span>运算、位操作与条件码</a>
+<a class="item" href="../ch/ar04-branch.html"><span class="num">AR04</span>分支、调用与栈帧</a>
+<a class="item" href="../ch/ar05-syscall.html"><span class="num">AR05</span>系统调用与异常进入</a>
+<a class="item" href="../ch/ar06-neon.html"><span class="num">AR06</span>浮点、NEON 与算法识别</a>
+<a class="item" href="../ch/ar07-read.html"><span class="num">AR07</span>读汇编实战：从函数到逻辑</a>
+<a class="item" href="../ch/ar08-tools.html"><span class="num">AR08</span>反汇编与动态验证</a>
+<a class="item" href="../ch/ne01-elf.html"><span class="num">NE01</span>ELF 文件结构：段、节、符号与重定位</a>
+<a class="item" href="../ch/ne02-linker.html"><span class="num">NE02</span>动态链接：linker、PLT/GOT 与 init_array</a>
+<a class="item" href="../ch/ne03-arm32.html"><span class="num">NE03</span>ARM32 / Thumb 汇编快速对照</a>
+<a class="item" href="../ch/ne04-ida-ghidra.html"><span class="num">NE04</span>IDA / Ghidra：so 静态分析工作流</a>
+<a class="item" href="../ch/ne05-cpp.html"><span class="num">NE05</span>C++ 逆向：RTTI、虚表与结构体恢复</a>
+<a class="item" href="../ch/ne06-native-hook.html"><span class="num">NE06</span>Native Hook 进阶：inline、PLT/GOT 与 DBI</a>
+<a class="item" href="../ch/ne07-so-pack.html"><span class="num">NE07</span>so 加固、ELF 混淆与内存 dump 修复</a>
+<a class="item" href="../ch/ne08-native-debug.html"><span class="num">NE08</span>Native 调试与反调试：gdb/lldb、断点与信号</a>
+<a class="part" href="../part/03-apk.html">第三部 · APK、Java 与 Android 运行时</a>
+<a class="item" href="../ch/ab01-structure.html"><span class="num">AB01</span>APK / AAB / APKS 的结构与解包</a>
+<a class="item" href="../ch/ab02-manifest-arsc.html"><span class="num">AB02</span>AndroidManifest 与 resources.arsc 深入</a>
+<a class="item" href="../ch/ab03-smali.html"><span class="num">AB03</span>smali 与 Dalvik 指令补丁模式</a>
+<a class="item" href="../ch/ab04-sign.html"><span class="num">AB04</span>APK 签名方案 v1–v4 与重签名</a>
+<a class="item" href="../ch/ab05-integrity.html"><span class="num">AB05</span>签名校验与完整性校验</a>
+<a class="item" href="../ch/ab06-repack.html"><span class="num">AB06</span>重打包、插桩与二次开发</a>
+<a class="item" href="../ch/12-java.html"><span class="num">12</span>Android Java Hook 原理</a>
+<a class="item" href="../ch/rt01-art.html"><span class="num">RT01</span>ART 总览：dex2oat、AOT/JIT 与解释器</a>
+<a class="item" href="../ch/rt02-art-isa.html"><span class="num">RT02</span>ART 指令、Quick 代码与桥接</a>
+<a class="item" href="../ch/rt03-art-object.html"><span class="num">RT03</span>ART 对象布局、句柄与 GC</a>
+<a class="item" href="../ch/rt04-classload.html"><span class="num">RT04</span>类加载、ClassLoader 与 DEX 打开</a>
+<a class="item" href="../ch/rt05-dispatch.html"><span class="num">RT05</span>方法调用、虚表与 Hook 点</a>
+<a class="item" href="../ch/rt06-jni.html"><span class="num">RT06</span>JNI 机制与 JNIEnv 调用</a>
+<a class="item" href="../ch/rt07-jvmti.html"><span class="num">RT07</span>JVMTI、调试接口与内存遍历</a>
+<a class="item" href="../ch/rt08-dex-rebuild.html"><span class="num">RT08</span>ART 内存 DEX 重建与回填</a>
+<a class="item" href="../ch/rt09-systemserver.html"><span class="num">RT09</span>Framework 启动：SystemServer 与系统服务</a>
+<a class="item" href="../ch/rt10-framework.html"><span class="num">RT10</span>Binder 框架、AMS/PMS 与组件启动</a>
+<a class="part" href="../part/04-root.html">第四部 · Root、TEE 与 Hook 基础</a>
+<a class="item" href="../ch/01-patch.html"><span class="num">01</span>APatch 的 root 原理</a>
+<a class="item" href="../ch/03-tee.html"><span class="num">03</span>Android 硬件证明</a>
+<a class="item" href="../ch/03b-keybox.html"><span class="num">03B</span>Google 认证 TEE 证书</a>
+<a class="item" href="../ch/09-frida.html"><span class="num">09</span>Android hook 原理</a>
+<a class="item" href="../ch/11.html"><span class="num">11</span>Android 注入检测</a>
+<a class="item" href="../ch/04.html"><span class="num">04</span>Android root 检测</a>
+<a class="part" href="../part/05-frida.html">第五部 · Frida 与动态调试</a>
+<a class="item" href="../ch/10-frida.html"><span class="num">10</span>Android frida 源码讲解</a>
+<a class="item" href="../ch/f01-server.html"><span class="num">F01</span>Frida 整体启动、进程注入与 Zygote 门控</a>
+<a class="item" href="../ch/f02-gumjs.html"><span class="num">F02</span>Frida 第一个脚本运行时机</a>
+<a class="item" href="../ch/f03-java.html"><span class="num">F03</span>Frida Java.perform 原理</a>
+<a class="item" href="../ch/f04-webservice.html"><span class="num">F04</span>Frida server IPC 逻辑</a>
+<a class="item" href="../ch/f05-patch.html"><span class="num">F05</span>Frida server 与 Android SELinux</a>
+<a class="item" href="../ch/f06-pthread.html"><span class="num">F06</span>Frida 默认 Hook</a>
+<a class="item" href="../ch/f07-follow.html"><span class="num">F07</span>Frida Stalker 原理与修复</a>
+<a class="item" href="../ch/f08-glib.html"><span class="num">F08</span>Frida 线程名称处理</a>
+<a class="item" href="../ch/f09-relocation.html"><span class="num">F09</span>Frida 自定义 linker</a>
+<a class="item" href="../ch/f10-bionic.html"><span class="num">F10</span>Frida 线程结构体处理</a>
+<a class="item" href="../ch/f11-maps.html"><span class="num">F11</span>当前工程隐藏与兼容处理总表</a>
+<a class="item" href="../ch/16.html"><span class="num">16</span>基础 hook 脚本、检测与算法分析</a>
+<a class="part" href="../part/06-lsposed.html">第六部 · LSPosed 运行时工程</a>
+<a class="item" href="../ch/l01-zygisk.html"><span class="num">L01</span>LSPosed 总体设计与进程进入</a>
+<a class="item" href="../ch/l02-artmethod.html"><span class="num">L02</span>LSPlant Java Hook 原理</a>
+<a class="item" href="../ch/l03-hookitem.html"><span class="num">L03</span>多模块回调与去优化</a>
+<a class="item" href="../ch/l04-sharedmemory.html"><span class="num">L04</span>模块 ClassLoader 与 DEX 生命周期</a>
+<a class="item" href="../ch/l05-native.html"><span class="num">L05</span>标识泛化与字符串源头治理</a>
+<a class="item" href="../ch/l06-bridge.html"><span class="num">L06</span>Binder、FD 与 linker 账本收口</a>
+<a class="item" href="../ch/l07-generated.html"><span class="num">L07</span>Android 16 ART / JVMTI 根因修复</a>
+<a class="item" href="../ch/l08-moving.html"><span class="num">L08</span>Android 14 / 16 分层适配</a>
+<a class="item" href="../ch/l09-classloader.html"><span class="num">L09</span>侧信道与结构差分检测</a>
+<a class="item" href="../ch/l10-hook.html"><span class="num">L10</span>验证矩阵与工程交付</a>
+<a class="part" href="../part/07-kernel.html">第七部 · 内核基础</a>
+<a class="item" href="../ch/k01-fork.html"><span class="num">K01</span>Linux 进程、线程与调度</a>
+<a class="item" href="../ch/k02-vma.html"><span class="num">K02</span>Linux 内存管理</a>
+<a class="item" href="../ch/k03-vector.html"><span class="num">K03</span>ARM64 异常、中断与信号</a>
+<a class="item" href="../ch/k04-file.html"><span class="num">K04</span>VFS、文件系统与 procfs</a>
+<a class="item" href="../ch/k05-printk.html"><span class="num">K05</span>Linux 内核调试与追踪</a>
+<a class="item" href="../ch/k06-image.html"><span class="num">K06</span>BTF、vmlinux 与内核类型</a>
+<a class="item" href="../ch/k07-kallsyms.html"><span class="num">K07</span>内核符号、KASLR 与运行地址</a>
+<a class="item" href="../ch/k08-domain.html"><span class="num">K08</span>SELinux 安全模型</a>
+<a class="part" href="../part/08-kernel-eng.html">第八部 · 内核工程与漏洞利用</a>
+<a class="item" href="../ch/m01-kpm.html"><span class="num">M01</span>KPM 模块设计、装载与生命周期</a>
+<a class="item" href="../ch/m02-maps.html"><span class="num">M02</span>内核观察面与基础检测处理</a>
+<a class="item" href="../ch/m03-trampoline.html"><span class="num">M03</span>ARM64 指令 Hook 与 Text Shadow</a>
+<a class="item" href="../ch/m04-cpu.html"><span class="num">M04</span>ARM64 内核单步 Trace</a>
+<a class="item" href="../ch/m05-inherit.html"><span class="num">M05</span>硬件断点 Hook 与 Perf 生命周期</a>
+<a class="item" href="../ch/m06-inode.html"><span class="num">M06</span>SELinux 与 FD 安全扩展</a>
+<a class="item" href="../ch/m07-oem.html"><span class="num">M07</span>Android Chrome 多进程多开</a>
+<a class="item" href="../ch/kr01-image.html"><span class="num">KR01</span>内核镜像：boot.img、vmlinux 与设备树拆解</a>
+<a class="item" href="../ch/kr02-symbols.html"><span class="num">KR02</span>符号、地址与 KASLR</a>
+<a class="item" href="../ch/kr03-memory.html"><span class="num">KR03</span>内核内存原语：读、写与权限</a>
+<a class="item" href="../ch/kr04-heap.html"><span class="num">KR04</span>内核堆布局：SLUB、缓存与跨缓存</a>
+<a class="item" href="../ch/kr05-vuln.html"><span class="num">KR05</span>常见内核漏洞类型：越界、UAF 与类型混淆</a>
+<a class="item" href="../ch/kr06-exploit.html"><span class="num">KR06</span>典型利用链：msg_msg 与 pipe_buffer</a>
+<a class="item" href="../ch/kr07-privesc.html"><span class="num">KR07</span>提权落点与稳定化</a>
+<a class="item" href="../ch/kr08-hardening.html"><span class="num">KR08</span>内核加固与对抗：PAC、BTI、CFI 与 seccomp</a>
+<a class="item" href="../ch/kr09-debug.html"><span class="num">KR09</span>内核调试与追踪：QEMU、ftrace 与 kprobe</a>
+<a class="item" href="../ch/kr10-module.html"><span class="num">KR10</span>内核模块：编写、加载与逆向</a>
+<a class="part" href="../part/09-rom.html">第九部 · ROM 编译与定制</a>
+<a class="item" href="../ch/r01-aosp.html"><span class="num">R01</span>AOSP 源码树与构建系统总览</a>
+<a class="item" href="../ch/r02-device.html"><span class="num">R02</span>设备树、产品配置与 Vendor Blobs</a>
+<a class="item" href="../ch/r03-soong.html"><span class="num">R03</span>Soong 与 Android.bp：模块怎么描述</a>
+<a class="item" href="../ch/r04-kernel.html"><span class="num">R04</span>内核编译与 GKI</a>
+<a class="item" href="../ch/r05-avb.html"><span class="num">R05</span>AVB、vbmeta 与签名</a>
+<a class="item" href="../ch/r06-partitions.html"><span class="num">R06</span>分区布局：静态分区与动态分区</a>
+<a class="item" href="../ch/r07-custom.html"><span class="num">R07</span>系统镜像定制：替换、增删与签名</a>
+<a class="item" href="../ch/r08-selinux.html"><span class="num">R08</span>SELinux 策略与定制适配</a>
+<a class="item" href="../ch/r09-ota.html"><span class="num">R09</span>OTA 与回滚：把改好的系统安全送上去</a>
+<a class="item" href="../ch/r10-porting.html"><span class="num">R10</span>移植一个 ROM 的完整路线</a>
+<a class="part" href="../part/10-shell.html">第十部 · 企业壳、脱壳与反脱壳</a>
+<a class="item" href="../ch/d01.html"><span class="num">D01</span>DexProtect 的检测逻辑拆解</a>
+<a class="item" href="../ch/d02-vmp.html"><span class="num">D02</span>DexProtect 的加固结构与脱壳路径</a>
+<a class="item" href="../ch/d03.html"><span class="num">D03</span>Promon 类方案的对抗思路</a>
+<a class="item" href="../ch/d04-families.html"><span class="num">D04</span>壳图鉴：主流加固厂商与特征</a>
+<a class="item" href="../ch/d05-active-unpack.html"><span class="num">D05</span>主动调用脱壳：FART / JDex / LSPosed</a>
+<a class="item" href="../ch/d06-custom-linker.html"><span class="num">D06</span>自定义 linker 壳与 soinfo 还原</a>
+<a class="item" href="../ch/d07-ebpf-dex.html"><span class="num">D07</span>eBPF 观测：ART DEX 采集与字节码回填</a>
+<a class="item" href="../ch/sh01-360.html"><span class="num">SH01</span>360 加固：整体加密、壳加载与脱壳路径</a>
+<a class="item" href="../ch/sh02-bangcle.html"><span class="num">SH02</span>梆梆加固：类抽取与运行时回填</a>
+<a class="item" href="../ch/sh03-vendors.html"><span class="num">SH03</span>爱加密、腾讯乐固与网易易盾路线对比</a>
+<a class="item" href="../ch/sh04-app-hijack.html"><span class="num">SH04</span>壳的 Application 替换与初始化还原</a>
+<a class="item" href="../ch/sh05-anti-unpack.html"><span class="num">SH05</span>反脱壳与反 dump：检测面、守护与应对</a>
+<a class="item" href="../ch/sh06-auto.html"><span class="num">SH06</span>壳的自动化识别、批量处理与评估</a>
+<a class="part" href="../part/11-obfuscate.html">第十一部 · 混淆与 VMP</a>
+<a class="item" href="../ch/p01-cfg.html"><span class="num">P01</span>二期主线：从编译原理到 VMP</a>
+<a class="item" href="../ch/p02.html"><span class="num">P02</span>混淆与反混淆的基本盘</a>
+<a class="item" href="../ch/p03-ollvm.html"><span class="num">P03</span>OLLVM 的 Pass 与识别</a>
+<a class="item" href="../ch/p04-deflat.html"><span class="num">P04</span>去平坦化：符号执行与微码两条路线</a>
+<a class="item" href="../ch/p05-indirect.html"><span class="num">P05</span>间接跳转、调用与字符串混淆消除</a>
+<a class="item" href="../ch/p06-string-obf.html"><span class="num">P06</span>Java 层混淆：字符串、反射与动态加载</a>
+<a class="item" href="../ch/p07-vmp.html"><span class="num">P07</span>VMP 的 Handler 表与字节码还原</a>
+<a class="part" href="../part/12-unidbg.html">第十二部 · 模拟执行：Unicorn 与 unidbg</a>
+<a class="item" href="../ch/u01-unicorn.html"><span class="num">U01</span>Unicorn 与 unidbg：把 so 放进沙盒里跑</a>
+<a class="item" href="../ch/u02-env.html"><span class="num">U02</span>补环境专题：JNI、syscall、属性与文件</a>
+<a class="item" href="../ch/u03-call.html"><span class="num">U03</span>unidbg 加载 so 与调用导出函数</a>
+<a class="item" href="../ch/u04-pure.html"><span class="num">U04</span>算法还原：从 trace 到纯算移植</a>
+<a class="item" href="../ch/u05-risk.html"><span class="num">U05</span>风控 SDK 与签名参数模拟</a>
+<a class="item" href="../ch/u06-verify.html"><span class="num">U06</span>模拟执行与真机互验</a>
+<a class="part" href="../part/13-network.html">第十三部 · 抓包、协议与风控对抗</a>
+<a class="item" href="../ch/np01-capture.html"><span class="num">NP01</span>抓包环境与证书体系</a>
+<a class="item" href="../ch/np02-pinning.html"><span class="num">NP02</span>SSL Pinning 与双向认证</a>
+<a class="item" href="../ch/np03-kernel-capture.html"><span class="num">NP03</span>网卡层与内核层抓包</a>
+<a class="item" href="../ch/np04-protocol.html"><span class="num">NP04</span>HTTP/2、protobuf 与自定义 TCP 协议</a>
+<a class="item" href="../ch/np05-replay.html"><span class="num">NP05</span>请求重放与伪造</a>
+<a class="part" href="../part/14-evasion.html">第十四部 · 检测对抗与隐藏工程</a>
+<a class="item" href="../ch/ev01-surface.html"><span class="num">EV01</span>检测面全景与对抗方法论</a>
+<a class="item" href="../ch/ev03-env.html"><span class="num">EV03</span>模拟器、多开、云手机与虚拟定位</a>
+<a class="item" href="../ch/ev04-frida-hide.html"><span class="num">EV04</span>Frida 魔改、Gadget 与无 Root 持久化</a>
+<a class="item" href="../ch/ev05-art-detect.html"><span class="num">EV05</span>ART 内存特征与 LSPosed / 分身检测</a>
+<a class="item" href="../ch/ev06-kernel.html"><span class="num">EV06</span>内核态检测与侧信道</a>
+<a class="item" href="../ch/ev07-root-hide.html"><span class="num">EV07</span>Root 隐藏：Magisk、Zygisk、KernelSU 与 SUSFS</a>
+<a class="item" href="../ch/ev08-integrity.html"><span class="num">EV08</span>Play Integrity、Key Attestation 与设备完整性</a>
+<a class="item" href="../ch/ev09-anti-debug.html"><span class="num">EV09</span>反调试系统化：检测、时序与多进程</a>
+<a class="item" href="../ch/ev10-anti-hook.html"><span class="num">EV10</span>反 Hook 与内存完整性检测</a>
+<a class="item" href="../ch/ev11-noroot.html"><span class="num">EV11</span>无 Root 与云手机环境：Gadget、容器与虚拟化</a>
+<a class="item" href="../ch/ev12-quality.html"><span class="num">EV12</span>隐藏工程的质量：兼容性、回归与失效分析</a>
+<a class="part" href="../part/15-game.html">第十五部 · 游戏与跨平台逆向</a>
+<a class="item" href="../ch/gc01-il2cpp.html"><span class="num">GC01</span>Unity 与 IL2CPP 的结构</a>
+<a class="item" href="../ch/gc02-dump.html"><span class="num">GC02</span>Il2CppDumper 与 Frida 动态 dump</a>
+<a class="item" href="../ch/gc03-lua.html"><span class="num">GC03</span>Lua 引擎与脚本 dump / hook</a>
+<a class="item" href="../ch/gc04-unity-protect.html"><span class="num">GC04</span>Unity 加固、热更 DLL 与反作弊</a>
+<a class="item" href="../ch/gc05-crossplat.html"><span class="num">GC05</span>Flutter、React Native 与 WebView 跨平台逆向</a>
+<a class="part" href="../part/16-ai.html">第十六部 · AI 辅助逆向</a>
+<a class="item" href="../ch/ai01-mcp.html"><span class="num">AI01</span>AI 辅助逆向工作流与 MCP 工具链</a>
+<a class="item" href="../ch/ai02-llm-static.html"><span class="num">AI02</span>LLM 辅助静态分析与去混淆</a>
+<a class="item" href="../ch/ai03-ai-vmp.html"><span class="num">AI03</span>AI 还原 VMP 与签名算法：辅助而非替代</a>
+<a class="item" href="../ch/ai04-pipeline.html"><span class="num">AI04</span>自动采集、分析与验证流水线</a>
+<a class="part" href="../part/17-security.html">第十七部 · 安全评估、漏洞与合规</a>
+<a class="item" href="../ch/ms01-malware.html"><span class="num">MS01</span>Android 恶意样本分析框架</a>
+<a class="item" href="../ch/ms02-privacy.html"><span class="num">MS02</span>隐私合规与 SDK 行为分析</a>
+<a class="item" href="../ch/ms03-forensics.html"><span class="num">MS03</span>Android 移动取证基础</a>
+<a class="item" href="../ch/ms04-mastg.html"><span class="num">MS04</span>OWASP MASTG / MASVS 移动应用安全测试</a>
+<a class="item" href="../ch/ms05-vuln.html"><span class="num">MS05</span>Android 应用漏洞、静态污点与 Fuzz</a>
+<a class="item" href="../ch/ms06-vuln.html"><span class="num">MS06</span>Android 漏洞全景：组件、Native 与利用链</a>
+<a class="part" href="../part/18-toolkit.html">第十八部 · 系统机制与题库</a>
+<a class="item" href="../ch/tk03-keepalive.html"><span class="num">TK03</span>保活、进程优先级与墓碑机制</a>
+<a class="item" href="../ch/tk04-virtual.html"><span class="num">TK04</span>多开、容器与虚拟化</a>
+<a class="item" href="../ch/tk05-ctf.html"><span class="num">TK05</span>安卓 CTF 与训练题库</a>
+<a class="part" href="../part/19-practice.html">第十九部 · 实战训练营</a>
+<a class="item" href="../ch/t01.html"><span class="num">T01</span>训练营一：给自写靶场 App 加一道检测，再绕过它</a>
+<a class="item" href="../ch/t02-hook.html"><span class="num">T02</span>训练营二：从一个陌生 App 里挖出一个算法</a>
+<a class="item" href="../ch/t03.html"><span class="num">T03</span>训练营三：做一次完整的“隐藏 → 检测 → 改进”循环</a>
+<a class="item" href="../ch/t04-proto.html"><span class="num">T04</span>训练营四：从抓包到签名算法复现</a>
+<a class="item" href="../ch/t05-unity.html"><span class="num">T05</span>训练营五：Unity IL2CPP 游戏逆向实战</a>
+<a class="item" href="../ch/t06-flutter.html"><span class="num">T06</span>训练营六：Flutter 应用逆向实战</a>
+<a class="part" href="../part/99-appendix.html">附录</a>
+<a class="item" href="../ch/a01.html"><span class="num">A01</span>附录 A · 全书速查表</a>
+<a class="item" href="../ch/a02.html"><span class="num">A02</span>附录 B · 术语表</a>
+<a class="item" href="../ch/a03.html"><span class="num">A03</span>附录 C · 学习路线与实验环境</a>
+<a class="item" href="../ch/a04.html"><span class="num">A04</span>附录 D · 全书自测参考答案</a>
+<a class="item" href="../ch/a05.html"><span class="num">A05</span>附录 E · 常见问题与排错清单</a>
+</nav>
+  <div class="side-foot">V1.0 · 2026</div>
+</aside>
+<main class="content">
+<article class="chapter">
+<div class="ch-head"><span class="ch-no">RT01</span><h1>ART 总览：dex2oat、AOT/JIT 与解释器</h1><p class="ch-en">从 dex 到机器码，看清 Android 运行时的执行流水线</p></div>
+<p class="lead">Dalvik 时代 dex 主要靠解释器执行，ART 则把编译提前到安装/空闲时，并结合运行时 JIT 与解释器。很多逆向现象——为什么 so 里找不到 Java 逻辑、为什么方法会突然“变形”、为什么 oat 文件跟源码对不上——都与这条流水线有关。</p>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+把 ART 想成一家餐厅：dex 是菜谱，dex2oat 是提前做好的半成品（AOT），JIT 是高峰期的现炒，解释器是应急手炒。客人点菜时，ART 会选择最快能上菜的那种。
+</div></aside>
+<h2 id="sec-1">RT01.1 从 Dalvik 到 ART</h2>
+<p>Android 5.0 起默认使用 ART 取代 Dalvik。Dalvik 使用基于寄存器的 DEX 字节码，通过解释器执行，JIT 仅做热点加速；ART 保留 DEX 作为输入格式，但增加 AOT 编译、GC 改进和多线程支持，后续版本又把 JIT、profile-guided optimization 和云端配置重新引入，形成 AOT + JIT + 解释器的混合模式。</p>
+<p>对逆向来说，这意味着 Java 代码不一定以 dalvik 字节码“原样”留在 apk 里：系统可能在安装或空闲时把它编译成 oat 文件，运行时执行的是 Quick 机器码或内联缓存，分析方法要同时覆盖 dex、oat 和内存中的 ArtMethod。</p>
+<h2 id="sec-2">RT01.2 dex2oat 与 oat 文件</h2>
+<p><code>dex2oat</code> 读取一个或多个 dex，按编译过滤器生成 oat 文件。常见过滤器：<code>verify</code>（只验证）、<code>quicken</code>（旧版本，部分指令改写）、<code>speed</code>（全优化）、<code>speed-profile</code>（按 profile 只编热点）、<code>interpret-only</code>、<code>space-profile</code> 等。不同 Android 版本支持的过滤器不同，可用 <code>adb shell cmd package compile --help</code> 查看。</p>
+<p>oat 文件本身是一个 ELF 包装，里面包含 <code>oatdata</code> 符号对应的 OatFile 数据（dex 文件、类与方法元数据、编译后的机器码）和 <code>oatexec</code> 段（可执行代码）。较新版本采用 vdex + oat + art 的拆分：vdex 保存 dex 与验证结果，art 保存镜像或引导信息，不要把它们与 apk 里的原始 dex 混为一谈。</p>
+<div class="code">
+<div class="code-title">查看 oat / dex 的常用工具</div>
+<pre><code>adb shell cmd package compile -m speed -f com.example.app
+adb shell cmd package compile --help
+oatdump --oat-file=/system/framework/arm64/boot.oat 2&gt;/dev/null | head
+dexdump -f classes.dex | head</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<h2 id="sec-3">RT01.3 解释器、JIT 与 AOT 的协作</h2>
+<p>方法第一次被调用时，ART 根据 ArtMethod 的入口决定走解释器、JIT 编译代码还是 AOT 代码。解释器逐条执行 dex 指令；JIT 收集热点后编译成内存中的机器码；AOT 则是安装/空闲时由 dex2oat 生成的持久化机器码。配置由系统属性、profile 文件和编译过滤器决定。</p>
+<div class="tbl"><table>
+<thead><tr><th>执行方式</th><th>产物位置</th><th>触发条件</th><th>逆向意义</th></tr></thead><tbody>
+<tr><td>解释器</td><td>内存中的解释器状态</td><td>未编译、验证后直接执行</td><td>可 hook 解释器入口观察 dex 指令</td></tr>
+<tr><td>JIT</td><td>内存中的 JitCode</td><td>运行时热点方法</td><td>代码不在文件里，需动态定位</td></tr>
+<tr><td>AOT</td><td>vdex/oat 文件</td><td>安装、idle 编译、speed-profile</td><td>可静态分析 oat 与 ArtMethod 元数据</td></tr>
+<tr><td>基线/配置编译</td><td>vdex+oat</td><td>云端或 profile 驱动</td><td>部分方法优化，行为可能与 AOT 不同</td></tr>
+</tbody></table></div>
+<h2 id="sec-4">RT01.4 启动镜像与类预加载</h2>
+<p>系统启动时 loader 会加载 <code>boot.art</code>/<code>boot.oat</code> 等启动镜像，里面是预加载的 Java 类与对象，能加快 App 启动。不同 Android 版本镜像路径与格式变化较大；分析系统类时，可用 <code>adb shell ls /system/framework/</code> 查看实际文件，不要照搬旧教程路径。</p>
+<p>启动镜像中的对象在 zygote fork 后共享（写时复制），所以修改核心类或镜像会产生全局影响；做研究时优先在可恢复的模拟器/测试机上进行。</p>
+<h2 id="sec-5">RT01.5 编译开关与调试命令</h2>
+<p>常用调试手段：<code>cmd package compile -m speed -f 包名</code> 强制编译；<code>cmd package compile -m verify -f 包名</code> 只验证；<code>cmd package clear 包名</code> 清编译产物；<code>adb shell setprop dalvik.vm.usejit true</code>（属性名因版本而异）控制 JIT。查看 App 的 dexopt 状态可用 <code>dumpsys package 包名 | grep -i dexopt</code>。</p>
+<aside class="note"><span class="note-tag">要点</span><div>不要在生产设备上随意清空/重建系统包编译产物；调试前记录原始过滤器与 profile 状态，避免影响系统稳定性。</div></aside>
+<h2 id="sec-6">RT01.6 如何观测一次方法执行</h2>
+<p>想确认某个 Java 方法到底走解释器还是 AOT，可以从 ArtMethod 的入口指针和 quick 代码段判断，或者在方法入口 hook 观察调用栈。更简单的方法是看 <code>logcat -s art</code> 与 <code>cmd package dump-profiles</code>：profile 会记录热点方法，配合 oatdump 能看到哪些方法被编译进了 oat。</p>
+<p>如果反编译 apk 的逻辑与运行时行为不一致，先怀疑：代码从网络/内存动态加载、AOT 内联改变了调用栈、R8 优化改了方法名或删了分支。逐一排除后再下结论。</p>
+<h2 id="sec-7">RT01.7 逆向工作流中的 ART 视角</h2>
+<ol>
+<li>先看 APK 里的 dex：确认是否为原始业务 dex，是否有多 dex、是否整体加密。</li>
+<li>看运行时加载了什么：hook DexFile/InMemoryDexClassLoader，记录 dex 路径与大小。</li>
+<li>看方法怎么执行：是解释器还是编译代码，是否有方法被内联。</li>
+<li>需要看编译结果：取 vdex/oat 用 oatdump 分析，或动态 dump 内存中的 ArtMethod。</li>
+<li>最后再回到业务逻辑，不要一开始就陷进 ART 源码细节。</li>
+</ol>
+<h2 id="sec-8">RT01.8 本章自测</h2>
+<ul>
+<li>ART 与 Dalvik 最大的执行模型差别是什么？</li>
+<li>oat 文件与 vdex 文件分别保存什么？</li>
+<li>speed 与 speed-profile 编译过滤器的区别是什么？</li>
+<li>为什么同一个方法在不同设备上可能表现不同？</li>
+<li>反编译逻辑与运行时不一致时，应该优先排查哪些因素？</li>
+</ul>
+<figure class="flow" data-key="rt01_art">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">ART 执行形态选择</b>
+    <span class="flow-sub">dex → 验证/编译 → 解释器 / JIT / AOT → 运行时</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">确认 APK 中的 dex 是否完整、是否加密</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">查看 dexopt 状态与编译过滤器</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">判断目标方法走解释器、JIT 还是 AOT</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">需要时用 oatdump/vdex 工具静态分析</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>↓</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">用动态 Hook 验证实际执行路径</span></div>
+  </div>
+</figure>
+<aside class="note"><span class="note-tag">要点</span><div>ART 的核心是“多种执行方式并存”：dex 是输入，AOT/JIT/解释器决定实际执行形态。逆向前先确认你在看哪一层产物，才能选对静态分析还是动态观测。</div></aside>
+</article>
+<div class="pager"><a href="12-java.html"><span class="dir">上一讲</span>12 Android Java Hook 原理</a><a href="rt02-art-isa.html" style="text-align:right"><span class="dir">下一讲</span>RT02 ART 指令、Quick 代码与桥接</a></div>
+</main>
+<script src="../app.js"></script>
+</body>
+</html>
