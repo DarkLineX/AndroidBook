@@ -223,46 +223,90 @@
 <div class="ch-head"><span class="ch-no">RT03</span><h1>ART 对象布局、句柄与 GC</h1><p class="ch-en">看懂堆里的 Java 对象，理解引用与内存管理</p></div>
 <p class="lead">在 native 层 dump 内存、写 Hook 或分析壳时，绕不开 ART 的堆对象：一个 String 有多大？对象头里存了什么？JNI 的 jobject 到底指向对象还是句柄？GC 压缩后对象地址为什么会变？这一讲把对象布局、引用和 GC 串起来。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-Java 对象像快递包裹：箱子外面的标签（对象头）写着“这是哪个类、锁状态”，箱子里放字段。GC 是搬运工，会把包裹挪到新货架，所以别人不能长期直接记箱子地址，得用“取件码”（句柄）。
+<p>Java 对象住在 ART 管理的「堆」里，像住在统一管理的公寓楼：每个对象有一个门牌号（引用），楼里会定期整理房间（GC），整理后有些家具会搬家（对象移动），门牌号也可能更新。</p>
+<p>在 Java 层，你永远通过引用来找对象，所以搬家没感觉；但在 native 层，如果你直接记了对象的地址，GC 一搬家，指针就悬空了。因此 ART 用句柄和读屏障来保证安全，JNI 也要求你用 <code>jobject</code> 引用而不是裸指针。</p>
 </div></aside>
+
 <h2 id="sec-1">RT03.1 堆的分区与管理</h2>
-<p>ART 堆由多个 Space 组成：ImageSpace（启动镜像）、ZygoteSpace、MainSpace、LargeObjectSpace 等，具体组合随版本变化。对象分配走 TLAB（线程本地分配缓冲）和 region space，GC 负责回收并可能在并发标记压缩阶段移动对象。</p>
-<p>堆大小、GC 类型和日志可以用 <code>adb shell setprop</code> 或 <code>logcat -s art</code> 观察；开发阶段也可用 <code>am dumpheap</code> 导出 hprof 再用 MAT/Android Studio 分析。逆向时如果看到对象地址在两次 dump 间变化，首先考虑 GC 移动而非程序修改。</p>
+<p>ART 的堆不是一大块内存，而是按用途划分成多个空间，例如启动镜像空间（image space）、zygote 空间、应用主分配空间（main alloc space）、大对象空间（large object space）、以及垃圾回收用的 region space 等。不同 Android 版本和 GC 实现（CMS/CC 等）会有所不同，但目标一致：既让分配快，又让 GC 能高效回收。</p>
+<p>对逆向的直观影响：</p>
+<ul>
+<li>大对象（大数组、大 Bitmap 等）可能放在单独空间，地址布局与普通对象不同；</li>
+<li>zygote 共享的镜像对象在很多进程里地址/内容相同，是跨进程分析的线索；</li>
+<li>看 <code>/proc/&lt;pid&gt;/maps</code> 里的匿名可读写区域，很多就是 ART 堆和运行时数据。</li>
+</ul>
+
 <h2 id="sec-2">RT03.2 对象头：klass 与 monitor</h2>
-<p>ART 对象在 64 位下通常以 <code>Object*</code> 对齐，头部包含指向 Class 的 <code>klass_</code> 指针和 <code>monitor_</code> 字段（锁状态）。如果在镜像空间，klass 可能带低位标记；开启读屏障/压缩 GC 时，引用字段也可能带标记位。不同 Android 版本在对象头布局、地址对齐和压缩指针方面有差异。</p>
-<p>拿到一个 <code>mirror::Object*</code> 后，先读 klass 指针确认类型，再按该类的字段布局读成员。字段偏移来自类链接结果，不应硬编码；可以用 JVMTI/调试接口或动态脚本在运行时获取。</p>
+<p>ART 中每个 Java 对象开头都有对象头（object header）。概念上，对象头至少需要回答两件事：这个对象属于哪个类（<code>klass</code> 指针）以及关联的锁/监视器信息（monitor / lock word）。随 Android 版本和堆配置不同，字段宽度和是否压缩引用（compressed references）会变化，所以不要直接背固定偏移写死脚本。</p>
+<div class="code">
+<div class="code-title">对象内存的概念布局（示意）</div>
+<pre><code>[ object header: klass* / monitor / hash ... ]
+[ instance fields: 按编译后的对象布局排列 ]
+[ padding: 对齐到 8 字节等 ]
+
+数组对象:
+[ object header ]
+[ length: int ]
+[ elements... ]</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>实际分析时，用 Frida 的 <code>Java.choose</code> 或 native 代码查询类/字段布局，比手算偏移可靠。如果你在 IDA 里看到「读对象偏移 0 的指针，再解引用读字段」，很可能就是在访问 klass/对象头或虚表相关信息。</p>
+
 <h2 id="sec-3">RT03.3 字符串、数组与类对象</h2>
-<ul>
-<li><strong>String</strong>：包含 length、hash、压缩/非压缩字符数据。Android 版本不同，可能直接内联或引用 byte[]/char[]，读取时要注意编码与压缩标志。</li>
-<li><strong>Array</strong>：对象头后是 length，再跟元素数据；元素为引用时按压缩/非压缩引用宽度读取。</li>
-<li><strong>Class</strong>：mirror::Class 对象保存方法、字段、继承关系和 vtable，是反射、JNI 和 Hook 的关键入口。</li>
-<li><strong>ArtMethod</strong>：虽然常作为对象或数组元素存在，但保存方法元数据与入口指针，是 Hook 改写的核心目标。</li>
-</ul>
-<h2 id="sec-4">RT03.4 JNI 引用与句柄</h2>
-<p>JNI 里的 <code>jobject</code> 不是裸 <code>Object*</code>，而是间接引用/句柄，具体实现可能是 HandleScope 中的槽位、IndirectRef 表等。这样做是为了让 GC 移动对象时更新引用，并区分 local/global/weak global 引用。</p>
-<p>LocalRef 只在当前 JNI 调用/线程的局部作用域有效，返回前要 <code>DeleteLocalRef</code> 或确保作用域结束；GlobalRef 需显式释放；缓存 <code>jobject</code> 时不能长期保存 LocalRef。ReferenceTable 溢出/泄露是 JNI 崩溃和内存增长的常见原因。</p>
+<p>几种对象值得单独认识：</p>
 <div class="tbl"><table>
-<thead><tr><th>引用类型</th><th>生命周期</th><th>跨线程</th><th>常见错误</th></tr></thead><tbody>
-<tr><td>LocalRef</td><td>当前 JNI 调用/局部作用域</td><td>否</td><td>缓存到全局、未及时释放导致表溢出</td></tr>
-<tr><td>GlobalRef</td><td>直到 DeleteGlobalRef</td><td>是</td><td>忘记释放或跨进程句柄</td></tr>
-<tr><td>WeakGlobalRef</td><td>GC 不保护</td><td>是</td><td>直接使用前未检查是否被回收</td></tr>
+<thead><tr><th>对象</th><th>要点</th><th>逆向意义</th></tr></thead><tbody>
+<tr><td><code>String</code></td><td>内部持有字符/字节数组引用、哈希缓存等；新版 ART 用压缩字符串/ASCII 存储以减少内存</td><td>搜内存里的字符串时可能不是连续明文，需看对象字段</td></tr>
+<tr><td>数组</td><td>对象头后跟长度字段和元素数据；元素类型由 klass 决定</td><td>dump 数组/字节码常用</td></tr>
+<tr><td><code>Class</code> 对象</td><td>指向 ArtClass（或镜像类对象），保存方法、字段、父类、ClassLoader 等</td><td>类加载、反射、Hook 的入口</td></tr>
 </tbody></table></div>
-<h2 id="sec-5">RT03.5 GC 算法与读屏障</h2>
-<p>ART 的 GC 从早期的标记清除/复制，发展到并发标记压缩（CMC）、分代并发复制（CC）等。并发 GC 通过读屏障（read barrier）保证应用线程看到一致对象图；这意味着同一次对象访问在启用主动读屏障时可能触发 slow path。</p>
-<p>分析 native 层异常时，若访问对象发生在 GC 压缩期间而没有正确持有句柄/屏障，可能出现指针失效或崩溃；壳/工具在 native 层直接缓存 <code>Object*</code> 是高风险行为。</p>
-<h2 id="sec-6">RT03.6 内存观测工具</h2>
-<p>常用观测：<code>adb shell dumpsys meminfo 包名</code> 看整体占用；<code>adb shell am dumpheap 包名 /data/local/tmp/heap.hprof</code> 导出堆；<code>logcat -s art</code> 看 GC 日志；Frida 的 Java API 或 JVMTI 读取对象与类信息。</p>
-<aside class="note"><span class="note-tag">要点</span><div>dump 内存对象前先确认目标对象类型和是否被 GC 移动；不要在两次采集之间依赖原始地址做对比，除非使用了不移动的句柄或暂停了 GC。</div></aside>
-<h2 id="sec-7">RT03.7 对脱壳与 Hook 的意义</h2>
-<p>壳的内存脱壳常需要扫描堆中的 dex 镜像或类对象；Hook 框架常修改 ArtMethod 或 vtable；GC 分析能帮你判断某个字符串/字节码对象是否仍在堆中。理解对象头与引用方式，才知道为什么“在 native 里拿到的 jobject 不能直接当指针用”，以及为什么某些字段偏移在不同 Android 版本会变。</p>
-<h2 id="sec-8">RT03.8 本章自测</h2>
+<p>注意：在 native 代码里看到 <code>jstring</code>，它不是 C 字符串，不能直接 <code>printf("%s", jstring)</code>。必须用 <code>GetStringUTFChars</code>/<code>GetStringChars</code> 取得内容，用完 <code>Release</code>；或者用 Frida 的 <code>Java.use('java.lang.String')</code>/<code>Java.cast</code> 处理。</p>
+
+<h2 id="sec-4">RT03.4 JNI 引用与句柄</h2>
+<p>JNI 里的 <code>jobject</code> 通常不是对象的裸地址，而是一个<strong>引用</strong>（句柄/间接引用）。JNI 引用分三类：</p>
 <ul>
-<li>ART 对象头里通常有哪些信息？为什么不能硬编码字段偏移？</li>
-<li>LocalRef、GlobalRef、WeakGlobalRef 的生命周期有什么区别？</li>
-<li>为什么 JNI 的 jobject 不是裸 Object 指针？</li>
-<li>GC 压缩移动对象会对 native 层缓存产生什么影响？</li>
-<li>如何在不依赖原始地址的情况下观测堆对象？</li>
+<li><strong>局部引用（Local Reference）</strong>：只在当前 JNI 调用有效，返回 native 后自动释放；函数里创建太多局部引用会溢出表；</li>
+<li><strong>全局引用（Global Reference）</strong>：跨调用、跨线程有效，需要 <code>NewGlobalRef</code>/<code>DeleteGlobalRef</code> 管理；</li>
+<li><strong>弱全局引用（Weak Global Reference）</strong>：不阻止 GC 回收，使用时需检查是否已被回收。</li>
 </ul>
+<p>对 Hook 的影响：在 native Hook 回调里如果想长期保存一个 Java 对象（例如 <code>this</code> 或参数），必须转成 global ref 或通过 Frida 的 Java wrapper 保存；直接把 <code>jobject</code>/裸指针存进全局变量，下一次 GC 或调用返回后可能失效。写 C 代码时也要注意 <code>JNIEnv*</code> 只能在当前线程使用，跨线程需要 attach 后获取。</p>
+
+<h2 id="sec-5">RT03.5 GC 算法与读屏障</h2>
+<p>ART 现代版本常用并发复制式垃圾回收（Concurrent Copying，简称 CC）：GC 运行时会把存活对象从一个区域复制到另一个区域，因此对象地址会变。为了在并发移动对象时保证应用线程安全，ART 使用了<strong>读屏障（read barrier）</strong>：读对象引用时，如果发现引用指向旧位置或正在转发，就帮忙修正/转发到新位置。</p>
+<p>这带来几个重要结论：</p>
+<ol>
+<li><strong>不能缓存对象地址</strong>：除非你把对象固定（JNI 全局引用/句柄），或明确暂停 GC；否则下一时刻地址可能变了。</li>
+<li><strong>读对象字段要走运行时/正确屏障</strong>：自己写赤裸指针循环扫描堆，可能读到旧副本或崩溃。</li>
+<li><strong>native 代码里持有 Java 对象要登记</strong>：JNI API 的句柄设计就是为了让 GC 知道这个引用还活着。</li>
+</ol>
+
+<h2 id="sec-6">RT03.6 内存观测工具</h2>
+<div class="code">
+<div class="code-title">常用的堆与内存观察命令/片段</div>
+<pre><code># 查看进程内存概况
+adb shell dumpsys meminfo com.demo.app | head -40
+
+# 导出 Java 堆快照（需要权限/可调试条件，不同版本支持不同）
+adb shell am dumpheap com.demo.app /data/local/tmp/demo.hprof
+
+# Frida 在 Java 层遍历某个类的实例（数据量大时要谨慎）
+Java.perform(function () {
+  Java.choose('com.demo.app.SignUtil', {
+    onMatch: function (obj) { console.log('found', obj); },
+    onComplete: function () {}
+  });
+});</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>导出 hprof 可以用 Android Studio Profiler 或 MAT/hat 分析，看对象数量、引用链。Frida 的 <code>Java.choose</code> 在对象很多时会很慢，还可能触发 GC，测试时先缩小范围。native 侧可用 <code>Process.enumerateRanges('rw-')</code> 查堆区间，但不要随意读取未映射内存。</p>
+
+<h2 id="sec-7">RT03.7 对脱壳与 Hook 的意义</h2>
+<ol>
+<li><strong>脱壳/内存 dump</strong>：壳会把 dex 解密到内存，扫描时既要找 dex 魔数，也要知道 String/数组对象可能被拆开存放；对象地址会随 GC 移动，dump 要抓有效时机或暂停线程。</li>
+<li><strong>Java Hook</strong>：Hook 回调里保存对象时要通过框架的 wrapper/global ref；Hook 内部调用其他 Java 方法时注意线程 attach 和异常状态。</li>
+<li><strong>Native 分析</strong>：看到 <code>GetObjectClass</code>、<code>GetFieldID</code>、<code>GetStringUTFChars</code> 等符号，说明它在通过 JNI 访问 Java 对象；对应地可以 Hook 这些 JNI 函数观察参数。</li>
+<li><strong>GC 检测</strong>：某些反调试/反 Hook 会制造 GC 或检查对象移动，用来暴露缓存了旧指针的 Hook。</li>
+</ol>
 <figure class="flow" data-key="rt03_obj">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -281,7 +325,16 @@ Java 对象像快递包裹：箱子外面的标签（对象头）写着“这是
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">跨 GC 或跨线程时使用合法句柄</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>ART 对象由对象头、字段和类型信息组成，引用通过句柄与 GC 屏障管理。做 native 层分析时只读、按类型解释，并尊重引用作用域与 GC 行为，才能避免“拿到指针却读错/用完就崩”的问题。</div></aside>
+<h2 id="sec-8">RT03.8 本章自测</h2>
+<ul>
+<li>ART 对象头大概存哪些信息？为什么不要死记字段偏移？</li>
+<li>JNI 的局部引用、全局引用、弱全局引用有什么区别？</li>
+<li>为什么 native 代码里不能长期保存 <code>jobject</code> 或对象裸地址？</li>
+<li>现代 ART 的并发复制 GC 为什么需要读屏障？</li>
+<li><code>jstring</code> 能不能直接当 C 字符串用？应该怎么读它？</li>
+<li>内存 dump 或 Hook 时，GC 会带来哪些坑？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>Java 对象住在 ART 堆里，对象头含 klass/monitor 等信息，数组多了长度字段；JNI 的 jobject 是受管理的引用，不是裸地址。现代 GC 会移动对象，所以 native/Hook 必须通过 JNI 引用或框架封装持有对象，不要缓存裸指针。</div></aside>
 </article>
 <div class="pager"><a href="rt02-art-isa.html"><span class="dir">上一讲</span>RT02 ART 指令、Quick 代码与桥接</a><a href="rt04-classload.html" style="text-align:right"><span class="dir">下一讲</span>RT04 类加载、ClassLoader 与 DEX 打开</a></div>
 </main>

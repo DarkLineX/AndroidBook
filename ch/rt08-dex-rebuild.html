@@ -221,62 +221,85 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">RT08</span><h1>ART 内存 DEX 重建与回填</h1><p class="ch-en">从零散内存到可反编译的 dex，壳分析的关键一步</p></div>
-<p class="lead">壳可以把 dex 加密、拆分、甚至只在内存中拼接后交给 ART。要静态分析这些代码，就需要从内存或 DexFile 对象还原出可用的 dex。这一讲聚焦“还原与修复”：怎么找 dex 头、怎么判断完整性、怎么修复被拆开的段，以及怎么与现有脱壳工具配合。</p>
+<p class="lead">壳可以把 dex 加密、拆分、甚至只在内存中拼接后交给 ART。要静态分析这些代码，就需要从内存或 DexFile 对象还原出可用的 dex。这一讲聚焦「还原与修复」：怎么找 dex 头、怎么判断完整性、怎么修复被拆开的段，以及怎么与现有脱壳工具配合。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-内存里的 dex 像被撕碎又重新拼起来的文件：可能缺页、header 被改、类定义被单独抽走。你要做的是找到碎片、核对尺寸、补回结构，让它重新能被 dexdump/jadx 读懂。
+<p>普通 APK 里的 dex 像一本完整印刷的书；加固壳可能把它拆成散页藏起来，运行时再把散页在内存里拼成一本书，或者干脆只把关键章节临时抄出来贴在墙上（类抽取）。</p>
+<p>内存 dump 就是「拍下墙上和桌上所有纸页」，但拍到的可能缺封面、页码乱了、甚至只有目录。重建 dex 要做两件事：在内存里找到真正 dex 的起始位置和边界；把缺失的头部、校验和、方法代码修复成 jadx 能读的格式。</p>
 </div></aside>
+
 <h2 id="sec-1">RT08.1 壳怎么处理 dex</h2>
-<p>常见方式：整体加密（启动时解密到内存或文件）、类抽取（dex 只保留类声明/壳代码，方法体在别处或运行时回填）、多 dex 拆分加载、动态拼接（内存中组装 dex 后通过 InMemoryDexClassLoader/DexFile 打开）。不同方式决定了你该在哪里抓取。</p>
-<p>整体加密的 dex 在内存里通常是完整镜像，优先在 DexFile 打开后 dump；类抽取壳的 dex 在磁盘上不完整，需要 hook/遍历 ArtMethod 的 dex_code_item_offset 或 DexFile 数据回填，参考第十部 D05/D07 的主动调用与 eBPF 思路。</p>
-<h2 id="sec-2">RT08.2 DEX 文件结构速查</h2>
-<p>dex 头固定 0x70 字节，包含 magic（<code>dex\n035\0</code> 到 039/040 等）、checksum（Adler-32）、signature（SHA-1）、file_size、header_size、endian_tag、map_off、string_ids/size/off、type_ids、proto_ids、field_ids、method_ids、class_defs、data_size/off 等。修复时先看这些字段是否落在文件范围内、是否自洽。</p>
+<p>壳保护 dex 的方式大致分几类：</p>
 <div class="tbl"><table>
-<thead><tr><th>字段</th><th>含义</th><th>常见损坏/修复点</th></tr></thead><tbody>
-<tr><td>magic</td><td>版本标识</td><td>被改成自定义魔数或 XOR</td></tr>
-<tr><td>checksum/signature</td><td>完整性校验</td><td>修改后需重算或校验工具会拒绝</td></tr>
-<tr><td>file_size</td><td>整个 dex 大小</td><td>dump 过长/过短导致截断</td></tr>
-<tr><td>string_ids/type_ids/...</td><td>各表偏移与数量</td><td>内存拼接时需重定位表偏移</td></tr>
-<tr><td>class_defs</td><td>类定义与数据偏移</td><td>类抽取壳会清空或指向壳数据</td></tr>
-<tr><td>map_off</td><td>数据区布局表</td><td>缺失会导致部分工具解析失败</td></tr>
+<thead><tr><th>方式</th><th>特点</th><th>内存里能看到什么</th></tr></thead><tbody>
+<tr><td>整体加密</td><td>磁盘上 dex 被替换成壳代码，真实 dex 运行时解密</td><td>内存中可能出现完整 dex 头与内容</td></tr>
+<tr><td>类抽取</td><td>dex 结构保留，但方法代码（code_item）被抽走，运行时回填</td><td>dump 出来的 dex 方法体为空或无效，需要主动调用/回填</td></tr>
+<tr><td>dex 拆分/动态加载</td><td>多个 dex 在内存拼接或通过 InMemoryDexClassLoader 加载</td><td>可能不在磁盘文件里，只在匿名内存/DexFile 相关区域</td></tr>
+<tr><td>自定义格式</td><td>运行时解密到 ARTRuntime 内部结构，不一定是标准 dex 文件</td><td>需要从内存结构还原或主动 dump</td></tr>
 </tbody></table></div>
+<p>所以拿到一个「空壳」APK 时，先判断它属于哪类：jadx 打开看业务类是否存在、方法体是否完整；如果类还在但方法体都是空的，优先考虑类抽取。</p>
+
+<h2 id="sec-2">RT08.2 DEX 文件结构速查</h2>
+<p>重建 dex 至少要认识头部关键字段（DEX 文件头固定 <code>0x70</code> 字节）：</p>
+<div class="tbl"><table>
+<thead><tr><th>偏移</th><th>字段</th><th>作用</th></tr></thead><tbody>
+<tr><td>0x00</td><td><code>magic</code></td><td><code>dex\n035\0</code> 等，标识 dex 版本</td></tr>
+<tr><td>0x08</td><td><code>checksum</code></td><td>文件内容的 Adler-32 校验</td></tr>
+<tr><td>0x0C</td><td><code>signature</code></td><td>文件剩余内容的 SHA-1 签名</td></tr>
+<tr><td>0x20</td><td><code>file_size</code></td><td>整个 dex 文件字节数</td></tr>
+<tr><td>0x24</td><td><code>header_size</code></td><td>头部大小，通常 0x70</td></tr>
+<tr><td>0x3C / 0x40</td><td><code>string_ids_size/off</code></td><td>字符串 ID 表大小与偏移</td></tr>
+<tr><td>0x40 之后</td><td>type/field/method/class_defs 等</td><td>各类索引表，最终指向类定义与代码</td></tr>
+</tbody></table></div>
+<p>用 <code>dexdump</code>（Android SDK build-tools 里）或 Python 脚本可以检查头部：<code>dexdump -f classes.dex | head -30</code>；修复工具通常会重新计算 checksum 和 signature。注意 DEX 040 等新版本还涉及容器格式，但基础思路一致。</p>
+
 <h2 id="sec-3">RT08.3 在内存里定位 DEX</h2>
-<p>方法一：扫 <code>/proc/self/maps</code> 中匿名、rw- 或 r-- 区域，搜索 dex magic；找到后检查 header_size=0x70、file_size 合理（通常 < 几百 MB）、endian_tag=0x12345678。方法二：hook DexFile/InMemoryDexClassLoader 构造参数，直接拿到字节数组或文件路径。方法三：遍历 ClassLoader 的 dexElements/pathList（版本差异大）或 native 侧 DexFile 列表。</p>
-<p>扫描时区分“原始 dex”“vdex 中的 dex”“oat 里的 dex 数据”和“已损坏的壳 dex”：oatdump 能解析的 vdex 不需要自己扫；内存搜索得到的结果要用 dexdump/jadx 验证，不要只看 magic 就保存。</p>
-<h2 id="sec-4">RT08.4 重建与修复步骤</h2>
-<ol>
-<li>确定每个 dex 的起始地址与实际长度（结合 header 的 file_size 与内存区域边界）。</li>
-<li>如果 header 被改，恢复 magic/endian/各表偏移；如果只是 dump 偏移问题，按 vaddr→file offset 重排。</li>
-<li>检查并修复 map_list、class_data 的偏移，必要时重新计算 checksum 与 SHA-1。</li>
-<li>合并多段/多 dex：分别保存为 classes.dex、classes2.dex…，或合并成单个 dex（注意 64K 方法数限制与编号重排）。</li>
-<li>用 dexdump/jadx 验证能否解析；对比运行时加载的类是否都能找到。</li>
-</ol>
+<p>最简单的方法是扫描进程的可读内存，找 <code>dex\n</code> 魔数；找到后读出 <code>file_size</code>，检查边界和头部是否合理。用 Frida 示例：</p>
 <div class="code">
-<div class="code-title">验证修复后的 dex</div>
-<pre><code>dexdump -f fixed.dex | head
-# 或用 jadx 打开目录，检查类数量与关键方法体是否为空</code></pre>
+<div class="code-title">在内存范围里搜索 dex 魔数（示意）</div>
+<pre><code>var ranges = Process.enumerateRanges('r--');
+ranges.forEach(function (r) {
+  try {
+    var hits = Memory.scanSync(r.base, r.size, '64 65 78 0a');
+    hits.forEach(function (h) {
+      console.log('dex magic at', h.address, 'range', r.base);
+    });
+  } catch (e) {}
+});</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
+<p>实战中不能只看魔数：内存里可能残留旧 dex、假魔数、或者只有部分 dex。判断时可核对 <code>file_size</code> 是否落在映射边界内、<code>header_size</code> 是否为 0x70、字符串/类型表偏移是否合理；也可以用 Frida 定位 <code>DexFile</code> 对象或 <code>InMemoryDexClassLoader</code> 持有的 buffer。很多现成脱壳工具（frida-dexdump、BlackDex 等）已经封装了扫描和筛选逻辑，初学先用现成工具，再回头理解原理。</p>
+
+<h2 id="sec-4">RT08.4 重建与修复步骤</h2>
+<ol>
+<li><strong>dump 原始字节</strong>：按找出的起始地址和 <code>file_size</code> 读取内存，保存为 <code>dump.dex</code>；如果内存不连续，需要分段拼接或按映射读取。</li>
+<li><strong>检查头部</strong>：magic、file_size、header_size、各表偏移是否越界；缺失头部的「代码块」需要找完整 dex 或手工构造。</li>
+<li><strong>修复头部/校验</strong>：如果只缺 checksum/signature，重新计算；如果头部损坏但数据完整，尝试从已知偏移恢复或用修复工具。</li>
+<li><strong>反编译验证</strong>：用 jadx 或 <code>dexdump</code> 打开，看类是否完整、方法是否有代码（<code>code_off</code> 是否为 0、指令是否全 nop）。</li>
+<li><strong>修复方法体</strong>：类抽取场景中，dump 出来的 dex 方法体是空的，需要结合主动调用（让壳回填）或从 ART 内存中的 Method 结构恢复 DEX 指令。</li>
+</ol>
+<div class="code">
+<div class="code-title">用 dexdump/jadx 快速验证 dump 结果</div>
+<pre><code>dexdump -f dump.dex | head -30
+jadx -d out_dump dump.dex
+# 打开 out_dump，重点看业务类方法是否有真实代码</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
 <h2 id="sec-5">RT08.5 类抽取与回填</h2>
-<p>类抽取壳的磁盘 dex 里方法体通常被替换成空/nop，真正的 CodeItem 在运行时由壳解密并写回 ArtMethod 的 dex_code_item_offset 或 dex 内存。要拿到完整代码，可以在运行时遍历 DexFile/Class 的方法，读取 ArtMethod 的代码偏移和指令数组，再回填到 dex 副本。</p>
-<p>回填时要处理：代码项对齐、try/catch 表、调试信息、寄存器数与原方法声明是否匹配。工具链（如 FART/JDex 类方案）会通过 hook 解释器或 ART 方法调用收集 CodeItem，本讲不重复实现，重点在拿到后如何校验与修复。</p>
+<p>类抽取壳会把方法的 <code>code_item</code> 加密或移走，dex 结构还在，但方法体为空/指向壳的 stub。直接 dump 只能拿到空壳类，解决思路通常是<strong>主动调用</strong>：让程序真正执行/加载目标类的方法，触发壳的解密回填，然后再从内存中重新 dump。FART、JDex、LSPosed 主动调用框架等都属于这类思路。</p>
+<p>回填后的方法可能体现为：内存中的 dex 方法 <code>code_off</code> 指向真实代码，或者 ART 的 ArtMethod 里有解释器/编译入口。不同壳实现不同，分析时要先确认「壳到底把代码放在哪」。如果你只需要知道某个方法的行为，也可以不走完整 dex 重建，直接用 Frida Hook 观察输入输出。</p>
+
 <h2 id="sec-6">RT08.6 对抗与误报</h2>
+<p>壳会针对 dump 做检测：内存中残留假 dex 头、校验被读、反调试、反 dump 守护线程、对 dex 头做异或/分段加密等。对应地：</p>
 <ul>
-<li><strong>假 dex 头</strong>：内存中可能存在用于检测/诱饵的 dex 头，必须校验表偏移与类数量。</li>
-<li><strong>动态拼接</strong>：dex 分块存储，需要按 DexFile 加载时的缓冲区重新拼接，而不是单独扫描各块。</li>
-<li><strong>运行时修改</strong>：壳可能修改 dex 中的字符串/常量，dump 结果与静态文件不一致，需标注来源。</li>
-<li><strong>校验和修复</strong>：重算 checksum/signature 后可能绕过部分加载校验，但也可能被壳的二次校验发现。</li>
-<li><strong>版本差异</strong>：Android 14/15/16 的 DexFile 布局与加载路径有变化，以 AOSP 源码为准。</li>
+<li>不要只信一个魔数，检查完整头部与类表结构；</li>
+<li>dump 时机尽量避开检测窗口，或先处理反调试；</li>
+<li>dump 失败时看看是不是壳把 dex 放在匿名映射或只在 native 内存里保存，需要扫描 <code>/proc/pid/maps</code> 的读写/执行区间；</li>
+<li>误报：内存里存在多个版本 dex（旧版、壳副本、临时 buffer），需要根据包名/类名/大小筛选。</li>
 </ul>
+
 <h2 id="sec-7">RT08.7 与现有章节的分工</h2>
-<p>D05 讲主动调用脱壳的工程框架，D07 讲 eBPF 在 ART 侧采集 DEX 的方法；本讲是“拿到内存数据之后的修复与验证”。实际操作通常是：D05/D07 负责采集，RT08 负责判断完整性、修复 header/偏移并产出可分析的 dex，NE07 负责 so 侧类似的 dump 修复。</p>
-<h2 id="sec-8">RT08.8 本章自测</h2>
-<ul>
-<li>整体加密壳与类抽取壳在内存里的 dex 形态有什么不同？</li>
-<li>如何判断扫到的 dex 头是真 dex 而不是诱饵？</li>
-<li>dex 修复时 checksum/signature 应该如何处理？</li>
-<li>类抽取壳的方法体被回填到哪里？如何收集？</li>
-<li>RT08 与 D05/D07 的分工是什么？</li>
-</ul>
+<p>本章讲的是「ART 内存里 dex 如何重建」；具体壳厂商的加载流程、自定义 linker、反脱壳检测分别在第十部（D01–D07、SH01–SH06）展开；动态调试/Frida 用法在第五部。学习顺序建议：先会看普通 APKdex（AB01–AB03），再掌握 ART 运行时（RT01–RT05），然后练 frida-dexdump 脱普通壳，最后再研究类抽取和商业壳。</p>
 <figure class="flow" data-key="rt08_dex">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -295,7 +318,16 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">用 dexdump/jadx 与运行时类列表交叉验证</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>内存 DEX 重建的关键是“找到真数据、校验结构、补齐偏移”。先理解壳的加密/抽取方式，再选采集入口；拿到数据后用 dexdump/jadx 验证，而不是仅凭文件头判断成功。</div></aside>
+<h2 id="sec-8">RT08.8 本章自测</h2>
+<ul>
+<li>DEX 文件头里 magic、checksum、file_size、header_size 分别有什么用？</li>
+<li>在内存里搜 dex 时，只匹配 <code>dex\n</code> 魔数为什么不够？</li>
+<li>内存 dump 出的 dex 用 jadx 打开方法体为空，可能是什么原因？</li>
+<li>类抽取壳为什么需要「主动调用」才能拿到代码？</li>
+<li>dump 出来的文件无法打开，你会按什么顺序检查头部和大小？</li>
+<li>什么情况下不需要重建 dex，直接用 Hook 更合适？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>重建 dex 的核心是「找到正确内存区间 → 验证 DEX 头 → 保存原始字节 → 修复头部/校验 → 用 jadx 验证」。整体加密壳通常能 dump 出完整 dex，类抽取壳需要主动调用回填；不要只信魔数，要结合头部字段和业务类完整性判断。</div></aside>
 </article>
 <div class="pager"><a href="rt07-jvmti.html"><span class="dir">上一讲</span>RT07 JVMTI、调试接口与内存遍历</a><a href="rt09-systemserver.html" style="text-align:right"><span class="dir">下一讲</span>RT09 Framework 启动：SystemServer 与系统服务</a></div>
 </main>

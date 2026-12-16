@@ -221,51 +221,91 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">RT05</span><h1>方法调用、虚表与 Hook 点</h1><p class="ch-en">ArtMethod 里有什么，invoke 指令怎么找到最终实现</p></div>
-<p class="lead">Java 层 Hook 看似只是“替换方法”，但 ART 的方法分派涉及 ArtMethod、vtable/IMT、内联缓存和去优化。理解这些结构，才能解释为什么有的方法 Hook 一次就失效、为什么接口调用和虚调用需要不同处理、为什么改 entry point 不一定生效。</p>
+<p class="lead">Java 层 Hook 看似只是「替换方法」，但 ART 的方法分派涉及 ArtMethod、vtable/IMT、内联缓存和去优化。理解这些结构，才能解释为什么有的方法 Hook 一次就失效、为什么接口调用和虚调用需要不同处理、为什么改入口不一定生效。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-ArtMethod 像一张员工工牌：上面写着姓名、部门、权限和“上班走哪个门”（入口指针）。虚表是部门花名册，接口方法则像共享工位。换工牌或换花名册，效果完全不同。
+<p>Java 里调用一个方法，编译器并不总是直接写死「跳到某个地址」。对虚方法/接口方法，它要等到运行时看对象的实际类型，再查一张「方法表」找到真正要执行的函数。这张表是按类组织的，对象头里的 klass 指向它。</p>
+<p>Hook 的本质就是「在半路把目标换掉」。你可以换方法表里的指针，也可以改 ArtMethod 的入口，还可以让 ART 把已编译的调用点作废重新解析。不同做法能覆盖的调用场景不同，所以先搞懂分派，再选 Hook 手段。</p>
 </div></aside>
+
 <h2 id="sec-1">RT05.1 ArtMethod 的关键字段</h2>
-<p>ArtMethod 保存方法的声明类、dex 方法索引、访问标志、dex 代码项偏移、热点计数、入口指针（quick/JIT/interpreter）、以及去优化相关字段。具体字段顺序和各 Android 版本紧密相关，写工具时应通过符号/偏移探测或使用成熟框架，而不是硬编码旧版本布局。</p>
-<p>访问标志（public/private/static/final/synchronized/native/abstract/constructor 等）决定方法分派与优化方式；native 方法还会关联 JNI 函数指针，<code>RegisterNatives</code> 会更新它。Hook 前先打印这些标志，能避免改错对象。</p>
+<p>ART 中每个 Java 方法对应一个 <code>ArtMethod</code> 结构。不同版本字段布局变化很大，但概念上它保存了：</p>
+<ul>
+<li><strong>所属类（declaring class）</strong>：方法定义在哪个类；</li>
+<li><strong>方法名/签名索引或 Dex 缓存引用</strong>：用来对应回 DEX 方法；</li>
+<li><strong>访问标志</strong>：public/private/static/final/native 等；</li>
+<li><strong>入口（entry point）</strong>：解释器入口、Quick 编译代码入口、JNI 桥接等；</li>
+<li><strong>代码项与寄存器/栈帧信息</strong>：解释执行或编译执行所需元数据；</li>
+<li><strong>热度和编译状态</strong>：是否已被 JIT/AOT 编译、是否允许编译等。</li>
+</ul>
+<p>Hook 框架通常围绕 ArtMethod 做文章：保存原方法信息、复制/替换 ArtMethod、修改入口指针、设置不可编译/去优化标志。因为布局随版本变化，成熟框架会做版本适配，自己手写偏移很容易在新系统崩溃。</p>
+
 <h2 id="sec-2">RT05.2 虚表、IMT 与分派</h2>
-<p>类链接时为每个类建立 vtable，按父类虚函数顺序填充，子类重写会替换对应槽位；接口方法通过 IMT（Interface Method Table）或较新的方法分派机制查找。调用 <code>invoke-virtual</code> 时运行时根据对象的实际类查 vtable；<code>invoke-interface</code> 走接口分派；<code>invoke-direct/static/super</code> 更直接，通常由解析结果决定目标。</p>
-<p>不同 Android 版本对接口分派优化不同（如 IMT 冲突表、默认方法），不要假设“接口方法一定在固定槽位”。定位接口实现时用动态方式枚举实现类或 hook 分派入口更稳。</p>
+<p>Java 方法调用在 DEX 里有不同指令：</p>
+<div class="tbl"><table>
+<thead><tr><th>调用类型</th><th>指令示例</th><th>分派方式</th></tr></thead><tbody>
+<tr><td>静态方法</td><td><code>invoke-static</code></td><td>编译/解析时直接确定目标 ArtMethod</td></tr>
+<tr><td>私有/构造/父类指定</td><td><code>invoke-direct</code>/<code>invoke-super</code></td><td>直接按声明类解析</td></tr>
+<tr><td>虚方法（普通实例方法）</td><td><code>invoke-virtual</code></td><td>按对象实际类的 vtable 槽位查找</td></tr>
+<tr><td>接口方法</td><td><code>invoke-interface</code></td><td>按接口方法表（IMT）查找，可能冲突解析</td></tr>
+</tbody></table></div>
+<p>每个类在加载链接时会建立 <strong>vtable</strong>（虚函数表），把父类方法和子类覆盖的方法按槽位排好；接口方法用 <strong>IMT</strong>（Interface Method Table）做映射，多个接口同签名冲突时需要运行时解析。因此只改父类的 ArtMethod 可能生效，也可能被子类覆盖/接口实现绕过，取决于调用点用的是哪条分派路径。</p>
+
 <h2 id="sec-3">RT05.3 调用点与内联缓存</h2>
-<p>ART 会在调用点使用内联缓存（monomorphic/polymorphic）记录常见类型，直接跳到热点实现；类型变化时回退到慢路径。AOT/JIT 还可能把方法内联进调用者，导致原 ArtMethod 不再出现在栈上。</p>
-<p>Hook 某个方法却“有时生效有时不生效”时，检查是否被内联、调用是否走了未刷新缓存、或者当前线程执行的是已编译的旧代码。去优化/清入口可以强制回到解释器或新入口，但要注意线程安全与栈帧一致性。</p>
+<p>ART 的 JIT/AOT 编译器会在调用点做优化：如果一个虚调用总是落在同一个类（单态），编译器可能直接固定目标甚至内联；如果发现多个实现（多态），会用内联缓存或走通用分派。结果是：</p>
+<ul>
+<li>已经编译的调用点可能不再查 vtable，你改 vtable 不生效；</li>
+<li>方法被内联后，目标方法根本没有独立的调用帧；</li>
+<li>热点方法运行一段时间后「入口变了」，早期 Hook 失效。</li>
+</ul>
+<p>解决办法通常不是硬改调用点，而是让 ART 去优化相关方法/调用点，或使用会处理这些状态的 Hook 框架（LSPlant 等）。调试时可以先把应用编译状态重置（<code>cmd package compile --reset</code>）观察行为变化，作为判断是否命中编译优化的线索。</p>
+
 <h2 id="sec-4">RT05.4 常见 Hook 手段对照</h2>
 <div class="tbl"><table>
-<thead><tr><th>手段</th><th>改动对象</th><th>优点</th><th>风险/局限</th></tr></thead><tbody>
-<tr><td>替换 ArtMethod 入口</td><td>entry_point_*</td><td>通用，适合 Java 方法</td><td>需正确处理 Quick/JNI/native 入口与调用约定</td></tr>
-<tr><td>复制并替换 ArtMethod</td><td>方法结构/类方法表</td><td>可模拟“替换实现”</td><td>类链接、DexCache、内存布局复杂</td></tr>
-<tr><td>修改 vtable 槽位</td><td>类的 vtable</td><td>精确影响虚调用</td><td>对 direct/static 无效，需找到具体类</td></tr>
-<tr><td>Instrumentation/去优化</td><td>运行时状态</td><td>与调试接口兼容</td><td>全局影响、性能开销、版本差异大</td></tr>
-<tr><td>JNI 方法替换</td><td>native 函数指针/注册表</td><td>只影响 native 方法</td><td>需处理 JNIEnv 与线程</td></tr>
+<thead><tr><th>手段</th><th>做法</th><th>优点</th><th>局限</th></tr></thead><tbody>
+<tr><td>Frida Java Hook</td><td>在 Java 层用 <code>Java.use().method.implementation</code> 替换</td><td>写脚本快，适合分析</td><td>依赖 Frida 注入；对抗检测、内联/编译可能影响</td></tr>
+<tr><td>Xposed/LSPosed/LSPlant</td><td>在 ART 层替换 ArtMethod、处理去优化</td><td>稳定、对 App 透明、可长期模块化</td><td>需要 Root/框架环境；版本适配复杂</td></tr>
+<tr><td>Native inline Hook</td><td>找到 ArtMethod 入口或调用路径，直接改机器码</td><td>可绕过 Java 层检测</td><td>版本/架构依赖强，调用约定易错，维护成本高</td></tr>
+<tr><td>字节码补丁</td><td>修改 dex/smali 后重打包</td><td>静态持久，不依赖运行时框架</td><td>签名校验、重打包检测、不能动态改参数</td></tr>
 </tbody></table></div>
+
 <h2 id="sec-5">RT05.5 与 LSPosed / LSPlant 的关系</h2>
-<p>LSPosed 的 LSPlant 在 ART 层实现 Java Hook，涉及 ArtMethod 替换、去优化、线程安全与版本适配，具体工程实现见 L02/L03/L07/L08。本讲只建立运行时模型：当框架报告“Hook 失败/崩溃”时，你能判断是 ArtMethod 布局、入口类型、内联还是权限问题。</p>
-<p>自己写小型 Hook 原型时，优先绑定目标版本的 AOSP 头文件与结构体，并在测试设备上探测字段偏移；不要跨 Android 大版本直接复用偏移，否则很容易把相邻字段改坏。</p>
+<p>LSPosed 是模块管理/加载框架，底层 Hook 能力依赖 LSPlant/ART Hook 实现。它们的思路通常是：在目标方法对应的 ArtMethod 上做替换或设置入口，让调用跑到代理方法；同时清理编译状态、触发必要的去优化，确保已编译调用点重新解析。这样比 Frida 的 <code>Java.use</code> 更贴近 ART 内部，也更适合长期驻留，但实现复杂、需要针对 Android 版本适配。</p>
+<p>学习阶段不需要自己实现整套，只要理解：<strong>Java 方法不只是代码，还有 ArtMethod 元数据、vtable/IMT、编译代码状态；Hook 成功需要让分派链路最终走到你的代理。</strong>这样你就能看懂 LSPosed 日志里的「deoptimize」「hook method」在做什么。</p>
+
 <h2 id="sec-6">RT05.6 为什么改 entry point 会失效</h2>
-<ul>
-<li><strong>入口类型不匹配</strong>：把 Quick 入口当 JNI 入口替换，参数/栈约定不同直接崩。</li>
-<li><strong>已被内联</strong>：调用方不再经过目标 ArtMethod 入口。</li>
-<li><strong>缓存了旧指针</strong>：内联缓存或 vtable 仍指向旧入口。</li>
-<li><strong>去优化覆盖</strong>：调试器/JVMTI 触发去优化，入口被改回解释器。</li>
-<li><strong>只改了类方法表</strong>：实际对象来自子类或另一个 ClassLoader。</li>
-<li><strong>线程竞态</strong>：另一个线程正在执行旧入口，修改后需要安全同步。</li>
-</ul>
+<p>新手最容易的误解是：ArtMethod 里不是有入口指针吗？改掉它不就 Hook 了？实际上可能失效的原因很多：</p>
+<ol>
+<li>方法已被 JIT/AOT 编译，调用点直接跳到编译代码，不经过你改的入口；</li>
+<li>调用被内联，根本没有独立入口调用；</li>
+<li>入口是「快速路径」/桥接入口，直接改成普通 C 函数地址会因调用约定不对而崩溃；</li>
+<li>ART 在类链接/去优化时重新设置入口，覆盖你的修改；</li>
+<li>Hook 的是接口/父类方法，实际调用走子类 vtable 槽位。</li>
+</ol>
+<p>所以工程级 Hook 需要同时处理：保存原方法可调用、替换 ArtMethod/入口、把相关方法标记为不可编译或去优化、确保栈上旧帧安全。理解这些后再看 Frida 的「偶尔失效」，就知道该从编译状态和调用点多态性排查。</p>
+
 <h2 id="sec-7">RT05.7 调试方法分派的问题</h2>
-<p>遇到“调用的到底是谁”的问题，可以先打印调用栈（Frida Java bridge 或 native backtrace），再在关键 ArtMethod 上安装入口替换并比较调用次数。若怀疑内联，用 <code>cmd package compile -m verify</code> 切回解释模式复测；若怀疑 ClassLoader，打印 <code>obj.getClass().getClassLoader()</code>。</p>
-<aside class="note"><span class="note-tag">要点</span><div>调查 Hook 失效时，一次只改一个变量：先确认执行层（解释/编译），再确认目标 ArtMethod，最后确认入口类型与调用路径。</div></aside>
-<h2 id="sec-8">RT05.8 本章自测</h2>
-<ul>
-<li>ArtMethod 里哪些字段决定方法如何执行？为什么不能跨版本硬编码偏移？</li>
-<li>invoke-virtual、invoke-interface、invoke-direct 在分派上有什么区别？</li>
-<li>内联缓存和内联优化会如何影响 Hook？</li>
-<li>修改 ArtMethod 入口与修改 vtable 槽位各适用什么场景？</li>
-<li>Hook 失效时你会按什么顺序排查？</li>
-</ul>
+<p>实战中可以先从 Java 层观察调用，再判断是否需要深入 ART：</p>
+<div class="code">
+<div class="code-title">Frida 观察调用栈与目标方法（Java 层示例）</div>
+<pre><code>Java.perform(function () {
+  var Mod = Java.use('com.demo.app.SignUtil');
+  Mod.sign.implementation = function (s) {
+    console.log('called sign, stack:');
+    console.log(Java.use('android.util.Log').getStackTraceString(
+      Java.use('java.lang.Exception').$new()));
+    return this.sign(s);
+  };
+});</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>如果某些调用点没命中，可以换用 LSPosed 模块对类加载阶段 Hook、或直接对 JNI/native 层观察；如果所有调用点都命中，就不必急着改 ArtMethod。排查表：</p>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>可能原因</th><th>先做什么</th></tr></thead><tbody>
+<tr><td>Hook 完全不触发</td><td>类/方法名错、ClassLoader 错、方法未被调用</td><td>打印类加载与调用栈，确认方法存在</td></tr>
+<tr><td>部分调用点不触发</td><td>内联/多态调用点/子类覆盖</td><td>检查调用方类型与编译状态</td></tr>
+<tr><td>运行一段时间后失效</td><td>JIT 重新编译/入口变化</td><td>重置编译状态、检查 Hook 框架是否去优化</td></tr>
+<tr><td>Hook 后崩溃</td><td>入口调用约定不对、原方法不可调用</td><td>用成熟框架；检查备份方法与参数类型</td></tr>
+</tbody></table></div>
 <figure class="flow" data-key="rt05_dispatch">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -284,7 +324,16 @@ ArtMethod 像一张员工工牌：上面写着姓名、部门、权限和“上�
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">处理线程安全与去优化后复测</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>方法分派的核心是 ArtMethod + vtable/IMT + 调用缓存。Hook 不是简单写一个地址，先确认目标方法、入口类型、是否内联和线程状态，再选替换方案。</div></aside>
+<h2 id="sec-8">RT05.8 本章自测</h2>
+<ul>
+<li>ArtMethod 概念上保存哪些信息？为什么它的字段偏移不能跨版本写死？</li>
+<li>虚方法调用和接口方法调用分别靠什么表分派？</li>
+<li>什么是内联缓存？它为什么会让你改 vtable 后 Hook 仍不生效？</li>
+<li>列出三种 Java Hook 手段及其主要局限。</li>
+<li>为什么直接改 ArtMethod 入口容易崩溃或失效？</li>
+<li>遇到「Hook 偶尔不触发」，你会按什么顺序排查？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>方法调用由 ArtMethod、vtable/IMT 和编译后的调用点共同决定。Hot 方法可能被内联或走 JIT/AOT 代码，单纯改入口/虚表不一定覆盖所有路径；成熟的 Hook 框架会处理去优化、备份方法和版本适配，理解分派机制才能解释并排查 Hook 失效。</div></aside>
 </article>
 <div class="pager"><a href="rt04-classload.html"><span class="dir">上一讲</span>RT04 类加载、ClassLoader 与 DEX 打开</a><a href="rt06-jni.html" style="text-align:right"><span class="dir">下一讲</span>RT06 JNI 机制与 JNIEnv 调用</a></div>
 </main>

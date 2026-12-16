@@ -223,50 +223,103 @@
 <div class="ch-head"><span class="ch-no">RT06</span><h1>JNI 机制与 JNIEnv 调用</h1><p class="ch-en">Java 与 native 的边界：签名、注册、引用与异常</p></div>
 <p class="lead">JNI 是 Android 逆向里最常跨越的边界：Java 方法调用 native，native 又回调 Java。理解 JNIEnv 的函数表、方法签名、RegisterNatives、引用生命周期和异常处理，能让你看懂大多数桥接代码，也能避免写 Hook 时把 JNI 调用搞崩。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-JNIEnv 像一台翻译机：Java 和 C/C++ 说不同语言，中间的翻译机提供一套固定按钮（函数指针表）。所有跨语言操作都必须按它的规则来，不能直接抓对方的手。
+<p>Java 代码跑在 ART 虚拟机里，C/C++ 代码直接跑在 CPU 上，两者语言和内存管理完全不同。JNI 就是它们之间的「翻译窗口」：Java 通过一个叫 <code>JNIEnv*</code> 的函数表告诉 native「帮我找这个类」「调这个方法」「把字符串转成 C 字符串」。</p>
+<p>你可以把 <code>JNIEnv*</code> 理解成一张服务台：native 代码拿到它，就能调用里面一排函数指针。不同线程的 <code>JNIEnv*</code> 是各自独立的，不能跨线程混用；返回给 Java 的 <code>jobject</code> 也不是普通 C 指针，要用完按规则释放。</p>
 </div></aside>
+
 <h2 id="sec-1">RT06.1 JNI 调用边界与函数表</h2>
-<p>JNI 中 <code>JNIEnv*</code> 是一个指向函数表的指针（C++ 里是结构体指针），函数按固定槽位排列，例如 <code>FindClass</code>、<code>GetMethodID</code>、<code>CallObjectMethod</code>、<code>GetStringUTFChars</code> 等。native 函数签名通常以 <code>JNIEnv*</code> 和 <code>jobject</code>/<code>jclass</code> 开头，这就是为什么反编译 native 函数时前两个参数要设成 JNI 类型。</p>
-<p>JNI 调用有标准调用约定（AAPCS/AAPCS64），所以 JNI 边界函数适合用常规函数指针 Hook；一旦进入 ART 内部 Quick 调用约定，就不能混用签名。</p>
+<p>当 Java 方法声明为 <code>native</code>，ART 会寻找对应的 native 实现。JNI 函数的第一个参数是 <code>JNIEnv*</code>。在 C++ 里它通常表现为结构体指针，里面是一张函数指针表；不同 Android 版本的 JNI 函数编号可能变，但通过 <code>jni.h</code> 里的函数名调用即可。</p>
+<div class="code">
+<div class="code-title">最常见的 JNI 导出函数签名</div>
+<pre><code>JNIEXPORT jstring JNICALL
+Java_com_demo_Native_sign(JNIEnv* env, jclass clazz, jstring input) {
+    const char* utf = (*env)-&gt;GetStringUTFChars(env, input, nullptr);
+    // ... 处理 utf ...
+    (*env)-&gt;ReleaseStringUTFChars(env, input, utf);
+    return (*env)-&gt;NewStringUTF(env, "result");
+}</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>在 ARM64 汇编里，JNI 函数遵守普通平台调用约定：<code>x0=JNIEnv*</code>、<code>x1=jclass/jobject</code>、后面才是业务参数；返回值是 <code>jstring</code> 等 jobject 句柄（通常是指针值）。这与 ART 内部的 Quick 调用约定不同，IDA 看 JNI 函数时可以按普通 C 函数理解参数。</p>
+
 <h2 id="sec-2">RT06.2 方法签名与名称</h2>
-<p>JNI 签名用 Java 类型描述符：<code>I</code>=int，<code>J</code>=long，<code>Z</code>=boolean，<code>Ljava/lang/String;</code>=对象，<code>[B</code>=byte[]，<code>()V</code>=无参无返回。静态注册的函数名格式为 <code>Java_包名_类名_方法名</code>，其中下划线和特殊字符会被转义；动态注册则通过 <code>RegisterNatives</code> 传表。</p>
+<p>JNI 符号名有固定规则：<code>Java_包名_类名_方法名</code>，特殊字符用下划线编码（例如包名里的 <code>_</code> 会变成 <code>_1</code>）。由于 Java 支持重载，native 方法也可以用「长名字」带上参数签名。Java 方法的描述符（descriptor）用字母表示：</p>
 <div class="tbl"><table>
-<thead><tr><th>Java 类型</th><th>JNI 签名</th><th>native 类型</th></tr></thead><tbody>
-<tr><td>int</td><td>I</td><td>jint</td></tr>
-<tr><td>long</td><td>J</td><td>jlong</td></tr>
-<tr><td>boolean</td><td>Z</td><td>jboolean</td></tr>
-<tr><td>String</td><td>Ljava/lang/String;</td><td>jstring</td></tr>
-<tr><td>byte[]</td><td>[B</td><td>jbyteArray</td></tr>
-<tr><td>void</td><td>V</td><td>void</td></tr>
+<thead><tr><th>类型</th><th>描述符</th><th>示例</th></tr></thead><tbody>
+<tr><td>boolean / byte / char / short / int / long / float / double</td><td>Z / B / C / S / I / J / F / D</td><td><code>I</code>=int，<code>J</code>=long</td></tr>
+<tr><td>对象</td><td><code>L包/类;</code></td><td><code>Ljava/lang/String;</code></td></tr>
+<tr><td>数组</td><td><code>[</code> + 元素类型</td><td><code>[B</code>=byte[]，<code>[Ljava/lang/String;</code></td></tr>
+<tr><td>方法</td><td><code>(参数)返回值</code></td><td><code>(Ljava/lang/String;)I</code></td></tr>
 </tbody></table></div>
+<p>例如 <code>native String sign(String s, int mode)</code> 的描述符是 <code>(Ljava/lang/String;I)Ljava/lang/String;</code>。jadx/Ghidra 里看到方法签名、smali 里看到 <code>invoke</code> 冒号后的部分，都是这个格式。做 JNI 注册或 Hook 时，签名必须完全一致（包括包名和大小写）。</p>
+
 <h2 id="sec-3">RT06.3 RegisterNatives 与动态注册</h2>
-<p>很多 App 和壳用 <code>JNI_OnLoad</code> 调 <code>RegisterNatives</code> 动态注册，隐藏 Java_* 导出。JNINativeMethod 结构包含 <code>{name, signature, fnPtr}</code>，在反汇编里表现为一段字符串指针数组和函数指针数组。Hook <code>RegisterNatives</code> 可以直接打印注册表，拿到 Java 方法与 native 实现的映射。</p>
-<p>逆向时如果只看到 <code>JNI_OnLoad</code> 导出而没有业务 Java_* 符号，优先在 JNI_OnLoad 里找 <code>RegisterNatives</code> 调用，或者用 Frida hook <code>env->RegisterNatives</code> 的调用点（需要定位函数表或系统库函数）。</p>
+<p>除了「Java_类_方法」这种静态命名导出，JNI 还支持在 <code>JNI_OnLoad</code> 里调用 <code>RegisterNatives</code> 动态注册：传一个 <code>JNINativeMethod</code> 数组，每项包含方法名、签名、函数指针。</p>
+<div class="code">
+<div class="code-title">动态注册示例（C++）</div>
+<pre><code>static const JNINativeMethod methods[] = {
+    {"sign", "(Ljava/lang/String;)Ljava/lang/String;", (void*)native_sign},
+};
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
+    JNIEnv* env = nullptr;
+    if (vm-&gt;GetEnv((void**)&amp;env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+    jclass clazz = (*env)-&gt;FindClass(env, "com/demo/Native");
+    (*env)-&gt;RegisterNatives(env, clazz, methods, 1);
+    return JNI_VERSION_1_6;
+}</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>动态注册会让 so 里没有 <code>Java_...</code> 导出符号，静态搜索找不到入口。这也是加固/商业 SDK 常干的事。定位方法：在 IDA 里搜 <code>RegisterNatives</code> 的调用或字符串 <code>JNI_OnLoad</code>，Frida 可以 Hook <code>RegisterNatives</code> 打印注册的方法名、签名和函数地址（具体实现可用 <code>Interceptor.attach</code> 或 hook JNI 函数表）。</p>
+
 <h2 id="sec-4">RT06.4 引用管理</h2>
-<p>JNI 局部引用在 native 方法返回时自动释放，但循环里大量创建局部引用可能撑爆引用表，应该及时 <code>DeleteLocalRef</code> 或使用 <code>Push/PopLocalFrame</code>。全局引用跨调用/跨线程有效，必须显式 <code>DeleteGlobalRef</code>；弱全局引用不阻止 GC，使用前要判断非空。</p>
-<p>把 Java 对象缓存到 C++ 静态变量时，错误做法是保存局部引用或裸指针；正确做法是保存 GlobalRef 或通过句柄/弱引用并在每次使用时转换。很多“偶发崩溃”其实源于引用失效，而不是逻辑错误。</p>
+<p>JNI 返回值/参数里的对象是引用，不是普通 C 指针。遵循规则：</p>
+<ul>
+<li><code>GetStringUTFChars</code>/<code>GetStringChars</code> 这类返回的指针要在使用后 <code>Release...</code>；</li>
+<li><code>NewStringUTF</code>/<code>NewLocalRef</code> 等创建的局部引用在当前 JNI 调用返回时自动释放；</li>
+<li>需要长期保留对象时，用 <code>NewGlobalRef</code>，不用时 <code>DeleteGlobalRef</code>，否则内存泄漏；</li>
+<li>不要在别的线程使用当前线程的 <code>JNIEnv*</code>；需要先 <code>AttachCurrentThread</code> 获取该线程的 env，用完 <code>DetachCurrentThread</code>。</li>
+</ul>
+<p>这些规则既是写 native 代码的基本功，也是分析崩溃的线索：看到 native 回调 Java 崩溃，先查是否跨线程用了错误的 env、jobject 是否已失效、GlobalRef 是否泄漏。</p>
+
 <h2 id="sec-5">RT06.5 线程附加与回调 Java</h2>
-<p>native 自己创建的线程要调用 Java 方法，必须先 <code>AttachCurrentThread</code> 获取 JNIEnv，使用完 <code>DetachCurrentThread</code>；Android 上还需要通过 <code>JavaVM*</code> 获取环境，并注意线程不能随意阻塞 JNI 调用。回调 Java 时常用缓存好的 jclass/jmethodID 或 GlobalRef。</p>
-<p>Hook native 线程里的 JNI 调用，重点看 <code>JavaVM*</code>、<code>JNIEnv*</code> 和线程名；如果回调发生在未附加线程，代码通常会先在 <code>GetEnv</code> 判断再 Attach，这是定位线程来源的好线索。</p>
+<p>native 自己创建的线程默认没有 Java 线程上下文，要调用 Java 方法，需要先附加到 JavaVM：</p>
+<div class="code">
+<div class="code-title">native 线程 attach 后回调 Java（示意）</div>
+<pre><code>JavaVM* g_vm = nullptr;  // 在 JNI_OnLoad 里保存
+// 新线程里：
+JNIEnv* env = nullptr;
+g_vm-&gt;AttachCurrentThread(&amp;env, nullptr);
+// 调用需要 HandleScope / 局部引用...
+g_vm-&gt;DetachCurrentThread();</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>Frida 分析时，如果目标 native 线程回调 Java 有空指针/崩溃，可以观察它有没有做 attach；Hook <code>AttachCurrentThread</code>/<code>DetachCurrentThread</code> 也能看到线程边界。ART 里 JNI 线程状态切换比较敏感，手动改线程状态容易出问题，优先通过 JNI API 操作。</p>
+
 <h2 id="sec-6">RT06.6 异常处理</h2>
-<p>JNI 调用 Java 方法后可能挂起异常，必须用 <code>ExceptionCheck</code>/<code>ExceptionOccurred</code> 检查并清理，否则继续调用其他 JNI 函数行为未定义。C++ 异常不能穿过 JNI 边界抛出，native 崩溃和 Java 异常要分开看 logcat。</p>
-<p>Hook 返回 Java 对象时要注意局部引用作用域；在 hook 回调里调用原函数返回 jobject 后，如果需要跨作用域保存，要转成 GlobalRef，避免 GC 后指针悬空。</p>
+<p>JNI 调用 Java 出错时不会像 C++ 那样抛异常，而是设置一个「待处理异常」，函数返回后需要调用者显式检查：</p>
+<div class="code">
+<div class="code-title">检查并处理 JNI 异常</div>
+<pre><code>jmethodID mid = (*env)-&gt;GetMethodID(env, cls, "foo", "()V");
+if (mid == nullptr) {
+    // 通常发生了 NoSuchMethodError，需要清理异常状态
+    (*env)-&gt;ExceptionDescribe(env);
+    (*env)-&gt;ExceptionClear(env);
+    return;
+}</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>常见错误是：JNI 调用失败后不检查继续调用其他 JNI 函数，结果行为异常；或者异常没清理就返回，导致 Java 层抛出 <code>NoSuchMethodError</code>/<code>ClassNotFoundException</code>。在 jadx/IDA 里看到 native 调 Java 后立刻返回空值，可能就是在做异常检查。</p>
+
 <h2 id="sec-7">RT06.7 常见 JNI 崩溃与排查</h2>
-<ul>
-<li><strong>引用表溢出</strong>：日志出现 <code>JNI ERROR (app bug): local reference table overflow</code>，检查循环内局部引用。</li>
-<li><strong>方法/字段 ID 错误</strong>：<code>NoSuchMethodError</code>/<code>NoSuchFieldError</code>，核对签名和 ClassLoader。</li>
-<li><strong>线程未附加</strong>：<code>JNI DETECTED ERROR IN APPLICATION: thread not attached</code>。</li>
-<li><strong>CheckJNI 报错</strong>：开启 CheckJNI 后能捕获引用误用、数组越界、非法 JNI 调用。</li>
-<li><strong>异常未处理</strong>：Java 层抛异常后 native 继续调用 JNI，导致未定义行为或二次崩溃。</li>
-</ul>
-<h2 id="sec-8">RT06.8 本章自测</h2>
-<ul>
-<li>JNIEnv 是什么？为什么 native 函数前两个参数通常固定？</li>
-<li>静态注册与动态注册的 JNI 函数名/入口有什么区别？</li>
-<li>LocalRef、GlobalRef 的使用场景和常见错误是什么？</li>
-<li>native 线程回调 Java 前需要做什么？</li>
-<li>JNI 调用后不检查异常会发生什么？</li>
-</ul>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>可能原因</th><th>排查</th></tr></thead><tbody>
+<tr><td>崩溃在 JNI 函数开头/返回</td><td>用错线程的 JNIEnv、jobject 失效</td><td>检查 attach、GlobalRef、参数类型</td></tr>
+<tr><td>字符串乱码/崩溃</td><td>把 jstring 当 char*，或忘了 Release</td><td>用 GetStringUTFChars + Release；注意 UTF-8/UTF-16</td></tr>
+<tr><td>Java 层报 NoSuchMethodError</td><td>签名错误或 FindClass 失败</td><td>核对方法描述符、类加载器、包名</td></tr>
+<tr><td>内存持续上涨</td><td>局部引用/GlobalRef 泄漏、未释放字符</td><td>检查引用创建和释放配对</td></tr>
+<tr><td>Hook RegisterNatives 后不生效</td><td>Hook 晚了（JNI_OnLoad 已执行）或方法名/签名不匹配</td><td>更早注入；打印实际注册表核对</td></tr>
+</tbody></table></div>
 <figure class="flow" data-key="rt06_jni">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -285,7 +338,16 @@ JNIEnv 像一台翻译机：Java 和 C/C++ 说不同语言，中间的翻译机�
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">Hook JNI 边界并验证引用生命周期</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>JNI 的关键是边界规则：签名要对、引用要有作用域、线程要附加、异常要检查。掌握 RegisterNatives 和 JNIEnv 函数表后，Java 与 native 之间的调用关系就能被完整追踪。</div></aside>
+<h2 id="sec-8">RT06.8 本章自测</h2>
+<ul>
+<li>JNI 函数的第一个参数是什么？ARM64 下前几个参数放在哪些寄存器？</li>
+<li><code>(Ljava/lang/String;I)[B</code> 表示什么方法签名？</li>
+<li>RegisterNatives 动态注册有什么特点？如何在 IDA 里定位它？</li>
+<li>局部引用、GlobalRef 和 AttachCurrentThread 分别在什么场景使用？</li>
+<li>JNI 调用 Java 方法抛出异常时，为什么必须检查并清理异常状态？</li>
+<li>看到一个 JNI 函数把 <code>jstring</code> 直接强转成 <code>char*</code>，会是什么问题？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>JNI 是 Java 与 native 的桥：通过 JNIEnv 函数表调用 JVM 能力，参数和返回值用 jni 类型和引用管理；静态注册靠 <code>Java_...</code> 导出名，动态注册靠 RegisterNatives。写 Hook/脚本时要注意线程、引用释放、异常检查和签名一致性。</div></aside>
 </article>
 <div class="pager"><a href="rt05-dispatch.html"><span class="dir">上一讲</span>RT05 方法调用、虚表与 Hook 点</a><a href="rt07-jvmti.html" style="text-align:right"><span class="dir">下一讲</span>RT07 JVMTI、调试接口与内存遍历</a></div>
 </main>

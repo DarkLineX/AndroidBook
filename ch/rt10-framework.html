@@ -221,50 +221,84 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">RT10</span><h1>Binder 框架、AMS/PMS 与组件启动</h1><p class="ch-en">从一次 startActivity 看 Framework 层的跨进程协作</p></div>
-<p class="lead">App 里一次 <code>startActivity</code> 看似一行代码，背后要经过 Binder 到 system_server、AMS 检查权限与任务栈、PMS 校验包信息、Zygote fork 新进程、ActivityThread 绑定 Application 并创建 Activity。把这条链路走通，Framework 层的大部分 Hook 与问题定位都有了地图。</p>
+<p class="lead">App 里一次 <code>startActivity</code> 看似一行代码，背后要经过 Binder 到 system_server、AMS 检查权限与任务栈、PMS 校验包信息、Zygote fork 新进程、ActivityThread 绑定 Application 并创建 Activity。把这条链路走通，Framework 层的大部分 Hook 与问题定位就有了地图。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-App 像住户，AMS 像物业调度中心，PMS 像档案室，Zygote 像孵化器。住户要开派对（启动 Activity），先向物业申请，物业查档案、安排房间、通知孵化器送来新住户，最后才把场地钥匙交给 ActivityThread。
+<p>App 进程和 system_server 是两个不同的进程，不能直接互相调用函数。它们通过 Binder 通信：App 手里拿的是 AMS 的「代理（Proxy）」，调用它的方法时，Binder 驱动把请求打包送到 system_server 里的「实现（Stub）」执行，再把结果送回来。</p>
+<p>可以把它想成你打电话给市政厅办事：你拨打的是总机转接的号码（Binder），接线员（system_server）查规则、翻档案（PMS）、安排房间（任务栈），最后通知你的助理（ActivityThread）开门迎客。</p>
 </div></aside>
+
 <h2 id="sec-1">RT10.1 Binder 框架快速回顾</h2>
-<p>Binder 驱动在内核里传递事务，用户态通过 <code>IBinder</code>、<code>BpBinder</code>、<code>BBinder</code> 通信。Framework 层 AIDL 生成 Stub（服务端实现基类）和 Proxy（客户端代理），客户端调用 Proxy 方法会把参数写入 Parcel，经 Binder 驱动到服务端 <code>onTransact</code> 分发。第 13 讲已详细拆过 IPC 基础，这里关注 Framework 的调用链与观测点。</p>
+<p>Binder 是 Android 的跨进程通信（IPC）机制。核心角色：</p>
+<ul>
+<li><strong>ServiceManager</strong>：保存「服务名 → Binder 引用」的注册表；</li>
+<li><strong>Binder Driver</strong>：内核里的 <code>/dev/binder</code>，负责传递事务、管理引用计数；</li>
+<li><strong>Stub / Proxy</strong>：AIDL 生成的代码把方法调用序列化成 <code>Parcel</code>，交给驱动，再由对端反序列化；</li>
+<li><strong>Transaction / onTransact</strong>：Binder 事务最终进入服务端的 <code>onTransact</code>，按 code 分发到具体方法。</li>
+</ul>
+<p>App 里的 <code>ActivityManager.getService()</code> 拿到的就是 AMS 的代理；<code>PackageManager</code>、<code>WindowManager</code> 等同理。Hook Framework 调用时，常见位置在客户端代理方法、服务端 <code>onTransact</code>，或在 App 进程内直接 hook 系统 API 的 Java 方法。</p>
+
 <h2 id="sec-2">RT10.2 一次 startActivity 的调用链</h2>
-<p>App 调用 <code>Activity.startActivity</code> → <code>Instrumentation.execStartActivity</code> → 通过 <code>ActivityTaskManager.getService()</code> 拿到 Binder 代理 → 进入 system_server 的 ActivityTaskManagerService/ActivityStarter → 解析 Intent、检查权限、决定任务栈与目标进程 → 若目标进程未启动，通知 AMS/ProcessList 请求 Zygote fork。</p>
-<p>目标进程启动后，ActivityThread 绑定 Application，接收 AMS 的 <code>scheduleLaunchActivity</code> 回调，执行 Activity 生命周期。分析启动慢/跳转失败时，可以用 <code>am start -W</code> 看耗时、logcat 看 ActivityTaskManager 日志，再对照这条链定位卡在哪一段。</p>
+<p>以启动另一个 Activity 为例，简化链路如下（不同版本类名/细节有差异）：</p>
+<ol>
+<li>App 调用 <code>startActivity(intent)</code> → 进入 <code>Instrumentation.execStartActivity</code> → 通过 Binder 调 AMS 的 <code>startActivity...</code>；</li>
+<li>AMS（在 system_server）解析 Intent、检查调用者权限、查目标组件、决定是否需要创建新任务栈；</li>
+<li>通过 PMS 查询目标包和 Activity 信息，确认组件存在、导出权限满足；</li>
+<li>如果目标进程不存在，AMS 通过 zygote fork 新进程；</li>
+<li>新进程进入 <code>ActivityThread.main</code>，attach 到 AMS，收到 <code>bindApplication</code> 创建 Application；</li>
+<li>AMS 回调 <code>scheduleLaunchActivity</code>，ActivityThread 通过 <code>Instrumentation.newActivity</code> 反射创建 Activity，依次调用 <code>attach</code>/<code>onCreate</code>/<code>onStart</code>/<code>onResume</code>；</li>
+<li>WMS 分配窗口，SurfaceFlinger 合成画面显示。</li>
+</ol>
 <div class="code">
-<div class="code-title">观测 Activity 启动</div>
-<pre><code>adb shell am start -W -n com.example.app/.MainActivity
-adb logcat -s ActivityTaskManager ActivityManager
-adb shell dumpsys activity activities | head -50</code></pre>
+<div class="code-title">观察一次 Activity 启动</div>
+<pre><code>adb shell am force-stop com.demo.app
+adb shell am start -W -n com.demo.app/.MainActivity
+adb logcat -d -s ActivityTaskManager:I ActivityManager:I | tail -30</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
+
 <h2 id="sec-3">RT10.3 AMS 与进程管理</h2>
-<p>AMS 维护进程记录（ProcessRecord）、LRU 进程列表、OOM 调整值（oom_adj/process priority）和组件状态。新版本把 Activity 相关逻辑拆到 ActivityTaskManagerService，Package 相关在 PackageManagerService。看源码时按 Android 版本对应包名查找，不要直接套用旧版本类名。</p>
-<p>App 进程被杀、后台限制、待机模式等都与 AMS/OomAdjuster/设备电策略相关；调试“为什么我的后台服务不启动”时，先查权限、后台限制和设备厂商策略，再看 AMS 日志。</p>
+<p>AMS（ActivityManagerService）负责应用进程和组件的生命周期与调度：</p>
+<ul>
+<li>记录每个运行中进程的 <code>ProcessRecord</code>，管理重要性（前台/可见/服务/后台）和 LMK 杀进程优先级；</li>
+<li>管理 Activity 任务栈、Service、BroadcastReceiver、ContentProvider 的启动与调度；</li>
+<li>做权限检查、Intent 解析、启动模式（standard/singleTop/singleTask 等）处理；</li>
+<li>在需要新进程时向 zygote 发请求，并回调 <code>ApplicationThread</code> 绑定应用。</li>
+</ul>
+<p>分析 App 被系统杀、启动白屏、后台限制、广播收不到，都要先看 AMS 的日志和 <code>dumpsys activity</code> 里的进程状态。不要把所有问题都归到 App 代码。</p>
+
 <h2 id="sec-4">RT10.4 PMS 与包/权限</h2>
-<p>PMS 在开机时扫描系统目录和 data/app 下的 APK，解析 AndroidManifest、签名、权限与组件，建立包信息缓存；安装/更新时由 PackageInstaller 会话驱动，校验签名和权限。App 查询 <code>PackageManager</code> 的信息最终通过 Binder 到 PMS。</p>
-<p>签名校验、权限授予、组件导出判断很多在 PMS 侧完成，但 App 自己的安全逻辑（如签名哈希比较）仍在 App 内。排查“安装失败/权限被拒/组件找不到”时，用 <code>dumpsys package</code> 看 PMS 记录最直接。</p>
-<h2 id="sec-5">RT10.5 Art 与 ActivityThread</h2>
-<p>ActivityThread 是 App 主线程的消息循环所在，负责与 AMS 通信、管理 Application/Activity/Service 生命周期、处理配置变化与内存回调。主线程 Looper 阻塞会导致 ANR，消息队列中的 Handler 任务也是动态 Hook 的常见观察点。</p>
-<p>冷启动时，ActivityThread 先创建 Application 并调用 <code>attachBaseContext</code>/<code>onCreate</code>，再创建 Activity。壳和插件框架经常在 <code>attachBaseContext</code> 阶段替换 ClassLoader、加载 dex，所以这个时机也是脱壳与 Hook 的关键窗口。</p>
+<p>PMS（PackageManagerService）负责「包的一切」：扫描 APK、解析 Manifest、维护已安装包信息、权限授予状态、组件注册信息、签名校验、动态权限等。它和 AMS 协作：AMS 在启动组件前需要知道目标包/组件是否存在、exported 是什么、调用方有没有权限。</p>
+<p>常用观测命令：</p>
+<div class="code">
+<div class="code-title">PMS 相关命令</div>
+<pre><code>adb shell pm list packages | grep demo
+adb shell pm path com.demo.app
+adb shell dumpsys package com.demo.app | head -60
+adb shell cmd package resolve-activity --brief com.demo.app/.MainActivity</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>如果 <code>pm path</code> 为空或 <code>resolve-activity</code> 找不到组件，说明包没装上或 Manifest 组件名不对，根本走不到 AMS 启动 Activity 那一步。</p>
+
+<h2 id="sec-5">RT10.5 AMS 与 ActivityThread</h2>
+<p>ActivityThread 是 App 进程的主线程入口（<code>ActivityThread.main</code>）。它启动主线程 Looper，通过 Binder 向 AMS 注册自己的 <code>ApplicationThread</code>（一个 Binder 对象），之后 AMS 就可以回调它：</p>
+<ul>
+<li><code>bindApplication</code>：创建 Application、加载类、调用 <code>attachBaseContext</code>/<code>onCreate</code>；</li>
+<li><code>scheduleLaunchActivity</code>：创建并启动 Activity；</li>
+<li><code>scheduleResumeActivity</code> 等生命周期调度；</li>
+<li>四大组件和 Service 的绑定/启动。</li>
+</ul>
+<p>理解这条双向 Binder 关系（App → AMS 的代理，AMS → App 的 ApplicationThread 代理）非常重要。Hook 时如果只改 App 侧调用、没改 AMS 侧回调，可能只影响一半流程；分析启动延迟时，要分清时间花在跨进程调用、进程创建，还是 Activity 创建/绘制。</p>
+
 <h2 id="sec-6">RT10.6 Framework 层的观测与 Hook 点</h2>
-<ul>
-<li><strong>系统服务侧</strong>：ServiceManager.getService、AMS/PMS 的 Binder 接口，适合系统定制/模拟器研究，需要 root 或系统权限。</li>
-<li><strong>App 进程侧</strong>：Instrumentation、ActivityThread、Handler、ClassLoader、Application 生命周期，适合 Frida/Xposed Hook。</li>
-<li><strong>Binder 边界</strong>：hook Proxy/Stub 的 transact 或具体方法，观察跨进程参数；注意 Parcel 读写顺序。</li>
-<li><strong>日志与 dumpsys</strong>：不修改代码就能确认系统状态，优先使用。</li>
-<li><strong>Perfetto/systrace</strong>：看启动、Binder 事务、线程调度与卡顿。</li>
-</ul>
+<ol>
+<li><strong>在 App 进程内 Hook 系统 API</strong>：如 Hook <code>Instrumentation.execStartActivity</code>、<code>ActivityThread.handleBindApplication</code>、<code>ContextImpl.sendBroadcast</code>，适合分析 App 行为；</li>
+<li><strong>Hook Binder 代理/Stub</strong>：对 Xposed 模块，可 Hook <code>ActivityManager.getService()</code> 返回的代理接口实现，或 Hook 系统服务的 <code>onTransact</code>（root 模块）；</li>
+<li><strong>系统日志与 dumpsys</strong>：优先用官方可观测手段（<code>am</code>、<code>dumpsys</code>、<code>logcat</code>、Perfetto），不改代码，风险低；</li>
+<li><strong>system_server 分析</strong>：系统定制/研究时可附加调试或 hook system_server，但崩溃会导致整机重启，必须在测试设备/模拟器上做。</li>
+</ol>
+
 <h2 id="sec-7">RT10.7 安全边界与合规</h2>
-<p>Framework 层 Hook 能改变权限检查、包信息或组件行为，但也会破坏系统稳定性、影响其他应用，甚至触发 SafetyNet/Play Integrity。学习时使用自己编译的 AOSP 或模拟器；对第三方 App 的分析应限于授权测试，不要绕过商业授权或安全机制。</p>
-<aside class="note"><span class="note-tag">要点</span><div>跨进程调试时先分清楚问题在客户端（App）、Binder 传输还是服务端（system_server）；盲目 Hook 系统服务往往把简单问题复杂化。</div></aside>
-<h2 id="sec-8">RT10.8 本章自测</h2>
-<ul>
-<li>从 startActivity 到目标 Activity 创建，中间经过哪些关键角色？</li>
-<li>AIDL 的 Stub 与 Proxy 在 Binder 调用中分别做什么？</li>
-<li>AMS 与 PMS 在 App 启动和安装中各自负责什么？</li>
-<li>ActivityThread 在 App 进程中承担什么职责？</li>
-<li>Framework 层调试应该优先用日志/dumpsys 还是直接 Hook？为什么？</li>
-</ul>
+<p>Framework 层 Hook 影响范围大，一个错误可能让所有 App 崩溃或无法开机。学习时请用模拟器或专用测试机，保留快照，只在自己拥有授权的应用或系统上进行。对商业 App 做 Hook/调试需遵守其用户协议和当地法律，不要绕过系统安全边界去获取他人数据或破坏设备完整性。</p>
 <figure class="flow" data-key="rt10_fw">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -283,7 +317,16 @@ adb shell dumpsys activity activities | head -50</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">ActivityThread 绑定 Application 并创建组件</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>Framework 的跨进程协作围绕 Binder、AMS/PMS 与 ActivityThread 展开。分析 App 启动、权限或组件问题时，先画清客户端—Binder—system_server—新进程的链路，再用日志和 dumpsys 验证，最后才考虑 Hook。</div></aside>
+<h2 id="sec-8">RT10.8 本章自测</h2>
+<ul>
+<li>Binder 中的 Proxy 和 Stub 分别运行在哪一侧？一次跨进程调用大致经过哪些步骤？</li>
+<li>一次 <code>startActivity</code> 中，AMS、PMS、zygote、ActivityThread 各自负责什么？</li>
+<li>AMS 如何回调 App 进程？回调对象叫什么？</li>
+<li>为什么分析启动问题时不能只看 App 代码，还要看 PMS/AMS 日志？</li>
+<li>Hook Framework 调用有哪些常见位置？各自适合什么场景？</li>
+<li>为什么调试/修改 system_server 必须格外小心？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>App 通过 Binder 把请求发给 system_server 的 AMS/PMS 等服务，AMS 再通过 ApplicationThread 回调 App 的 ActivityThread。组件启动链路是「App → AMS/PMS → 进程创建 → bindApplication → Activity 生命周期」，用 dumpsys/logcat 先定位卡在系统服务还是应用进程，再决定 Hook 或调试点。</div></aside>
 </article>
 <div class="pager"><a href="rt09-systemserver.html"><span class="dir">上一讲</span>RT09 Framework 启动：SystemServer 与系统服务</a><a href="01-patch.html" style="text-align:right"><span class="dir">下一讲</span>01 APatch 的 root 原理</a></div>
 </main>

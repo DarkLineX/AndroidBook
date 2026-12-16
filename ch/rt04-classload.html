@@ -223,42 +223,88 @@
 <div class="ch-head"><span class="ch-no">RT04</span><h1>类加载、ClassLoader 与 DEX 打开</h1><p class="ch-en">从 dex 文件到内存中的类，追踪动态加载的链路</p></div>
 <p class="lead">为什么同一个类在不同 ClassLoader 里不一样？为什么换一个 ClassLoader 找不到方法？为什么壳能在启动后再加载 dex？答案都在 ART 的类加载链路：DexFile 打开、ClassLinker 查找、验证链接、初始化。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-类加载像查档案：先问爹（父 ClassLoader），再查自己的档案柜（dex），找到后登记（link）、核验、最后才启用（init）。谁手上有哪本档案，决定你能查到什么。
+<p>ClassLoader 可以理解成「字典 + 翻译官」：给它一个类名，它负责去某个 dex 里找到类，把它变成内存中的 Class 对象。Android 里同一个包名下的类名可以出现在不同 ClassLoader 中，它们会被当成两个不同的类——就像两家公司都有「张三」。</p>
+<p>应用默认用 PathClassLoader 加载自己的 APK；壳/插件框架则会自己 new 一个 DexClassLoader 或 InMemoryDexClassLoader，把解密后的 dex 塞进去。所以分析时「类找不到」往往不是类不存在，而是你找错了 ClassLoader。</p>
 </div></aside>
+
 <h2 id="sec-1">RT04.1 ClassLoader 层次</h2>
-<p>Android 的 ClassLoader 形成了若干层次：BootClassLoader（系统核心类）、PathClassLoader（已安装 App 的 dex/oat）、DexClassLoader（外部 dex/jar）、InMemoryDexClassLoader（内存中的 dex 字节）以及各 ROM/插件框架的自定义 ClassLoader。每个 ClassLoader 可以关联多个 DexFile，并拥有自己的命名空间。</p>
-<p>双亲委派的目的是避免核心类被替换，但 Android 的 PathClassLoader 在加载已安装 App 时仍会遵循委派。插件化和壳经常打破/利用这个顺序：自定义 ClassLoader 先加载自己的 dex，再把类交给父加载器。分析类冲突时先看是哪个 ClassLoader 加载的。</p>
+<p>Android 的类加载器大致有这些：</p>
+<div class="tbl"><table>
+<thead><tr><th>ClassLoader</th><th>作用</th><th>常见来源</th></tr></thead><tbody>
+<tr><td><code>BootClassLoader</code></td><td>加载系统启动镜像与 framework 核心类</td><td>进程最顶层</td></tr>
+<tr><td><code>PathClassLoader</code></td><td>加载应用已安装 APK 的 dex（也用于系统 App）</td><td>App 默认 ClassLoader / <code>LoadedApk</code></td></tr>
+<tr><td><code>DexClassLoader</code></td><td>从外部路径加载 dex/jar/apk</td><td>插件框架、壳、动态加载</td></tr>
+<tr><td><code>InMemoryDexClassLoader</code></td><td>从内存 <code>ByteBuffer</code> 加载 dex</td><td>壳、加固、动态代码（API 26+）</td></tr>
+<tr><td>自定义 ClassLoader</td><td>重写 <code>findClass</code>/<code>loadClass</code></td><td>加密 dex、插件宿主</td></tr>
+</tbody></table></div>
+<p>它们通常按「父加载器优先（parent delegation）」查找：先让 parent 找，找不到再自己在自己的路径里找。但 Android 的 <code>PathClassLoader</code> 在实现上会先检查自己的已加载类，再走父类、再查自己的 DexPathList，细节随版本变化。理解这一点对 Hook 很重要：<code>Java.use('com.demo.Foo')</code> 只会在当前上下文的 ClassLoader 里找。</p>
+
 <h2 id="sec-2">RT04.2 DexFile 的打开与加载</h2>
-<p>在 Java 层，<code>DexClassLoader</code> 最终调用 native 的 <code>openDexFile</code>（或 <code>OpenMemory</code>）创建 <code>DexFile</code>，内部解析 dex 头、验证魔数与校验和，注册到 runtime 的 DexFile 列表。较新版本中 <code>DexFile</code> 不再是 Java 对象直接持有，而是通过 cookie/指针由 libdexfile 管理。</p>
-<p>壳常用的入口：<code>DexClassLoader</code>、<code>InMemoryDexClassLoader</code>、<code>DexFile.loadDex</code>、自定义 native <code>openDexFile</code> 或直接调用 <code>ClassLinker::DefineClass</code>。Hook 这些入口可以抓取解密后的 dex 文件或内存缓冲区。</p>
-<h2 id="sec-3">RT04.3 类查找、链接与初始化</h2>
-<p>ClassLinker 先按描述符在当前 DexFile/ClassLoader 查找，再走父加载器；找到类定义后分配 <code>mirror::Class</code>，解析父类与接口，执行验证、准备、解析（方法/字段引用），最后在首次主动使用时执行 <code>&lt;clinit&gt;</code> 初始化。链接失败可能抛 <code>VerifyError</code>、<code>NoClassDefFoundError</code>、<code>ClassNotFoundException</code>。</p>
-<p>类验证器会检查字节码类型安全、寄存器边界、跳转目标等；壳如果解密出的 dex 被修改过校验和或字节码不完整，最容易在这一步失败。定位启动崩溃时看异常栈开头是哪个类、哪个 dex。</p>
-<h2 id="sec-4">RT04.4 DexCache 与方法解析</h2>
-<p>ClassLinker 为每个 dex 维护 <code>DexCache</code>，缓存解析后的类、方法、字段和字符串。解析方法引用时，根据 dex 中的 method_id 找到所属类，再解析为 <code>ArtMethod*</code>；后续调用走 ArtMethod 的入口。</p>
-<p>Hook 方法时改的是 ArtMethod 的 entry point 还是编译代码，会影响后续解析结果；动态替换 dex 的方法定义则可能导致同一方法存在不同版本，需清空或绕开 DexCache，否则看到的还是旧实现。</p>
-<h2 id="sec-5">RT04.5 自定义 ClassLoader 与插件化</h2>
-<p>插件化/热修复框架常继承 <code>ClassLoader</code>，重写 <code>findClass</code>/<code>loadClass</code>，把插件 dex 的路径或字节数组插进加载链；有的会合并宿主与插件的 DexClassLoader。这也带来资源加载、so 库路径、父加载器里同名类的冲突问题。</p>
-<p>逆插件 App 时，先 hook <code>ClassLoader.loadClass</code> 和 <code>DexFile</code> 构造/加载方法，打印加载器实例、dex 路径、类名和调用栈，通常能快速拿到插件 dex 位置与加载顺序。</p>
-<h2 id="sec-6">RT04.6 与模块/LSPosed 的 ClassLoader 区别</h2>
-<p>LSPosed 等模块框架会把模块 dex 加载到目标进程，并用独立 ClassLoader/命名空间隔离模块类，避免污染宿主；具体机制见第六部 L04。逆向时如果发现进程里多出不认识的 ClassLoader，或类由非 App ClassLoader 加载，先查模块、插件和壳，不要直接判定为恶意。</p>
-<p>模块 ClassLoader 中的类通常不能直接被宿主类引用，需要通过 hook/反射桥接。理解这一点能避免“我明明 Hook 到了却拿不到类”的问题。</p>
-<h2 id="sec-7">RT04.7 观测类加载的实用方法</h2>
+<p>APK 安装后，系统知道它有哪些 dex 文件（或 split）。当类加载器需要加载某个类时，会通过 <code>BaseDexClassLoader</code> 的 <code>DexPathList</code> 遍历每个 <code>DexFile</code> 元素：</p>
 <ol>
-<li>Frida hook <code>java.lang.ClassLoader.loadClass</code> 的各个重载，过滤目标包名。</li>
-<li>Hook <code>dalvik.system.DexClassLoader</code>/<code>InMemoryDexClassLoader</code> 构造与 <code>DexFile</code> 打开方法，记录路径和字节长度。</li>
-<li>看 logcat 中 <code>ClassLoader</code>/<code>dex2oat</code>/ART 的报错，定位 verify/classnotfound。</li>
-<li>在 native 层 Hook <code>ClassLinker::FindClass</code>/<code>DefineClass</code>（需符号或指纹定位），追踪类来源。</li>
-<li>记录类名、ClassLoader 实例、dex 路径与调用栈，建立对照表。</li>
+<li>调用 <code>DexFile.openDexFile</code>（或等价的本地方法）打开 dex 文件，做文件映射/验证；</li>
+<li>在 dex 的类定义表中查找对应类名（DexFile 内部用排序后的 class_defs 做二分查找）；</li>
+<li>找到后交给 ART 的 <code>ClassLinker</code> 定义类、做字节码验证（verify）、准备静态字段、建立 vtable 等；</li>
+<li>返回 <code>Class</code> 对象，并缓存到该 ClassLoader 的已加载类表里。</li>
 </ol>
-<h2 id="sec-8">RT04.8 本章自测</h2>
+<p>如果 dex 是加密的或只在内存里，<code>InMemoryDexClassLoader</code> 可以直接从 <code>ByteBuffer</code> 创建，不需要在磁盘上留下明文 dex——这就是很多壳「磁盘上找不到真实 dex」的原因之一。</p>
+
+<h2 id="sec-3">RT04.3 类查找、链接与初始化</h2>
+<p>一个类从「被找到」到「可使用」大致经历：</p>
+<ol>
+<li><strong>加载（Load）</strong>：读取类定义，生成 Class 对象；</li>
+<li><strong>链接（Link）</strong>：验证字节码、准备（为静态字段分配内存）、解析符号引用；</li>
+<li><strong>初始化（Initialize）</strong>：执行 <code>&lt;clinit&gt;</code> 静态初始化块和静态字段赋值。</li>
+</ol>
+<p>Java 的类初始化是懒加载的：第一次主动使用（new 实例、访问静态字段、调用静态方法、反射等）时才执行 <code>&lt;clinit&gt;</code>。所以你在启动时 Hook 一个类，可能类还没加载；等业务触发时它才出现。Hook 静态初始化逻辑时，要注意挂太晚会错过 <code>&lt;clinit&gt;</code>。</p>
+
+<h2 id="sec-4">RT04.4 DexCache 与方法解析</h2>
+<p>为了提高反射/调用速度，每个 dex 在 ART 里有一个 <code>DexCache</code>，缓存已解析的类型、方法、字段、字符串等结果。方法调用点第一次解析后会记住目标 <code>ArtMethod</code>，后续直接使用。</p>
+<p>这解释了两个现象：</p>
 <ul>
-<li>PathClassLoader 与 DexClassLoader 有什么区别？各自适合什么场景？</li>
-<li>双亲委派在插件化/壳里是如何被利用或打破的？</li>
-<li>dex 验证失败会抛出什么异常？常见原因是什么？</li>
-<li>DexCache 为什么会影响动态替换类的效果？</li>
-<li>如何区分进程里的 ClassLoader 是宿主、插件、壳还是模块框架？</li>
+<li>动态加载新 dex 后，旧 DexCache 不会自动知道新类；必须通过对应 ClassLoader 查找；</li>
+<li>如果修改了内存里 dex 的内容，已经缓存/解析的类和方法可能不受影响，需要重新加载或让缓存失效。</li>
 </ul>
+
+<h2 id="sec-5">RT04.5 自定义 ClassLoader 与插件化</h2>
+<p>壳和插件化框架常用的套路是：</p>
+<ol>
+<li>在 <code>Application</code>/<code>attachBaseContext</code> 早期解密 dex 到文件或内存；</li>
+<li>创建 <code>DexClassLoader</code> 或 <code>InMemoryDexClassLoader</code>，把它设为当前上下文使用的 ClassLoader，或把新 dex 插入到 <code>PathClassLoader</code> 的 <code>pathList.dexElements</code> 里；</li>
+<li>再用这个 ClassLoader 加载真实 Application/Activity 类并启动。</li>
+</ol>
+<p>分析时可以在 Frida 里遍历所有 ClassLoader，找到加载了业务类的那个：</p>
+<div class="code">
+<div class="code-title">枚举 ClassLoader 并尝试加载目标类</div>
+<pre><code>Java.enumerateClassLoaders({
+  onMatch: function (loader) {
+    try {
+      var cls = loader.loadClass('com.demo.app.SignUtil');
+      console.log('loader =', loader, 'class =', cls);
+    } catch (e) { /* 这个 loader 找不到，忽略 */ }
+  },
+  onComplete: function () { console.log('done'); }
+});</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>找到正确 loader 后，可以用 <code>Java.classFactory.loader = loader</code> 再 <code>Java.use</code>，或直接 <code>Java.use(cls)</code>（不同 Frida 版本 API 略有差异）。</p>
+
+<h2 id="sec-6">RT04.6 与模块/LSPosed 的 ClassLoader 区别</h2>
+<p>LSPosed 模块自身运行在模块 APK 的 ClassLoader 中，而目标 App 的类在目标 ClassLoader 中，两者默认互相看不见。因此写模块时常用 <code>lpparam.classLoader</code> 来加载目标类；如果想 Hook 类的加载过程，需要监听 <code>LoadPackageParam</code> 或对 <code>ClassLoader.loadClass</code> 下 Hook。Frida 脚本里如果切换了 ClassLoader，记得切回或使用对应 factory，否则会出现「在 A loader 里找 B loader 的类」的 <code>ClassNotFoundException</code>。</p>
+
+<h2 id="sec-7">RT04.7 观测类加载的实用方法</h2>
+<div class="code">
+<div class="code-title">Frida Hook ClassLoader.loadClass（示例）</div>
+<pre><code>var ClassLoader = Java.use('java.lang.ClassLoader');
+ClassLoader.loadClass.overload('java.lang.String').implementation = function (name) {
+  if (name.indexOf('com.demo') !== -1) {
+    console.log('[loadClass]', name, 'this=', this);
+  }
+  return this.loadClass(name);
+};</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>观察结果时注意打印 <code>this</code> 的字符串形式，能看出是哪个 ClassLoader。结合 jadx 里类的包名、壳的加载流程，可以确认壳到底把真实 dex 放进了哪个 loader。对于 native/in-memory 加载，Java 层可能只能看到 <code>InMemoryDexClassLoader</code> 创建，真正的 dex 内容需要用内存 dump 分析。</p>
 <figure class="flow" data-key="rt04_cls">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -277,7 +323,16 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">核对 DexCache 与后续方法解析</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>类加载链路的关键是“哪个 ClassLoader、哪个 DexFile、走到哪一步失败”。Hook 加载入口与 loadClass、看异常栈和 ClassLoader 归属，就能把动态加载、插件和壳的行为串起来。</div></aside>
+<h2 id="sec-8">RT04.8 本章自测</h2>
+<ul>
+<li>BootClassLoader、PathClassLoader、DexClassLoader 各自负责加载什么？</li>
+<li>为什么同一个类名在两个 ClassLoader 里会被当成两个不同的类？</li>
+<li>一个类从加载到初始化大致经历哪几步？<code>&lt;clinit&gt;</code> 什么时候执行？</li>
+<li>壳如何做到磁盘上没有明文 dex 却还能运行？</li>
+<li>Frida 报 <code>ClassNotFoundException</code>，你会怎么排查 ClassLoader？</li>
+<li>DexCache 缓存了什么？修改内存 dex 后为什么可能需要重新加载？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>类加载器决定「类从哪里来、和谁算同一个类」。Android 有 Boot/Path/Dex/InMemory 等加载器，壳和插件化框架通过自定义或替换加载器加载解密 dex；类加载是懒初始化的，Hook 时要考虑类何时被加载以及用哪个 ClassLoader。</div></aside>
 </article>
 <div class="pager"><a href="rt03-art-object.html"><span class="dir">上一讲</span>RT03 ART 对象布局、句柄与 GC</a><a href="rt05-dispatch.html" style="text-align:right"><span class="dir">下一讲</span>RT05 方法调用、虚表与 Hook 点</a></div>
 </main>

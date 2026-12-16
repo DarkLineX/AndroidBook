@@ -221,57 +221,84 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">RT09</span><h1>Framework 启动：SystemServer 与系统服务</h1><p class="ch-en">开机后 Android 的服务是怎么一个个站起来的</p></div>
-<p class="lead">App 能运行，是因为系统服务已经把 AMS、PMS、WMS 等基础设施准备好。理解 system_server 的启动顺序、ServiceManager 的注册方式和系统服务职责，是做 Framework 层分析、系统定制和 Hook 的基础。</p>
+<p class="lead">App 能运行，是因为系统服务已经把 AMS、PMS、WMS 等基础设施准备好。理解 <code>system_server</code> 的启动顺序、ServiceManager 的注册方式和系统服务职责，是做 Framework 层分析、系统定制和 Hook 的基础。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-SystemServer 像开机后的总控室：它按清单依次启动各个部门（服务），每个部门把电话分机（Binder 接口）注册到总机（ServiceManager），之后 App 才能打电话办事。
+<p>如果把 Android 比作一座城市，zygote 是「人口工厂」，而 <code>system_server</code> 是「市政大厅」：它在一个进程里开了很多办事处（Activity 管理、包管理、窗口管理、权限、通知……），每个办事处通过一个叫 ServiceManager 的总机登记电话分机。</p>
+<p>App 想启动界面、查包信息、发通知，都是通过 Binder 给这些办事处打电话。把这些服务怎么启动、怎么注册、各自管什么搞清楚，你就能看懂很多 Framework 日志和 Hook 点。</p>
 </div></aside>
+
 <h2 id="sec-1">RT09.1 从 Zygote 到 SystemServer</h2>
-<p>init 启动 zygote 后，system_server 由 zygote fork 出来，入口是 <code>com.android.server.SystemServer</code> 的 <code>main</code>。它先准备 Binder 线程池、初始化 SELinux/权限上下文、加载系统资源，然后进入 <code>run()</code> 分阶段启动服务。App 进程的启动链见第 05 讲，这里重点看系统服务侧。</p>
-<p>system_server 崩溃会触发系统重启（soft reboot/zygote 重启），所以分析或 Hook 系统服务要格外小心，先在模拟器或可恢复设备上做。</p>
-<h2 id="sec-2">RT09.2 启动阶段与服务分类</h2>
-<p>SystemServer 的启动方法通常分为 <code>startBootstrapServices</code>、<code>startCoreServices</code>、<code>startOtherServices</code>（不同版本略有调整）。Bootstrap 阶段包括 ActivityManagerService、PowerManagerService、PackageManagerService、DisplayManagerService 等基础服务；随后是 Core 和 Other 服务，最后回调 <code>systemReady</code> 通知各方启动完成。</p>
-<div class="tbl"><table>
-<thead><tr><th>阶段</th><th>典型服务</th><th>作用</th></tr></thead><tbody>
-<tr><td>Bootstrap</td><td>AMS、PMS、PowerMS、DisplayMS、UserManager</td><td>系统运行与 App 管理的地基</td></tr>
-<tr><td>Core</td><td>BatteryStats、UsageStats、WebViewUpdate、SensorService</td><td>统计、传感器、WebView 等核心能力</td></tr>
-<tr><td>Other</td><td>WMS、WindowManager、InputManager、Connectivity、Audio</td><td>窗口、输入、网络、音频等业务服务</td></tr>
-</tbody></table></div>
-<h2 id="sec-3">RT09.3 ServiceManager 与服务注册</h2>
-<p>每个系统服务把自己注册到 ServiceManager（<code>ServiceManager.addService("activity", ams)</code>），客户端通过 <code>ServiceManager.getService("activity")</code> 拿到 Binder 代理。服务名是跨进程查找的钥匙，理解这一点后看 AIDL/Stub/Proxy 调用链会清晰很多（见 13 讲 Binder）。</p>
-<p>系统服务常实现多个 Binder 接口（如 AMS 同时暴露 IActivityManager、IActivityTaskManager），并通过 <code>ServiceManager</code> 或 <code>LocalServices</code> 供系统内部使用。调试时可用 <code>adb shell service list</code> 查看已注册服务名。</p>
+<p>开机大致链路：BootROM/abl → kernel → init → zygote。zygote 启动后会 fork 出一个特殊子进程——<code>system_server</code>。它由 <code>ZygoteInit.startSystemServer</code> 启动，进程名变成 <code>system_server</code>，使用 system uid（1000）和 system 类加载器。</p>
 <div class="code">
-<div class="code-title">系统服务观测命令</div>
-<pre><code>adb shell service list | head -30
-adb shell dumpsys activity | head -40
-adb shell dumpsys package com.example.app | head -40
-adb shell ps -A | grep system_server</code></pre>
+<div class="code-title">确认 system_server 与启动日志</div>
+<pre><code>adb shell ps -A | grep system_server
+adb logcat -d | grep -E "SystemServer|ActivityManager" | head -40
+adb shell dumpsys activity | head -30</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
+<p>SystemServer 的入口是 <code>SystemServer.main</code>，它创建 <code>SystemServer</code> 实例并调用 <code>run()</code>，在 <code>run()</code> 里按阶段启动各类服务。启动顺序是精心设计的：先启动最底层、被其他服务依赖的服务，再启动上层服务，最后才宣布系统就绪。</p>
+
+<h2 id="sec-2">RT09.2 启动阶段与服务分类</h2>
+<p>SystemServer 通常把服务分成三批：</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>典型服务</th><th>为什么先启动</th></tr></thead><tbody>
+<tr><td>Bootstrap services</td><td>ActivityManagerService、PowerManagerService、PackageManagerService、DisplayManagerService、UserManagerService 等</td><td>其他服务依赖它们提供进程、包、电源、显示等基础能力</td></tr>
+<tr><td>Core services</td><td>DropBoxManagerService、BatteryService、UsageStatsService、WebViewUpdateService 等</td><td>系统运行监控、电池、统计等核心支撑</td></tr>
+<tr><td>Other services</td><td>WindowManagerService、InputManagerService、NotificationManagerService、CameraService、AlarmManagerService 等</td><td>面向具体功能，依赖前面基础服务</td></tr>
+</tbody></table></div>
+<p>不同 Android 版本服务列表会有增删，但「先底层后上层」的规律不变。分析时看 <code>SystemServer.java</code> 里的 <code>startBootstrapServices</code>、<code>startCoreServices</code>、<code>startOtherServices</code> 三个方法就能看到整体顺序。</p>
+
+<h2 id="sec-3">RT09.3 ServiceManager 与服务注册</h2>
+<p>每个系统服务启动后，会通过 <code>ServiceManager.addService("service_name", binder)</code> 把自己注册到 ServiceManager 里。ServiceManager 本身是一个特殊的 native 服务（<code>/system/bin/servicemanager</code>），它维护「服务名 → Binder 对象」的映射，是所有 Binder 服务的「电话簿」。</p>
+<div class="code">
+<div class="code-title">查看系统服务列表</div>
+<pre><code>adb shell service list | head -40
+# 输出包含服务名和 binder 地址，例如：
+# activity: [android.app.IActivityManager]
+# package: [android.content.pm.IPackageManager]
+# window: [android.view.IWindowManager]
+
+# 获取某个服务的 dumpsys 信息
+adb shell dumpsys package | head -20
+adb shell dumpsys activity | head -20</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>App 通过 <code>ServiceManager.getService("activity")</code> 或 <code>Context.getSystemService</code> 拿到 Binder 代理（Proxy），之后跨进程调用就像是调用本地接口。Hook 系统服务时，常见位置就是代理端接口方法或服务端的 Binder <code>onTransact</code>。</p>
+
 <h2 id="sec-4">RT09.4 核心服务职责</h2>
-<ul>
-<li><strong>AMS</strong>：管理进程、Activity/Service 生命周期、权限检查与任务栈，是 App 启动的中枢。</li>
-<li><strong>PMS</strong>：扫描/安装 APK、解析 Manifest、维护权限与签名信息、管理包状态。</li>
-<li><strong>WMS</strong>：窗口层级、布局、输入分发与屏幕合成前的窗口管理。</li>
-<li><strong>PowerManager</strong>：休眠、唤醒锁、电量管理。</li>
-<li><strong>PackageManager/Installer</strong>：包安装与卸载的权限和会话管理。</li>
-</ul>
-<p>这些服务的源码主要在 <code>frameworks/base/services/core/java/com/android/server/</code>，分析具体行为时先定位服务文件夹，再顺 Binder 接口和调用者。</p>
+<div class="tbl"><table>
+<thead><tr><th>服务</th><th>主要职责</th><th>常见观测入口</th></tr></thead><tbody>
+<tr><td>ActivityManagerService (AMS)</td><td>管理进程、Activity/Service 生命周期、任务栈、权限检查</td><td><code>dumpsys activity</code>、<code>dumpsys activity activities</code></td></tr>
+<tr><td>PackageManagerService (PMS)</td><td>扫描/安装 APK、解析 Manifest 与权限、查询包和组件信息</td><td><code>dumpsys package</code>、<code>pm list packages</code></td></tr>
+<tr><td>WindowManagerService (WMS)</td><td>管理窗口、屏幕布局、显示与输入事件分发</td><td><code>dumpsys window</code></td></tr>
+<tr><td>PowerManagerService</td><td>电源、休眠、唤醒锁</td><td><code>dumpsys power</code></td></tr>
+<tr><td>UserManagerService</td><td>用户/多用户与系统用户状态</td><td><code>dumpsys user</code>、<code>am get-current-user</code></td></tr>
+<tr><td>NotificationManagerService</td><td>通知发送与管理</td><td><code>dumpsys notification</code></td></tr>
+</tbody></table></div>
+<p>理解责任划分后，遇到一个问题就能判断该看哪个服务：应用装不上看 PMS，启动失败看 AMS，界面布局看 WMS，权限拒绝看 PMS/AMS/权限服务。不要把所有系统问题都归到「系统 bug」。</p>
+
 <h2 id="sec-5">RT09.5 启动完成与系统广播</h2>
-<p>所有服务启动后会触发 <code>SystemReady</code> 回调，随后发送 <code>ACTION_BOOT_COMPLETED</code> 等广播，启动桌面、SystemUI、输入法等。很多持久化/自启动行为与广播接收器、JobScheduler、前台服务相关，但 Android 新版本对后台启动限制越来越严格。</p>
-<p>调试开机流程可以用 <code>logcat -b events</code> 或 systrace/perfetto 观察 <code>system_server</code> 的启动耗时与顺序；定制 ROM 时可在此阶段加日志验证服务初始化。</p>
+<p>所有服务启动后，SystemServer 会做最后的初始化：通知 AMS <code>systemReady</code>、启动桌面 Launcher、然后发送 <code>ACTION_BOOT_COMPLETED</code>、<code>ACTION_USER_UNLOCKED</code> 等系统广播，宣告设备可以正常使用。在此之前，第三方 App 通常还没机会启动，所以很多依赖开机广播的恶意/保活逻辑会监听这些事件。</p>
+<p>观察开机阶段时可以看 logcat 里的 <code>SystemServer</code>、<code>ActivityManager</code>、<code>PackageManager</code> 标签；理解「系统服务启动完成」和「用户解锁」是两个不同节点，对分析开机自启、Direct Boot 机制很重要。</p>
+
 <h2 id="sec-6">RT09.6 观测与分析方法</h2>
-<p>要看某个服务是否存在/正常，用 <code>adb shell service list</code>、<code>dumpsys 服务名</code> 和 logcat。要分析系统服务的实现，读 AOSP 源码并对照设备上的 framework.jar（可能被 ROM 厂商修改或混淆）。动态 Hook system_server 通常需要 root/调试版本，且风险高，优先在模拟器或自己编译的 AOSP 上验证。</p>
-<aside class="note"><span class="note-tag">要点</span><div>系统服务 Hook 影响全局，改错会导致 bootloop。务必保留恢复路径（可写分区、fastboot、模拟器快照）。</div></aside>
+<ol>
+<li><strong>dumpsys</strong>：查看某个服务当前状态的最快方式，例如 <code>adb shell dumpsys activity services | grep com.demo</code>；</li>
+<li><strong>logcat</strong>：过滤 <code>SystemServer</code>、<code>ActivityManager</code>、<code>PackageManager</code>，能直接看到服务初始化与失败信息；</li>
+<li><strong>service list</strong>：确认服务是否存在、名字是什么；</li>
+<li><strong>反编译 framework</strong>：如果有 AOSP 源码或 framework.jar，可以对照 <code>SystemServer.java</code>、<code>ActivityManagerService.java</code> 查启动顺序；</li>
+<li><strong>Frida Hook</strong>：分析第三方 App 时不必改 system_server；若研究系统定制，可在 root 环境附加 system_server（风险高，需测试设备）。</li>
+</ol>
+
 <h2 id="sec-7">RT09.7 与 App 启动的关系</h2>
-<p>SystemServer 启动完成后，Launcher 通过 AMS 启动 App：AMS 检查权限/进程、请求 Zygote fork、绑定 Application，再创建 Activity。理解 SystemServer 的服务注册与启动顺序，看 App 冷启动日志时就能把“系统侧准备”和“App 侧初始化”分开，不会把所有延迟都归因于 App 代码。</p>
-<h2 id="sec-8">RT09.8 本章自测</h2>
-<ul>
-<li>system_server 是怎么启动的？它与 zygote 是什么关系？</li>
-<li>ServiceManager 在系统服务通信中扮演什么角色？</li>
-<li>AMS、PMS、WMS 的核心职责分别是什么？</li>
-<li>startBootstrapServices 与 startOtherServices 的差别是什么？</li>
-<li>为什么 Hook system_server 风险很高？如何安全验证？</li>
-</ul>
+<p>前面 App 启动章节中，Launcher 点击图标 → AMS 收到请求 → 通过 zygote 启动进程 → ActivityThread 绑定 Application → Activity 启动。这里面的 AMS、PMS 都运行在 system_server 里：AMS 决定进程和任务栈，PMS 提供包信息与权限校验。所以分析「App 为什么起不来」时，链路可能是：</p>
+<ol>
+<li>PMS 解析包失败/签名不一致 → 包不可用；</li>
+<li>AMS 检查权限/组件未导出 → 拒绝启动；</li>
+<li>zygote fork 失败/进程被系统杀死 → 启动失败；</li>
+<li>ActivityThread 创建 Application/Activity 时崩溃 → 应用自身问题。</li>
+</ol>
+<p>分清楚问题在系统服务还是 App 进程，排查方向就完全不同。</p>
 <figure class="flow" data-key="rt09_sys">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -290,7 +317,16 @@ adb shell ps -A | grep system_server</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">回调 systemReady 并发送开机广播</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>SystemServer 按阶段启动系统服务并注册到 ServiceManager，App 的运行依赖这些服务。分析 Framework 时先看启动顺序和服务职责，再顺着 Binder 接口和 dumpsys 定位问题。</div></aside>
+<h2 id="sec-8">RT09.8 本章自测</h2>
+<ul>
+<li><code>system_server</code> 是怎么启动的？它和 zygote 是什么关系？</li>
+<li>ServiceManager 的作用是什么？如何查看系统中有哪些服务？</li>
+<li>Bootstrap、Core、Other 三类服务大致分别包含哪些？为什么有启动顺序？</li>
+<li>AMS、PMS、WMS 各自负责什么？</li>
+<li><code>systemReady</code> 和 <code>BOOT_COMPLETED</code> 广播大致在什么时候发生？</li>
+<li>App 启动失败时，你会用什么命令区分是 PMS、AMS 还是应用进程的问题？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>Zygote 启动 system_server，SystemServer 按 Bootstrap → Core → Other 顺序启动系统服务，并通过 ServiceManager 注册为 Binder 服务。AMS/PMS/WMS 是 App 运行依赖的核心；用 <code>service list</code> 和 <code>dumpsys</code> 可以观察服务状态和定位启动问题。</div></aside>
 </article>
 <div class="pager"><a href="rt08-dex-rebuild.html"><span class="dir">上一讲</span>RT08 ART 内存 DEX 重建与回填</a><a href="rt10-framework.html" style="text-align:right"><span class="dir">下一讲</span>RT10 Binder 框架、AMS/PMS 与组件启动</a></div>
 </main>

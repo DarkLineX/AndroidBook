@@ -221,58 +221,90 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">RT01</span><h1>ART 总览：dex2oat、AOT/JIT 与解释器</h1><p class="ch-en">从 dex 到机器码，看清 Android 运行时的执行流水线</p></div>
-<p class="lead">Dalvik 时代 dex 主要靠解释器执行，ART 则把编译提前到安装/空闲时，并结合运行时 JIT 与解释器。很多逆向现象——为什么 so 里找不到 Java 逻辑、为什么方法会突然“变形”、为什么 oat 文件跟源码对不上——都与这条流水线有关。</p>
+<p class="lead">Dalvik 时代 dex 主要靠解释器执行，ART 则把编译提前到安装/空闲时，并结合运行时 JIT 与解释器。很多逆向现象——为什么 so 里找不到 Java 逻辑、为什么方法会突然「变形」、为什么 Hook 时有时无——都与这条流水线有关。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-把 ART 想成一家餐厅：dex 是菜谱，dex2oat 是提前做好的半成品（AOT），JIT 是高峰期的现炒，解释器是应急手炒。客人点菜时，ART 会选择最快能上菜的那种。
+<p>把 dex 字节码想成一份「通用菜谱」，ART 是厨房：它可以照着菜谱一步步做（解释器），也可以提前把菜谱翻译成这台设备 CPU 能直接执行的「机器菜谱」（AOT 编译），还可以在营业中把最常点的菜临时优化（JIT）。</p>
+<p>所以同一个 Java 方法，在不同时刻可能由解释器执行，也可能由 JIT 编译后的机器码执行，还可能来自安装时生成的 oat 文件。你 Hook 的位置不同，看到的现象也不同。</p>
 </div></aside>
-<h2 id="sec-1">RT01.1 从 Dalvik 到 ART</h2>
-<p>Android 5.0 起默认使用 ART 取代 Dalvik。Dalvik 使用基于寄存器的 DEX 字节码，通过解释器执行，JIT 仅做热点加速；ART 保留 DEX 作为输入格式，但增加 AOT 编译、GC 改进和多线程支持，后续版本又把 JIT、profile-guided optimization 和云端配置重新引入，形成 AOT + JIT + 解释器的混合模式。</p>
-<p>对逆向来说，这意味着 Java 代码不一定以 dalvik 字节码“原样”留在 apk 里：系统可能在安装或空闲时把它编译成 oat 文件，运行时执行的是 Quick 机器码或内联缓存，分析方法要同时覆盖 dex、oat 和内存中的 ArtMethod。</p>
-<h2 id="sec-2">RT01.2 dex2oat 与 oat 文件</h2>
-<p><code>dex2oat</code> 读取一个或多个 dex，按编译过滤器生成 oat 文件。常见过滤器：<code>verify</code>（只验证）、<code>quicken</code>（旧版本，部分指令改写）、<code>speed</code>（全优化）、<code>speed-profile</code>（按 profile 只编热点）、<code>interpret-only</code>、<code>space-profile</code> 等。不同 Android 版本支持的过滤器不同，可用 <code>adb shell cmd package compile --help</code> 查看。</p>
-<p>oat 文件本身是一个 ELF 包装，里面包含 <code>oatdata</code> 符号对应的 OatFile 数据（dex 文件、类与方法元数据、编译后的机器码）和 <code>oatexec</code> 段（可执行代码）。较新版本采用 vdex + oat + art 的拆分：vdex 保存 dex 与验证结果，art 保存镜像或引导信息，不要把它们与 apk 里的原始 dex 混为一谈。</p>
+
+<h2 id="sec-1">RT01.1 从 Dalvik 到 ART：为什么 Android 要换运行时</h2>
+<p>Android 5.0 之前使用 Dalvik 虚拟机，主要靠解释执行 dex 字节码，早期还用 JIT 在运行时编译热点代码。Android 5.0 起全面转向 <strong>ART（Android Runtime）</strong>。ART 的核心变化是引入<strong>提前编译（AOT）</strong>：应用安装或设备空闲时，由 <code>dex2oat</code> 把 dex 编译成本地机器码，启动和运行通常更快、更省电。</p>
+<p>但纯 AOT 也有代价：安装时间长、占用存储增加。于是后续版本又加入运行时 <strong>JIT</strong>、<strong>Profile-Guided Optimization</strong>、<strong>Baseline Profiles</strong> 等机制，让热点方法在运行时优化，或把优化结果反馈给下次 AOT 编译。</p>
+<p>对逆向来说要记住：dex 仍然是「原始代码」，但 ART 执行时可能已经不是逐条解释 dex，而是执行编译后的 Quick 代码。这就是为什么只改 dex 文件、或者只 Hook 解释器入口，有时会不生效。</p>
+
+<h2 id="sec-2">RT01.2 dex2oat 与 oat 文件：安装时发生了什么</h2>
+<p>当应用安装或系统执行编译任务时，<code>dex2oat</code> 会读取 APK 里的 dex，按指定编译过滤器生成编译产物。现代 Android 上产物通常在应用安装目录的 <code>oat/&lt;abi&gt;/</code> 下，例如 <code>base.odex</code>、<code>base.vdex</code>；不同版本路径和格式有差异。oat 文件本质上是带 ELF 外壳的容器，里面包含编译后的机器码、方法元数据、dex 引用等。</p>
 <div class="code">
-<div class="code-title">查看 oat / dex 的常用工具</div>
-<pre><code>adb shell cmd package compile -m speed -f com.example.app
-adb shell cmd package compile --help
-oatdump --oat-file=/system/framework/arm64/boot.oat 2&gt;/dev/null | head
-dexdump -f classes.dex | head</code></pre>
+<div class="code-title">查看应用的编译产物（需 root 或 run-as 视环境）</div>
+<pre><code>adb shell pm path com.demo.app
+# 记下 base.apk 所在目录，例如 /data/app/.../com.demo.app-xxx/
+adb shell su -c "ls -l /data/app/.../com.demo.app-xxx/oat/arm64/"
+# 可能看到 base.odex、base.vdex
+
+# 查看包级的 dexopt 状态（不同 ROM 输出略有差异）
+adb shell dumpsys package dexopt | grep -A5 com.demo.app</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
+<p>不要死记 oat 的内部格式，先建立三个概念：<strong>dex 是输入，oat 是编译缓存，ART 运行时还会产生 JIT 代码缓存</strong>。逆向时如果 jadx 看到 dex 逻辑、但 IDA 看 oat 里一堆不认识的地址，这是正常的：它们不是同一层代码。</p>
+
 <h2 id="sec-3">RT01.3 解释器、JIT 与 AOT 的协作</h2>
-<p>方法第一次被调用时，ART 根据 ArtMethod 的入口决定走解释器、JIT 编译代码还是 AOT 代码。解释器逐条执行 dex 指令；JIT 收集热点后编译成内存中的机器码；AOT 则是安装/空闲时由 dex2oat 生成的持久化机器码。配置由系统属性、profile 文件和编译过滤器决定。</p>
+<p>一个 Java 方法实际由哪一层执行，取决于 ART 运行时状态：</p>
 <div class="tbl"><table>
-<thead><tr><th>执行方式</th><th>产物位置</th><th>触发条件</th><th>逆向意义</th></tr></thead><tbody>
-<tr><td>解释器</td><td>内存中的解释器状态</td><td>未编译、验证后直接执行</td><td>可 hook 解释器入口观察 dex 指令</td></tr>
-<tr><td>JIT</td><td>内存中的 JitCode</td><td>运行时热点方法</td><td>代码不在文件里，需动态定位</td></tr>
-<tr><td>AOT</td><td>vdex/oat 文件</td><td>安装、idle 编译、speed-profile</td><td>可静态分析 oat 与 ArtMethod 元数据</td></tr>
-<tr><td>基线/配置编译</td><td>vdex+oat</td><td>云端或 profile 驱动</td><td>部分方法优化，行为可能与 AOT 不同</td></tr>
+<thead><tr><th>执行方式</th><th>何时使用</th><th>逆向影响</th></tr></thead><tbody>
+<tr><td>解释器</td><td>方法未编译，或需要调试/被去优化</td><td>可以逐步跟踪 dex 语义，入口与栈帧比较固定</td></tr>
+<tr><td>JIT</td><td>运行时热点方法在内存中编译</td><td>执行一段时间后调用目标改变，Hook 时机更复杂</td></tr>
+<tr><td>AOT（oat）</td><td>安装/空闲时提前编译，或云配置文件下发</td><td>方法入口直接指向编译代码，可能内联调用</td></tr>
 </tbody></table></div>
+<p>ART 内部有多种入口（entry point）：解释器入口、JIT 编译代码入口、AOT 编译代码入口、JNI 桥接入口等。方法被调用时，ArtMethod 里记录的入口决定先跳到哪。JIT 把方法编译后，会更新入口；如果方法被去优化，又会切回解释器。理解「入口会变」是理解 Java Hook 的关键。</p>
+
 <h2 id="sec-4">RT01.4 启动镜像与类预加载</h2>
-<p>系统启动时 loader 会加载 <code>boot.art</code>/<code>boot.oat</code> 等启动镜像，里面是预加载的 Java 类与对象，能加快 App 启动。不同 Android 版本镜像路径与格式变化较大；分析系统类时，可用 <code>adb shell ls /system/framework/</code> 查看实际文件，不要照搬旧教程路径。</p>
-<p>启动镜像中的对象在 zygote fork 后共享（写时复制），所以修改核心类或镜像会产生全局影响；做研究时优先在可恢复的模拟器/测试机上进行。</p>
-<h2 id="sec-5">RT01.5 编译开关与调试命令</h2>
-<p>常用调试手段：<code>cmd package compile -m speed -f 包名</code> 强制编译；<code>cmd package compile -m verify -f 包名</code> 只验证；<code>cmd package clear 包名</code> 清编译产物；<code>adb shell setprop dalvik.vm.usejit true</code>（属性名因版本而异）控制 JIT。查看 App 的 dexopt 状态可用 <code>dumpsys package 包名 | grep -i dexopt</code>。</p>
-<aside class="note"><span class="note-tag">要点</span><div>不要在生产设备上随意清空/重建系统包编译产物；调试前记录原始过滤器与 profile 状态，避免影响系统稳定性。</div></aside>
-<h2 id="sec-6">RT01.6 如何观测一次方法执行</h2>
-<p>想确认某个 Java 方法到底走解释器还是 AOT，可以从 ArtMethod 的入口指针和 quick 代码段判断，或者在方法入口 hook 观察调用栈。更简单的方法是看 <code>logcat -s art</code> 与 <code>cmd package dump-profiles</code>：profile 会记录热点方法，配合 oatdump 能看到哪些方法被编译进了 oat。</p>
-<p>如果反编译 apk 的逻辑与运行时行为不一致，先怀疑：代码从网络/内存动态加载、AOT 内联改变了调用栈、R8 优化改了方法名或删了分支。逐一排除后再下结论。</p>
-<h2 id="sec-7">RT01.7 逆向工作流中的 ART 视角</h2>
-<ol>
-<li>先看 APK 里的 dex：确认是否为原始业务 dex，是否有多 dex、是否整体加密。</li>
-<li>看运行时加载了什么：hook DexFile/InMemoryDexClassLoader，记录 dex 路径与大小。</li>
-<li>看方法怎么执行：是解释器还是编译代码，是否有方法被内联。</li>
-<li>需要看编译结果：取 vdex/oat 用 oatdump 分析，或动态 dump 内存中的 ArtMethod。</li>
-<li>最后再回到业务逻辑，不要一开始就陷进 ART 源码细节。</li>
-</ol>
-<h2 id="sec-8">RT01.8 本章自测</h2>
+<p>系统启动时，Zygote 会加载 <strong>boot image</strong>（常见文件 <code>boot.art</code>、<code>boot.oat</code>，位于 <code>/system/framework/</code> 等路径）。镜像里包含 framework 常用类和预加载资源，使得每个 App 不必重新加载数千个类。</p>
+<p>这与前面的 zygote 章节直接相连：Zygote 加载完启动镜像后 fork 出应用进程，子进程通过写时复制共享这些内存页。因此：</p>
 <ul>
-<li>ART 与 Dalvik 最大的执行模型差别是什么？</li>
-<li>oat 文件与 vdex 文件分别保存什么？</li>
-<li>speed 与 speed-profile 编译过滤器的区别是什么？</li>
-<li>为什么同一个方法在不同设备上可能表现不同？</li>
-<li>反编译逻辑与运行时不一致时，应该优先排查哪些因素？</li>
+<li>在 zygote 里被修改的类/内存，会被所有子进程继承；</li>
+<li>想 Hook 一个 framework 类，可能发现在普通 App 进程里 Hook 的时机已经晚于它的初始化；</li>
+<li>分析系统级行为时，需要区分「boot image 里的类」和「应用自己的 dex 类」。</li>
 </ul>
+
+<h2 id="sec-5">RT01.5 编译开关与调试命令</h2>
+<p>调试构建模式时，可以用系统命令改变应用的编译状态（需要相应权限/DEBUG 能力，普通机可能受限）：</p>
+<div class="code">
+<div class="code-title">常用 dexopt 命令</div>
+<pre><code># 强制全量 speed 编译（不同 Android 版本参数略有差异）
+adb shell cmd package compile -m speed -f com.demo.app
+
+# 只看校验、不生成完整机器码（接近解释器执行，常用于调试）
+adb shell cmd package compile -m verify -f com.demo.app
+
+# 清除编译结果，恢复未编译状态
+adb shell cmd package compile --reset com.demo.app
+
+# 查看编译相关帮助
+adb shell cmd package help | grep -A20 compile</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>不同 Android 版本支持的过滤器名称有差异，比如 <code>speed</code>、<code>speed-profile</code>、<code>verify</code>、<code>quicken</code>（旧版）等；运行失败先看命令输出的错误原因，不要照搬网上旧参数。修改后通常需要 <code>am force-stop</code> 重启应用。</p>
+
+<h2 id="sec-6">RT01.6 如何观测一次方法执行</h2>
+<p>如果你想知道某个方法现在到底由哪层执行，可以组合以下工具：</p>
+<ol>
+<li><strong>Frida Java Hook</strong>：在 Java 层挂 <code>Java.use(...).method.implementation</code> 或 <code>Java.perform</code>，看是否命中；如果只 Hook 一次却偶尔不触发，考虑是否被 JIT 内联或换成了编译入口；</li>
+<li><strong>oatdump</strong>：部分系统镜像带有 <code>oatdump</code>，可导出 oat 文件的方法列表和代码：<code>adb shell oatdump --oat-file=/path/base.odex --header-only</code>（参数随版本变化）；</li>
+<li><strong>日志</strong>：<code>adb logcat | grep -i -E "art|dex2oat|jit"</code>，观察编译和验证错误；</li>
+<li><strong>jstack/trace</strong>：崩溃或卡顿时配合 <code>adb shell kill -3 &lt;pid&gt;</code> 看 Java 线程栈（输出到 logcat/文件）。</li>
+</ol>
+<p>初学阶段不用急着追所有底层细节：先能通过 <code>jadx</code> 看懂 dex 源码，再用 Frida 在 Java 层验证行为；当 Hook 不稳定时，再回来考虑 ART 的编译/入口/内联问题。</p>
+
+<h2 id="sec-7">RT01.7 逆向工作流中的 ART 视角</h2>
+<p>拿到一个 APK，可以在脑中按下面这条线建立地图：</p>
+<ol>
+<li><strong>APK 里的 dex</strong> → jadx 理解逻辑，找关键类和方法；</li>
+<li><strong>native 库</strong> → 如果 Java 方法只是 <code>native</code> 声明，继续看 ELF/so（第二部）；</li>
+<li><strong>ART 执行</strong> → 方法可能被解释、JIT 或 AOT；动态 Hook 用 Frida/LSPosed 时，理解入口变化；</li>
+<li><strong>壳与加固</strong> → 若 dex 在磁盘不可读，需要运行时 dump（RT08、第十部）；</li>
+<li><strong>Native 边界</strong> → 跨 JNI 时看 RegisterNatives 与符号（RT06）。</li>
+</ol>
+<p>记住：Java 源码不在 so 里，而是 dex 经 ART 编译后的机器码；你在 IDA 里看到的 oat/native 代码是运行时产物。分清「原始 dex」和「ART 运行时」两条线，分析和 Hook 会清楚很多。</p>
 <figure class="flow" data-key="rt01_art">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -291,7 +323,15 @@ dexdump -f classes.dex | head</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">用动态 Hook 验证实际执行路径</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>ART 的核心是“多种执行方式并存”：dex 是输入，AOT/JIT/解释器决定实际执行形态。逆向前先确认你在看哪一层产物，才能选对静态分析还是动态观测。</div></aside>
+<h2 id="sec-8">RT01.8 本章自测</h2>
+<ul>
+<li>ART 相比 Dalvik 最大的变化是什么？为什么后来又要引入 JIT/Profile？</li>
+<li>dex、oat 文件、JIT 代码缓存三者分别是什么？</li>
+<li>为什么同一个方法在不同时间可能走不同的入口？这对 Hook 有什么影响？</li>
+<li>Zygote 预加载的启动镜像和普通 App 的类加载是什么关系？</li>
+<li>如果 Java Hook 有时不触发，你会从 ART 的哪些机制去排查？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>ART 用 dex2oat 提前编译，用 JIT 优化热点，用解释器兜底；方法入口会随编译/去优化变化，因此 Hook 要考虑编译与内联。先把「APK 里的 dex」和「ART 实际执行的代码」分开看，再理解 zygote/boot image 的共享机制。</div></aside>
 </article>
 <div class="pager"><a href="12-java.html"><span class="dir">上一讲</span>12 Android Java Hook 原理</a><a href="rt02-art-isa.html" style="text-align:right"><span class="dir">下一讲</span>RT02 ART 指令、Quick 代码与桥接</a></div>
 </main>

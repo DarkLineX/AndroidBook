@@ -221,44 +221,82 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">RT02</span><h1>ART 指令、Quick 代码与桥接</h1><p class="ch-en">dex 字节码是怎么变成机器码的，反编译时该看哪一层</p></div>
-<p class="lead">ART 里存在两套“代码”：输入的 DEX 字节码和编译后的 Quick 机器码。理解两者如何对应、方法入口如何分派、解释器与编译代码如何互相调用，能解释很多 Hook 现象，也能帮你在混淆/脱壳场景中找到真正的指令。</p>
+<p class="lead">ART 里存在两套「代码」：输入的 DEX 字节码，和编译后生成的 Quick 机器码。理解两者如何对应、方法入口如何分派、解释器与编译代码如何互相调用，能解释很多 Hook 现象，也能帮你在混淆/脱壳场景中找到真正的指令。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-DEX 像通用菜谱，Quick 代码是按本机厨房翻译好的操作步骤。桥接就是两套厨师之间的传菜口：谁在什么寄存器里放参数、返回地址放哪，必须按约定来。
+<p>DEX 字节码像「通用书面语」，任何 Android 设备都能读；Quick 代码像「按这台手机 CPU 翻译出来的方言」。ART 可能照着通用语逐句解释，也可能提前或临时翻译成方言。</p>
+<p>麻烦在于，这两种语言不是一一对应的：编译器会优化、内联、删掉无用代码，Quick 代码的寄存器和调用约定也和普通 C 函数不同。所以分析 Java 逻辑时优先看 dex（jadx），分析 ART 内部/Hook 实现时才去看 Quick 代码。</p>
 </div></aside>
+
 <h2 id="sec-1">RT02.1 DEX 字节码与寄存器模型</h2>
-<p>DEX 是寄存器机，方法声明的寄存器数包括参数和局部变量，指令如 <code>invoke-virtual</code>、<code>iget</code>、<code>sget</code>、<code>move-result</code> 都操作寄存器编号。与 JVM 的栈机不同，DEX 指令更贴近寄存器分配，反编译时变量与寄存器对应关系需要结合类型分析恢复。</p>
-<p>常见指令族：方法调用（invoke-*）、字段访问（iget/iput/sget/sput）、数组操作、分支（if-*、goto、switch）、异常（throw、move-exception）、类型转换与检查（check-cast、instance-of）。ART 验证器会检查寄存器类型与指令合法性，这也是脱壳时 dex 修复不完整会启动失败的原因之一。</p>
+<p>DEX 方法里的指令是 Dalvik 指令集，操作的是<strong>虚拟寄存器</strong>。一个方法声明 <code>.registers N</code> 或 <code>.locals N</code>，运行时 ART 会为它分配一块栈帧，把虚拟寄存器映射成内存槽位。和 ARM64 的物理寄存器不同，虚拟寄存器可以有很多个。</p>
+<div class="tbl"><table>
+<thead><tr><th>DEX 指令</th><th>含义</th><th>对应 smali</th></tr></thead><tbody>
+<tr><td><code>invoke-virtual</code></td><td>调用虚方法（按实际类型分派）</td><td><code>invoke-virtual {p0}, L...;-&gt;foo()V</code></td></tr>
+<tr><td><code>invoke-static</code></td><td>调用静态方法</td><td><code>invoke-static {v0}, L...;-&gt;bar(I)I</code></td></tr>
+<tr><td><code>iget / iput</code></td><td>读写对象字段</td><td><code>iget v0, p0, L...;-&gt;x:I</code></td></tr>
+<tr><td><code>return / return-object</code></td><td>返回基本类型/对象</td><td><code>return v0</code></td></tr>
+</tbody></table></div>
+<p>DEX 的寄存器宽度是 32 位，<code>long</code>/<code>double</code> 用连续两个寄存器表示。DEX 校验器会检查每条指令的类型和数据流，所以 smali 改错类型经常在安装或首次加载时触发 <code>VerifyError</code>。</p>
+
 <h2 id="sec-2">RT02.2 Quick 代码与调用约定</h2>
-<p>dex2oat 把 DEX 编译成 ART 的 Quick 机器码（不是直接输出标准 C 调用约定的函数）。Quick 代码使用 ART 的入口约定：参数通过核心寄存器/栈传递，隐含的 <code>ArtMethod*</code> 在特定寄存器中，便于运行时定位当前方法和做栈遍历。具体寄存器映射随架构和版本变化，阅读 ART 源码时以 <code>quick_entrypoints_*.S</code> 为准。</p>
-<p>这意味着 Java 方法的机器码和普通 C 函数不一样：不能简单按 AAPCS 找参数，也不能把 Quick 代码当独立函数调用。做 native 侧分析时，先判断这是 JNI 边界（标准 AAPCS）还是 ART 内部入口（Quick 约定）。</p>
+<p>dex2oat 或 JIT 把 DEX 方法编译成机器码，ART 里常把这类编译产物叫 <strong>Quick 代码</strong>（历史名称，后续版本内部也有优化编译器生成的不同格式）。Quick 代码使用 ART 自己的调用约定，不是普通 C 的 AAPCS：</p>
+<ul>
+<li>参数除了 Java 参数外，还可能需要携带目标 <code>ArtMethod*</code>、线程状态等 ART 内部信息；</li>
+<li>入口处通常有栈溢出检查、suspend check（线程挂起检查）等运行时 mec；</li>
+<li>方法返回、异常抛出、类型检查都通过 ART 运行时函数或表分派。</li>
+</ul>
+<p>相反，JNI 导出函数（如 <code>Java_com_demo_Native_sign</code>）遵守标准平台调用约定：ARM64 下 <code>x0=JNIEnv*</code>、<code>x1=jobject/jclass</code>，后面才是 Java 参数。这就是为什么用 IDA 看 JNI 函数能按普通 C 函数的参数规则理解，而看 oat 里的 Compile 方法则不能直接套。</p>
+
 <h2 id="sec-3">RT02.3 解释器与运行时入口</h2>
-<p>ART 解释器用一段汇编入口保存寄存器，再进入 C++ 解释器循环逐条分发 DEX 指令。每条或每类指令有对应处理函数，方法调用、字段访问、同步块、异常抛出等通过运行时入口（entrypoints）完成。不同 Android 版本解释器实现有差异，但“保存现场 → 取指 → 分发 → 更新 PC/寄存器”的结构稳定。</p>
-<p>如果 Hook 点是解释器入口，可以观察尚未编译的方法执行；但热点方法可能被 JIT 替换入口指针，导致只 Hook 解释器漏掉后续调用。更稳的办法是 hook 目标方法本体或同时观察 ArtMethod 入口变化。</p>
-<h2 id="sec-4">RT02.4 桥接与内联</h2>
-<p>解释器与编译代码之间的调用需要桥接：解释器调用 AOT 方法时走 compiled code 入口；编译代码调用解释器方法时走 interpreter bridge；还有 JNI bridge 处理 Java/native 转换。桥接代码会设置栈帧、保存寄存器、处理返回值与异常，栈回溯工具依赖这些帧信息。</p>
-<p>JIT/AOT 优化会内联小方法、去虚化、消除临时对象，导致运行时栈上看到的调用关系与源码不同。反混淆/逆向时若发现某个方法“消失”或调用栈缺层，先检查是否被内联；可通过关闭优化、使用解释模式或 hook 调用点来验证。</p>
+<p>每个 Java 方法在 ART 里由一个 <code>ArtMethod</code> 结构描述（具体字段随版本变化），其中包含：方法所属类、dex 方法索引、访问标志、代码项、以及解释器/编译代码的入口信息。方法被调用时，ART 根据当前状态选择入口：</p>
+<ul>
+<li><strong>解释器入口</strong>：逐条执行 DEX 指令，维护影子帧；</li>
+<li><strong>JIT 编译入口</strong>：使用运行时编译出的机器码；</li>
+<li><strong>AOT 编译入口</strong>：使用 oat 里的机器码；</li>
+<li><strong>JNI 桥接</strong>：从 managed 代码调用 native，或 native 回调 Java 时使用；</li>
+<li><strong>分辨/解析 stub</strong>：方法还没解析时走的中间入口。</li>
+</ul>
+<p>因为入口是运行时状态，同一个方法在启动时和运行一段时间后可能走不同代码。Hook 框架如果只改了一个入口，而调用点仍走另一个入口，就会出现「Hook 有时生效、有时不生效」。</p>
+
+<h2 id="sec-4">RT02.4 桥接与内联：为什么有的方法根本没被调用</h2>
+<p>ART 为了性能会做两类优化，直接影响分析：</p>
+<ol>
+<li><strong>内联</strong>：短方法（getter、简单运算、字符串比较等）可能被编译进调用者，不再有独立调用。此时你在方法上 Hook，可能完全不会触发，或者只对未内联的调用点触发。</li>
+<li><strong>Intrinsic 替换</strong>：一些常见方法（如 <code>System.arraycopy</code>、部分 <code>String</code> 方法）会被编译器用专门的机器码或运行时 intrinsics 实现，绕过常规方法调用。</li>
+</ol>
+<p>「桥接（bridge）」则指解释器代码、编译代码、JNI 代码之间互相调用的转换层。比如从编译代码调用解释器执行的方法，或从 Java 调 native，需要保存/恢复栈帧、切换线程状态、传递参数。调试器在栈回溯里看到 <code>art_quick_invoke_stub</code>、<code>art_quick_to_interpreter_bridge</code> 之类的名字，说明你正停在桥接层，而不是业务方法本身。</p>
+
 <h2 id="sec-5">RT02.5 去优化与栈替换</h2>
-<p>当调试器、JVMTI 或 Hook 框架需要观察/修改正在执行的方法时，ART 会把帧去优化到解释器，或替换方法入口。这个过程涉及 StackVisitor、Instrumentation、deoptimization 等技术，也是 LSPosed/LSPlant 等框架能生效的基础。理解它有助于排查“Hook 后崩溃/栈损坏/只生效一次”的问题。</p>
-<p>与之相关的概念还有 <code>nterp</code>（ART 的快速解释器实现）、<code>instrumentation</code> 标志和 <code>runtime call</code>。不同 Android 版本对调试和 Hook 的支持差异较大，做工具时应以目标版本的 AOSP 源码为准。</p>
+<p>当 ART 需要改变方法的执行方式（例如启用调试、Hook 需要、JIT 假设失效、类加载状态变化）时，会触发<strong>去优化（deoptimization）</strong>：把当前正在执行的编译栈帧转换回解释器可理解的状态，并替换当前栈帧（stack replacement）。</p>
+<p>对逆向的启示：</p>
+<ul>
+<li>AOT/JIT 编译过的代码可能把方法调用特化（devirtualize），只改虚表不够；需要触发去优化或让运行时重新分派；</li>
+<li>Hook 框架（如 LSPlant）会结合 ArtMethod 替换、入口修改和去优化，避免旧栈帧继续执行旧代码；</li>
+<li>调试时如果发现修改没生效，检查方法是否仍停留在 JIT/AOT 代码里，尝试 <code>cmd package compile -m verify</code> 或杀进程重启。</li>
+</ul>
+
 <h2 id="sec-6">RT02.6 如何读 ART 相关代码</h2>
-<ul>
-<li><strong>先看 Java/Kotlin 源码</strong>：AOSP 的 <code>art/runtime/</code> 与 <code>libdexfile/</code> 是核心。</li>
-<li><strong>区分入口类型</strong>：interpreter entry、quick entry、JNI dlsym 入口，各有寄存器约定。</li>
-<li><strong>查版本差异</strong>：阅读 Android 14/15/16 的 <code>art/runtime/arch/</code> 汇编入口，不要拿旧文章套新版本。</li>
-<li><strong>用日志/trace 验证</strong>：在方法入口打印 <code>ArtMethod*</code> 和 dex pc，确认当前执行层。</li>
-<li><strong>结合 oatdump</strong>：看方法对应的编译代码偏移与内联信息。</li>
-</ul>
+<p>读 ART 源码或 oat 产物时，先分清层次：Java 语义（类、方法、字段）→ DEX 指令 → CompiledMethod 元数据 → Quick 机器码。常见工具：</p>
+<div class="code">
+<div class="code-title">观察编译产物与方法列表（路径/参数按设备调整）</div>
+<pre><code># 检查应用是否有编译产物
+adb shell su -c "ls -l /data/app/*/com.demo.app-*/oat/arm64/"
+
+# 部分设备可用的 oatdump（没有就跳过，不影响主线）
+adb shell "which oatdump; oatdump --help 2>&1 | head"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>看 ART 源码时抓住三个文件/类名就够了：<code>ArtMethod</code>（方法描述与入口）、<code>ClassLinker</code>（类加载/解析/链接）、<code>CommonRuntime</code> 与解释器入口。不同 Android 版本代码差异很大，不要把某版本的字段偏移当成永久常量。</p>
+
 <h2 id="sec-7">RT02.7 实战：观察一个方法的执行层</h2>
-<p>准备一个可调试 App，在目标方法内打印调用栈或使用 Frida hook：先在 Java 层 hook 方法，看 native 栈里入口地址落在解释器、JIT 代码区还是 oat 映射区。也可以在 <code>cmd package compile -m verify</code> 强制解释执行后对比行为；若结果不同，说明问题与编译优化相关。</p>
-<aside class="note"><span class="note-tag">要点</span><div>不要把所有“行为不一致”都归因于 ART 优化：先排除动态加载、网络开关、设备属性差异，再对比执行模式。</div></aside>
-<h2 id="sec-8">RT02.8 本章自测</h2>
-<ul>
-<li>DEX 的寄存器模型与 JVM 栈模型有什么区别？</li>
-<li>Quick 代码的调用约定和普通 C 函数有什么不同？</li>
-<li>为什么只 Hook 解释器入口会漏掉后续调用？</li>
-<li>方法内联会如何影响调用栈和逆向分析？</li>
-<li>去优化在 Hook/调试中扮演什么角色？</li>
-</ul>
+<p>假设你想判断目标方法 <code>SignUtil.sign</code> 现在是否被内联或走了编译入口。可以按下面步骤：</p>
+<ol>
+<li>在 jadx 里确认方法没有被 <code>native</code> 标记，且能被调用；</li>
+<li>用 Frida 在 Java 层 Hook <code>SignUtil.sign</code>，在 <code>onLeave</code> 打印返回值，观察是否触发、触发次数；</li>
+<li>如果只有第一次或从不触发，考虑方法被内联/优化：可以尝试在启动后先 <code>cmd package compile -m verify --reset</code> 清理编译状态，再重启测试；</li>
+<li>如果 Java Hook 稳定但你想看更底层，使用 LSPosed/LSPlant 的日志或 <code>oatdump</code> 查看该方法是否有编译代码；对比修改前后的行为；</li>
+<li>注意区分：Hook 日志没有打印，可能是方法名/类名写错、类加载器不对，也可能是被内联，逐项排除。</li>
+</ol>
 <figure class="flow" data-key="rt02_code">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -277,7 +315,16 @@ DEX 像通用菜谱，Quick 代码是按本机厨房翻译好的操作步骤。�
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">用栈回溯与 Hook 交叉确认</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>ART 内部有两套代码和三套入口：DEX 字节码、Quick 机器码，以及解释器/JIT/AOT 之间的桥。分析时先确认执行层，再选反编译、oatdump 或动态 Hook，能少走很多弯路。</div></aside>
+<h2 id="sec-8">RT02.8 本章自测</h2>
+<ul>
+<li>DEX 字节码和 Quick 代码分别是什么？为什么分析 Java 逻辑优先看 dex？</li>
+<li>Quick 代码的调用约定和 JNI 导出函数的调用约定有什么不同？</li>
+<li>解释器入口、JIT 入口、AOT 入口分别在什么情况下使用？</li>
+<li>什么是内联？为什么被内联的方法 Hook 不到？</li>
+<li>去优化（deoptimization）解决什么问题？它对 Hook 有什么帮助？</li>
+<li>看到 <code>art_quick_invoke_stub</code> 这类符号时，说明调试器停在哪一层？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>DEX 是通用指令，Quick 是 ART 编译后的机器码；ArtMethod 记录方法元信息和入口，入口会在解释器/JIT/AOT/桥接之间切换。内联和 intrinsics 会让方法调用「消失」，所以 Hook 不生效时先分清是找错方法、类加载器不对，还是 ART 编译优化导致。</div></aside>
 </article>
 <div class="pager"><a href="rt01-art.html"><span class="dir">上一讲</span>RT01 ART 总览：dex2oat、AOT/JIT 与解释器</a><a href="rt03-art-object.html" style="text-align:right"><span class="dir">下一讲</span>RT03 ART 对象布局、句柄与 GC</a></div>
 </main>

@@ -221,43 +221,71 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">RT07</span><h1>JVMTI、调试接口与内存遍历</h1><p class="ch-en">用系统调试能力看类、方法与对象，而不只靠 Hook</p></div>
-<p class="lead">除了 Frida Hook，ART 还提供 JVMTI、JDWP 等标准调试接口（受 debuggable/profileable 等条件限制）。这些接口能枚举已加载类、方法、对象、线程，设置断点，也能在脱壳与内存分析中作为“低侵入”观测手段。</p>
+<p class="lead">除了 Frida Hook，ART 还提供 JVMTI、JDWP 等标准调试接口（受 debuggable/profileable 等条件限制）。这些接口能枚举已加载类、方法、对象、线程，设置断点，也能在脱壳与内存分析中作为「低侵入」观测手段。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-JVMTI 像给运行时开了一间观察室：不用在代码上到处贴胶带（Hook），而是通过官方窗口点名查看某个类、对象或线程的状态。前提是应用允许你进观察室。
+<p>Hook 像「在门口拦人」，需要往程序里注入代码并改它的执行路径；调试接口更像「查户籍系统」：程序运行时向虚拟机申请一份名单，问它现在加载了哪些类、有哪些对象、线程停在哪。程序不需要被你直接改指令，前提是系统允许调试。</p>
+<p>Android 对调试能力管得很严：普通正式包不能随便被调试，需要应用自己开启 debuggable、系统属性允许或设备是 userdebug/eng 版本。所以 JVMTI 不是万能的替代方案，而是特定条件下的「低侵入视角」。</p>
 </div></aside>
+
 <h2 id="sec-1">RT07.1 Android 上的调试接口</h2>
-<p>常见接口包括 JDWP（Java Debug Wire Protocol）、JVMTI（JVM Tool Interface）和 DDM/Android Studio 调试桥。ART 对 JVMTI 的支持从 Android 8 左右开始完善，通常要求应用可调试（<code>debuggable=true</code>）或系统授权；不同版本对 profileable/debuggable 的限制不同。JDWP 默认在 debuggable 应用启动时开启，可通过 <code>adb jdwp</code> 查看进程。</p>
-<p>调试接口的价值在于“不改目标代码也能观测”：枚举类、读取字段、抓取堆栈、设置方法断点。但 debug 标志本身会被 App 检测，测试时可用可调试包或在测试设备上授权，不要在生产环境使用。</p>
+<p>Android 上主要有两类标准调试/观测接口：</p>
+<div class="tbl"><table>
+<thead><tr><th>接口</th><th>能做什么</th><th>典型使用</th><th>限制</th></tr></thead><tbody>
+<tr><td>JDWP</td><td>标准 Java 调试协议：断点、单步、查看线程/变量</td><td><code>adb jdwp</code>、<code>jdb</code>、Android Studio 调试器</td><td>需要应用 debuggable；能看的是 Java 层</td></tr>
+<tr><td>JVMTI</td><td>原生代理接口：类/方法/对象枚举、事件、标签、堆遍历</td><td>自定义 agent、性能分析工具、脱壳辅助</td><td>加载受系统权限/调试状态限制；API 随 ART 版本有差异</td></tr>
+<tr><td>Frida/自研 Hook</td><td>直接改执行或读内存</td><td>动态分析、Hook 参数返回值</td><td>侵入性强，易被检测</td></tr>
+</tbody></table></div>
+<p>Android 8.0（API 26）起 ART 支持 JVMTI；应用可以通过 <code>Debug.attachJvmtiAgent</code> 等接口加载 agent（具体可用条件受 debuggable/profileable、系统配置影响）。学习时先知道有这条路，遇到需要「枚举所有类/对象」的场景再研究具体命令行/权限。</p>
+
 <h2 id="sec-2">RT07.2 JVMTI agent 的加载与能力</h2>
-<p>JVMTI agent 一般是一个 native 库，通过 <code>Agent_OnAttach</code> 或启动参数加载，获取 <code>jvmtiEnv*</code> 后添加能力（can_tag_objects、can_get_loaded_classes、can_generate_method_entry_events 等）。Android 上直接把 agent 塞进普通 App 较麻烦，常见做法是在可调试包中加载，或通过 <code>wrap.sh</code>/系统属性配合调试构建。</p>
-<p>能力不是想要就有：需要在 AddCapabilities 时申请，运行时返回 JVMTI_ERROR_UNSUPPORTED_VERSION 或 NOT_AVAILABLE 通常是版本/权限不足。先打印支持的能力列表，再设计功能。</p>
+<p>JVMTI agent 本质上是一个 native 动态库，导出 <code>Agent_OnAttach</code> 或 <code>Agent_OnLoad</code> 函数。ART 调用它时传入 <code>JavaVM*</code>，agent 通过 <code>GetEnv</code> 取得 <code>jvmtiEnv*</code>，再用 JVMTI 函数查询虚拟机状态。</p>
+<div class="code">
+<div class="code-title">JVMTI agent 入口示意</div>
+<pre><code>JNIEXPORT jint JNICALL Agent_OnAttach(JavaVM* vm, char* options, void* reserved) {
+    jvmtiEnv* env = nullptr;
+    vm-&gt;GetEnv((void**)&amp;env, JVMTI_VERSION_1_2);
+    // 1. AddCapabilities 申请能力
+    // 2. 注册事件回调（ClassLoad、MethodEntry、Breakpoint 等）
+    // 3. 查询类/对象/线程
+    return JNI_OK;
+}</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>能力（capabilities）是 JVMTI 里很重要的概念：很多功能默认关闭，agent 要先 <code>AddCapabilities</code> 申请，例如 <code>can_tag_objects</code>、<code>can_generate_method_entry_events</code>、<code>can_get_bytecodes</code> 等。不同能力对应的权限/开销不同，按需申请。</p>
+
 <h2 id="sec-3">RT07.3 枚举类、方法与字段</h2>
-<p>通过 <code>GetLoadedClasses</code> 可以拿到所有已加载类（jclass 数组），再用 <code>GetClassSignature</code>、<code>GetClassMethods</code>、<code>GetMethodName</code>、<code>GetMethodDescriptor</code> 建索引。结合 ClassLoader 信息可以区分宿主、插件和系统类。</p>
-<p>字段读取用 <code>GetFieldID</code> + <code>GetObjectField/GetIntField</code> 等；静态字段用 <code>GetStaticFieldID</code>。注意字段访问要遵守线程暂停/安全点，否则可能读到不一致状态。</p>
+<p>JVMTI 提供 <code>GetLoadedClasses</code>、<code>GetClassLoader</code>、<code>GetClassMethods</code>、<code>GetMethodName</code>、<code>GetMethodDescriptor</code>、<code>GetFieldName</code> 等函数。典型流程是：</p>
+<ol>
+<li><code>GetLoadedClasses</code> 拿到当前已加载的类数组；</li>
+<li>遍历类，用 <code>GetClassSignature</code> 判断是否属于目标包名；</li>
+<li>对目标类调用 <code>GetClassMethods</code>，拿到每个方法的 jmethodID；</li>
+<li>用 <code>GetMethodName</code>/<code>GetMethodDescriptor</code> 打印方法名和签名。</li>
+</ol>
+<p>这对加固/壳分析很有用：即使磁盘 dex 看不到真实类，内存中加载后的类会出现在已加载类列表里。但注意 JVMTI 拿到的是类和方法元信息，不是直接的 dex 字节码文件；要拿到完整 dex 还需要结合 DEX 重建（RT08）或内存扫描。</p>
+
 <h2 id="sec-4">RT07.4 对象遍历与 Tagging</h2>
-<p>JVMTI 提供堆遍历接口（FollowReferences、GetObjectsWithTags 等），可以按类/引用关系找对象。给对象打 tag 后可以在后续回调中识别同一对象；但堆遍历开销大且受 GC 影响，适合短时定位而不是常驻。</p>
-<p>在脱壳场景，可以用 JVMTI 枚举所有 ClassLoader 与已加载类，再扫描对应 DexFile/内存区域找 dex 头；比盲扫整个进程映射更聚焦，也减少崩溃风险。</p>
+<p>JVMTI 可以用 <code>FollowReferences</code> 从某个对象出发遍历引用关系，也可以用 <code>GetObjectsWithTags</code> 按 tag 查对象。常见做法是：</p>
+<ul>
+<li>在 <code>ClassLoad</code> 或方法事件里，用 <code>NewString</code>/<code>GetTag</code>/<code>SetTag</code> 给对象打标签；</li>
+<li>通过 <code>FollowReferences</code> 找到类的静态字段、实例字段、字符串值或某类对象；</li>
+<li>借此定位壳加载的 ClassLoader、解密后的字符串、关键配置对象。</li>
+</ul>
+<p>对象在 GC 后可能移动，JVMTI 使用 tag 关联对象而不是裸指针；这和前面 ART GC 的规则一致。遍历全堆开销很大，建议先限定类或对象，避免把应用卡死。</p>
+
 <h2 id="sec-5">RT07.5 断点、方法事件与栈遍历</h2>
-<p>JVMTI 支持设置方法入口/出口事件、断点、单步、异常事件等。方法事件能看到类与方法、线程、jmethodID，但高频方法会产生大量事件，应过滤后启用。也可以用 <code>GetStackTrace</code> 在回调中获取 Java 栈帧。</p>
-<p>与 Hook 对比：JVMTI 事件由 ART 主动通知，语义清晰但性能开销大、依赖调试能力；Hook 更轻量但更易被检测/破坏。定位阶段可用 JVMTI，批量运行时再换 Hook。</p>
+<p>JVMTI 可以设置断点、监听方法进入/退出、线程启动/结束、类加载等事件，并获取当前线程栈帧（<code>GetStackTrace</code>）。这适合做低侵入的调用跟踪：例如在目标方法上设置 <code>MethodEntry</code> 事件，只在事件回调里记录线程和参数信息，而不用改目标代码。</p>
+<p>要注意：开启方法事件会让所有方法调用都经过回调（或经过大量方法），性能开销极大；正确做法是限定到特定类或按需启停事件。Java 层断点和 JDWP 类似，也可能被 App 的调试检测发现。</p>
+
 <h2 id="sec-6">RT07.6 内存扫描与 DEX 定位</h2>
-<p>结合 JVMTI 与 native 内存扫描：先用 JVMTI 拿到目标 ClassLoader 与 DexFile 相关对象/字段，再在 /proc/self/maps 里找对应匿名或映射区域，搜索 <code>dex\n03x\0</code> 魔数与合法 dex 头。找到候选后校验 header_size、file_size、string_ids_off 等字段是否合理，再交给重建工具。</p>
-<p>注意 JVMTI 本身可能触发去优化或暂停线程，扫描时尽量缩小范围、保存原始文件，避免在关键业务线程上长时间停顿。</p>
+<p>JVMTI 本身不直接提供「扫描整个进程内存找 dex」的函数，但可以配合 native 内存扫描：先通过 JVMTI 枚举类/对象获取线索，再在 <code>/proc/&lt;pid&gt;/maps</code> 的读写映射里寻找 dex 魔数（<code>dex\n035\0</code> 等）和结构。具体重建步骤见 RT08。</p>
+<p>一些调试器/Profiler 工具内部会组合 JDWP、JVMTI 和 ART 内部符号来实现内存/堆分析；理解这些接口的分工，能帮你看懂工具在做什么，而不会把工具输出当成「源码」。</p>
+
 <h2 id="sec-7">RT07.7 限制、风险与合规</h2>
 <ul>
-<li><strong>可调试限制</strong>：release 包通常不能开 JDWP/JVMTI，强行修改 debug 标志可能触发签名/完整性检测。</li>
-<li><strong>版本差异</strong>：不同 Android 版本对 JVMTI 能力与调用时机支持不同，需以 AOSP 文档为准。</li>
-<li><strong>性能与停顿</strong>：堆遍历、单步、方法事件开销大，可能引发 ANR。</li>
-<li><strong>可检测性</strong>：调试状态、JDWP 线程、agent 库都可能被检测。</li>
-<li><strong>合规</strong>：仅用于自有应用、授权测试与学习研究。</li>
-</ul>
-<h2 id="sec-8">RT07.8 本章自测</h2>
-<ul>
-<li>JVMTI 与 JDWP 分别是什么？Android 上有什么启用限制？</li>
-<li>JVMTI 枚举类和对象时需要注意什么性能问题？</li>
-<li>如何使用 JVMTI 配合内存扫描定位内存 dex？</li>
-<li>JVMTI 事件和 Frida Hook 各适合什么场景？</li>
-<li>调试接口容易被哪些方式检测？</li>
+<li><strong>调试状态限制</strong>：普通 release 包不能随意 attach JVMTI/JDWP；需要应用 debuggable、profileable 或系统版本支持，强行修改系统状态可能触发环境检测；</li>
+<li><strong>性能与稳定性</strong>：全堆遍历、方法事件会显著拖慢应用，甚至改变时序导致逻辑偏差；</li>
+<li><strong>版本差异</strong>：ART 的 JVMTI 能力与实现随 Android 版本变化，agent 需要做兼容；</li>
+<li><strong>合规</strong>：调试接口只应用于自己拥有授权的应用或测试环境，不要用它获取用户隐私数据或绕过正常权限。</li>
 </ul>
 <figure class="flow" data-key="rt07_jvmti">
   <figcaption class="flow-head">
@@ -277,7 +305,16 @@ JVMTI 像给运行时开了一间观察室：不用在代码上到处贴胶带�
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">结合内存扫描定位 dex 或关键对象</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>JVMTI 是 ART 提供的“官方观察窗”，适合类/对象/线程的低侵入枚举与方法事件观测。它受 debuggable 和版本能力限制，开销也不小，定位清楚后通常还是回到 Hook 或静态分析做规模化处理。</div></aside>
+<h2 id="sec-8">RT07.8 本章自测</h2>
+<ul>
+<li>JDWP 和 JVMTI 各是什么层次的接口？分别能做什么？</li>
+<li>JVMTI agent 的入口函数是什么？为什么加载前要申请 capabilities？</li>
+<li>用 JVMTI 枚举已加载类对脱壳有什么帮助？它能不能直接导出 dex 文件？</li>
+<li>对象 Tagging 为什么比保存对象裸地址安全？</li>
+<li>MethodEntry 事件为什么不能随便全量开启？</li>
+<li>什么条件下普通正式包无法使用 JVMTI/JDWP？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>JVMTI/JDWP 是 ART 提供的标准调试观察接口，能在权限允许时枚举类、方法、对象、设置事件和断点；它们适合低侵入分析，但受 debuggable/profileable 与版本限制，性能和稳定性开销也要评估。真正导出 dex 仍需结合内存扫描与重建。</div></aside>
 </article>
 <div class="pager"><a href="rt06-jni.html"><span class="dir">上一讲</span>RT06 JNI 机制与 JNIEnv 调用</a><a href="rt08-dex-rebuild.html" style="text-align:right"><span class="dir">下一讲</span>RT08 ART 内存 DEX 重建与回填</a></div>
 </main>
