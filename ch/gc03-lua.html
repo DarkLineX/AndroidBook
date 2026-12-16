@@ -223,63 +223,70 @@
 <div class="ch-head"><span class="ch-no">GC03</span><h1>Lua 引擎与脚本 dump / hook</h1><p class="ch-en">游戏逻辑藏在 Lua 里时，从哪找到脚本、怎么改逻辑</p></div>
 <p class="lead">大量手游采用“C#/C++ 框架 + Lua 业务”的组合（xLua、tolua、slua）。业务逻辑在 Lua 字节码或加密脚本中，分析需要定位 Lua 版本、找到脚本加载入口、dump 脚本并 hook Lua 函数。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>如果 dump 出来的 C# 或 native 代码只有框架、看不到具体玩法，八成逻辑在 Lua 里。Lua 脚本可能明文、可能是字节码、也可能加密后放在资源包或远端下载。</p>
+<p>有些游戏像「外壳是钢铁侠，里面住着脚本小人」：战斗、任务、数值都写在 Lua 脚本里，由游戏内嵌的 Lua 虚拟机（lua_State）解释执行。Lua 常常不是明文文件，而是一段加密字节码或打包进资源的数据。</p>
+<p>分析步骤可以类比「找剧本—抄剧本—会读剧本—在演员说台词时偷听」：找到 <code>luaL_loadbuffer</code> 之类的加载入口，dump 出字节码，用对应版本的反编译器读，必要时 Hook 函数看参数和返回值。</p>
 </div></aside>
+
 <h2 id="sec-1">GC03.1 Lua 在手游里的位置</h2>
-<p>常见组合：Unity（C#）或 Cocos/自研引擎 + Lua 脚本。Lua 负责 UI、战斗、任务、配置等业务；框架提供 Lua 虚拟机与 C#/C++ 绑定。</p>
-<div class="tbl"><table>
-<thead><tr><th>引擎/框架</th><th>特点</th><th>入口线索</th></tr></thead><tbody>
-<tr><td>xLua</td><td>Unity 最常用，C# 调 Lua</td><td>LuaEnv、LuaTable、LuaFunction、xlua 命名</td></tr>
-<tr><td>tolua / tolua#</td><td>较早方案，wrap 生成 C# 绑定</td><td>tolua 命名、LuaState</td></tr>
-<tr><td>slua</td><td>C# 与 Lua 双向绑定</td><td>Slua 命名</td></tr>
-<tr><td>Cocos2d-x Lua</td><td>原生 C++ 引擎 + Lua</td><td>libluajit/libcocos2dlua 等 so</td></tr>
-<tr><td>自研 Lua 引擎</td><td>魔改字节码或接口</td><td>导出符号可能被 strip</td></tr>
-</tbody></table></div>
-<h2 id="sec-2">GC03.2 Lua 虚拟机基础</h2>
-<p>Lua 是栈式虚拟机：核心对象 <code>lua_State</code> 保存调用栈与上下文，函数原型 <code>Proto</code> 保存字节码、常量、调试信息，值类型用 <code>TValue</code> 表示（数字、字符串、表、函数等）。不同版本（5.1/5.3/5.4/LuaJIT）的字节码与结构不同。</p>
-<p>分析 Lua 脚本时，先确定版本：搜 <code>LUA_VERSION</code>、<code>lua 5.1</code> 字符串，或看 Lua 文件头（编译字节码通常是 <code>\x1bLua</code> 或 <code>\x1bLJ</code>）。</p>
-<h2 id="sec-3">GC03.3 找到脚本：明文、加密与加载点</h2>
-<p>脚本来源常见三类：</p>
-<ol>
-<li>**明文 .lua**：放在 assets、StreamingAssets、资源包内，解包后可直接读。</li>
-<li>**Lua 字节码 .luac/.bytes**：需先识别版本再用对应 luac 反编译（如 unluac、luadec）。</li>
-<li>**加密脚本**：头部被异或/XXTEA/AES 加密，运行时解密后交给 Lua 引擎加载。</li>
-</ol>
-<p>定位加载点的通用办法是 hook Lua C API：<code>luaL_loadbuffer</code>、<code>luaL_loadbufferx</code>、<code>luaL_loadstring</code>、<code>lua_load</code>。在参数里拿到脚本缓冲区与长度，打印或 dump 出来。</p>
-<div class="code">
-<div class="code-title">Frida hook luaL_loadbuffer 抓脚本（示意）</div>
-<pre><code>var addr = Module.findExportByName(null, &quot;luaL_loadbuffer&quot;);
-if (addr) {
-  Interceptor.attach(addr, {
-    onEnter(args) {
-      this.buf = args[1];
-      this.len = args[2].toInt32();
-      this.name = args[3].isNull() ? &quot;&quot; : args[3].readUtf8String();
-    },
-    onLeave(ret) {
-      console.log(&quot;loadbuffer name=&quot; + this.name + &quot; len=&quot; + this.len + &quot; ret=&quot; + ret);
-      // 可选：把 this.buf 的 this.len 字节 dump 到文件
-    }
-  });
-}</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<p>注意：<code>luaL_loadbuffer</code> 可能被静态链接或改名，若找不到符号，可以先 hook JNI/<code>fopen</code> 找脚本读取路径，或在 so 里搜 <code>luaL_loadbuffer</code> 字符串与引用定位函数。</p>
-<h2 id="sec-4">GC03.4 dump 与反编译 Lua 字节码</h2>
-<p>抓到脚本后先判断是不是标准字节码（看头 <code>\x1bLua</code> 与版本字节）。标准 Lua 5.1–5.4 字节码可以用 unluac/luadec/Chunkspy 等工具反编译；LuaJIT 字节码需要 LuaJITDecomp 一类工具，且还原度有限。</p>
-<p>如果是魔改字节码（厂商改 opcode 顺序或插入保护），需要定位解释器，把 opcode 映射还原出来；这相当于小型 VMP 分析。</p>
-<h2 id="sec-5">GC03.5 hook Lua 函数</h2>
-<p>在运行时改 Lua 逻辑有多种方式：</p>
 <ul>
-<li><strong>hook C API</strong>：如 <code>lua_pcall</code>、<code>lua_call</code>，在调用前后打印函数与参数。</li>
-<li><strong>在 Lua 状态里找全局函数</strong>：通过 <code>lua_getglobal</code> 拿到函数对象，替换 C 闭包或重写函数体。</li>
-<li><strong>注入脚本</strong>：让程序执行一段自己的 Lua 代码，打印表或覆盖函数。</li>
-<li><strong>字符串与常量</strong>：在 <code>TValue</code> 或常量表里搜索敏感字符串（接口、密钥、活动），定位脚本位置。</li>
+<li><strong>脚本桥接层</strong>：xLua/tolua/slua 把 C#/C++ 对象暴露给 Lua，Lua 脚本调用框架 API、处理业务；</li>
+<li><strong>脚本形式</strong>：明文 <code>.lua</code>、预编译 <code>luac</code> 字节码、加密后放进 assets/AssetBundle 的资源；</li>
+<li><strong>常见库</strong>：<code>liblua.so</code> 或集成在主 so 中的 Lua 源码（版本可能被裁剪/魔改）；</li>
+<li><strong>入口</strong>：<code>luaL_loadbuffer</code>、<code>luaL_loadbufferx</code>、<code>lua_load</code>、<code>lua_pcall</code> 与自定义加载函数。</li>
 </ul>
+<p>先确认 Lua 是动态库还是静态打包、是否有符号、版本号，再决定静态逆向还是运行时 dump。</p>
+
+<h2 id="sec-2">GC03.2 Lua 虚拟机基础</h2>
+<p>不需要读完整个 Lua 源码，但掌握几个概念很有用：</p>
+<ul>
+<li><code>lua_State</code>：虚拟机状态，保存栈、全局表、调用栈；</li>
+<li><strong>Lua 值</strong>：nil、boolean、number、string、table、function、userdata；</li>
+<li><code>lua_State</code> 的栈：C 与 Lua 交互通过压栈/出栈传参；</li>
+<li><strong>闭包/原型</strong>：函数对应 Proto 结构，包含指令、常量表、子函数；</li>
+<li><strong>upvalue</strong>：闭包捕获的外部变量。</li>
+</ul>
+<p>版本差异很重要：Lua 5.1/5.2/5.3/5.4 和 LuaJIT 的字节码格式、状态结构、API 都不同。dump 出的字节码必须用匹配版本的反编译器处理，否则会报错或读出乱码。</p>
+
+<h2 id="sec-3">GC03.3 找到脚本：明文、加密与加载点</h2>
+<ol>
+<li>解包 APK，搜索 <code>.lua</code>、<code>.luac</code>、含 Lua 字节码头（<code>\x1bLua</code>）的文件，以及名称可疑的 assets/AssetBundle；</li>
+<li>用 strings/反汇编查 <code>liblua.so</code> 或主 so 中的 Lua 版本字符串、<code>luaL_loadbuffer</code> 等符号；</li>
+<li>若脚本加密，定位解密函数与加载入口：静态看谁调用 <code>luaL_loadbuffer</code>/<code>lua_load</code>；动态 Hook 这些函数，打印缓冲区内容与大小；</li>
+<li>如果脚本来自 AssetBundle，先按资源解包流程提取，再判断是否二次加密。</li>
+</ol>
+<p>优先从加载函数入手：它天然是「明文脚本进虚拟机」的关口，Hook 一次就能看到真实字节码，比大海捞针找解密算法省力。</p>
+
+<h2 id="sec-4">GC03.4 dump 与反编译 Lua 字节码</h2>
+<p>拿到字节码后：</p>
+<ul>
+<li>检查头部魔数与版本号（不同 Lua 版本格式不同）；</li>
+<li>用与版本匹配的反编译器/反汇编工具（如 <code>luac -l</code>、unluac、luadec 对应版本）查看指令与常量；</li>
+<li>如果字节码被改过（魔数修改、指令重排、常量加密），先分析 <code>LoadBinary/LoadFunction</code> 的解析逻辑，把自定义格式还原为标准格式；</li>
+<li>把还原的脚本保存并建立索引：脚本名、路径、来源（assets/网络/内存），方便后续搜索。</li>
+</ul>
+<p>dump 时同时记录脚本名与大小，很多业务逻辑靠文件名/模块名定位。反编译失败时先核对版本，再检查是否魔改，不要直接换工具反复试。</p>
+
+<h2 id="sec-5">GC03.5 hook Lua 函数</h2>
+<p>Hook 方案有两类：</p>
+<ol>
+<li><strong>C API 层</strong>：Hook <code>lua_getglobal</code>、<code>lua_pcall</code>、<code>lua_getfield</code>、<code>luaL_loadbuffer</code> 等，观察脚本调用了哪些全局函数、传了什么参数；</li>
+<li><strong>Lua 层</strong>：在脚本加载后，通过 <code>luaL_loadstring</code>/<code>lua_pcall</code> 注入一段 Lua 代码，遍历 <code>_G</code>、目标模块表，替换函数为包装闭包，记录入参与返回值；</li>
+<li><strong>符号级</strong>：如果 <code>lua_State</code> 与函数对象可达，解析 Proto 或用 Lua 调试 API（<code>lua_sethook</code>）做单步/调用跟踪。</li>
+</ol>
+<p>注入代码时注意保持栈平衡、错误处理（<code>pcall</code>）与 GC 安全。不要在业务高峰高频打印大表，容易拖慢游戏；先记录函数名与参数摘要，再按需展开。</p>
+
 <h2 id="sec-6">GC03.6 配置与业务数据</h2>
-<p>脚本之外，Lua 游戏还有大量配置表（JSON、CSV、自定义二进制、加密包），通常放在 <code>StreamingAssets</code> 或资源包中。配置表能帮你理解数值、物品 ID 与业务流程，分析脚本时配合对照效率更高。</p>
+<p>游戏数值、任务配置常在 Lua 表、JSON、CSV、自定义二进制或 AssetBundle 中。分析时先区分「代码」与「配置」：配置通常量大、结构规整、没有控制流。可以写脚本统一转换成可读表格，记录字段含义；对加密配置则先找读取入口（如 <code>LoadConfig</code>），Hook 其输出或解密后的缓冲区。配置改动只用于授权测试环境，不要影响线上服务。</p>
+
 <h2 id="sec-7">GC03.7 排错与兼容</h2>
-<p>Lua 分析的常见坑：脚本被拆成多个包、运行时合并；Lua 版本与反编译工具不匹配；脚本经过混淆（变量名短、控制流奇怪）；LuaJIT 与标准 Lua 混淆。</p>
+<ul>
+<li><strong>Hook 崩溃</strong>：参数类型/数量不对、栈不平衡、GC 期间引用失效；先只 Hook 一个函数并打印类型；</li>
+<li><strong>反编译乱码</strong>：Lua 版本不匹配或字节码被修改；确认版本并检查解析函数；</li>
+<li><strong>脚本缺失</strong>：可能通过网络热更或从 AssetBundle 加载；记录加载路径与时机；</li>
+<li><strong>不同架构差异</strong>：ARM64 与 ARM 的 <code>lua_State</code> 指针宽度不同，Hook 时按架构适配；</li>
+<li><strong>xLua/tolua 封装</strong>：上层可能有自己的缓存与包装，直接 Hook Lua API 比 Hook 桥接层更稳定。</li>
+</ul>
+<p>记录每次尝试的 Lua 版本、so 信息、Hook 点与结果，避免重复踩坑。</p>
 <figure class="flow" data-key="gc03_lua">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -300,16 +307,16 @@ if (addr) {
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">结合配置表验证业务逻辑</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>优先 hook 加载入口而不是在磁盘里找脚本：磁盘里可能是加密体，内存里交给引擎的通常已经是可执行字节码。</div></aside>
 <h2 id="sec-8">GC03.8 本章自测</h2>
 <ul>
-<li>xLua、tolua、slua 分别是什么？</li>
-<li>Lua 脚本常见的三种存在形式是什么？</li>
-<li>hook luaL_loadbuffer 能拿到哪两个关键参数？</li>
-<li>如何判断脚本是标准字节码还是魔改字节码？</li>
-<li>为什么优先在加载入口 dump 而不是在磁盘找脚本？</li>
+<li>手游里 Lua 脚本常见的存储和加载形式有哪些？</li>
+<li>为什么 Lua 版本匹配对 dump 和反编译很重要？</li>
+<li>找到 Lua 脚本加载点有哪些方法？为什么 <code>luaL_loadbuffer</code> 很关键？</li>
+<li>Lua 字节码被魔改时应该分析哪段逻辑？</li>
+<li>C API Hook 与 Lua 层 Hook 各有什么优缺点？</li>
+<li>Lua Hook 导致崩溃的常见原因有哪些？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>Lua 游戏逆向的顺序是：先认引擎与版本，再钩加载函数抓脚本，标准字节码直接反编译，魔改或加密再回到解释器分析。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>Lua 逆向的主线是「定位 Lua 版本与加载入口 → dump 明文/字节码 → 按版本反编译 → 通过 C API 或 Lua 层包装 Hook 关键函数」。优先在加载函数处截获真实字节码，并保持 Hook 轻量、可回退。</div></aside>
 </article>
 <div class="pager"><a href="gc02-dump.html"><span class="dir">上一讲</span>GC02 Il2CppDumper 与 Frida 动态 dump</a><a href="gc04-unity-protect.html" style="text-align:right"><span class="dir">下一讲</span>GC04 Unity 加固、热更 DLL 与反作弊</a></div>
 </main>

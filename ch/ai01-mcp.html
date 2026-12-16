@@ -223,43 +223,80 @@
 <div class="ch-head"><span class="ch-no">AI01</span><h1>AI 辅助逆向工作流与 MCP 工具链</h1><p class="ch-en">让模型能读反汇编、跑脚本、查引用，而不是只陪聊</p></div>
 <p class="lead">LLM 很擅长解释代码、总结函数、生成脚本草稿，但把整段反汇编贴进对话框既低效又容易丢上下文。MCP（Model Context Protocol）让模型按需调用反汇编器、调试器与分析脚本的工具接口，形成可验证的工作流。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>把逆向过程拆开：定位、阅读、假设、验证。模型擅长“阅读与假设”，工具负责“取数与验证”。MCP 的作用就是把这两边接起来，让模型不必靠猜也能拿到函数、交叉引用和运行结果。</p>
+<p>普通聊天式用 AI，像把整本账本拍成照片发给会计，他看一半忘了前面；MCP 则像给会计配了电脑和查询工具：他可以按需查「这个函数谁调用」「这段字节是什么」，拿到的数据是准确的，还能让你复核他的每一步。</p>
+<p>LLM 负责「理解与提出假设」，工具负责「提供事实与执行实验」，你负责「验证结论」。三者分工清楚，才不会被一本正经的胡说带偏。</p>
 </div></aside>
+
 <h2 id="sec-1">AI01.1 为什么需要 MCP</h2>
-<div class="tbl"><table>
-<thead><tr><th>方式</th><th>过程</th><th>问题</th></tr></thead><tbody>
-<tr><td>纯聊天</td><td>人工复制反汇编/伪代码给模型</td><td>上下文有限、容易遗漏、无法查证</td></tr>
-<tr><td>让模型写脚本</td><td>模型生成 IDA/Frida 脚本，人再跑</td><td>API 细节易错，来回多</td></tr>
-<tr><td>MCP 工具调用</td><td>模型直接调工具读函数、查引用、跑脚本</td><td>可控、可追溯、能多步推理</td></tr>
-</tbody></table></div>
-<p>MCP 本身只是协议：定义 tools / resources / prompts，模型侧作为客户端调用，分析工具侧作为服务端提供能力。对逆向有用的 MCP 工具通常围绕反汇编器、调试器、模拟器与文件系统。</p>
+<ul>
+<li><strong>上下文有限</strong>：大型二进制反编译文本很长，全贴进去既贵又容易超限；</li>
+<li><strong>事实性差</strong>：模型靠记忆猜函数名/地址，容易幻觉；工具返回真实反汇编更可靠；</li>
+<li><strong>可执行</strong>：模型能通过工具运行查询、生成脚本并读取结果，形成闭环；</li>
+<li><strong>可审计</strong>：每次工具调用有输入输出记录，方便复现与检查。</li>
+</ul>
+<p>MCP 是连接模型与外部工具的协议：工具提供方声明名称、参数 schema 与能力，模型按需调用。对逆向来说，就是把 IDA/Ghidra 脚本、Frida、adb、符号查询包装成工具。</p>
+
 <h2 id="sec-2">AI01.2 常见逆向相关 MCP 工具</h2>
 <div class="tbl"><table>
-<thead><tr><th>工具类型</th><th>能做什么</th><th>典型用途</th></tr></thead><tbody>
-<tr><td>IDA Pro MCP</td><td>读函数伪代码、反汇编、交叉引用、重命名、注释</td><td>静态分析与批量标注</td></tr>
-<tr><td>Ghidra MCP / Binary Ninja MCP</td><td>类似的反编译与查询能力</td><td>开源/替代方案</td></tr>
-<tr><td>Frida MCP</td><td>列模块、hook、读内存、执行脚本</td><td>动态验证与调用跟踪</td></tr>
-<tr><td>adb / 设备 MCP</td><td>安装、启动、logcat、截屏、shell</td><td>把设备操作交给模型编排</td></tr>
-<tr><td>文件/知识库 MCP</td><td>读文档、查历史记录、搜索本地笔记</td><td>复用团队经验</td></tr>
+<thead><tr><th>工具类别</th><th>可提供的能力</th><th>典型用法</th></tr></thead><tbody>
+<tr><td>反汇编器插件</td><td>查询函数、反编译、交叉引用、重命名、注释</td><td>让模型按地址/名称拉取信息，不贴整个数据库</td></tr>
+<tr><td>调试/动态工具</td><td>Frida 脚本、断点、内存读写、模块列表</td><td>执行小实验验证假设，读取返回值</td></tr>
+<tr><td>文件/样本工具</td><td>解包、哈希、strings、类型识别</td><td>批量预处理与证据收集</td></tr>
+<tr><td>知识/搜索工具</td><td>文档检索、威胁情报、漏洞库</td><td>补充背景，但需注明来源与可信度</td></tr>
 </tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>MCP 工具应该给模型“最小必要权限”。默认只读；写内存、patch、重命名等写操作要有明确确认或日志。</div></aside>
+<p>工具不在多，关键在权限最小化：只读优先，写操作（修改文件、patch、执行命令）要明确授权并记录。</p>
+
 <h2 id="sec-3">AI01.3 部署与安全边界</h2>
-<p>部署 MCP 时考虑三件事：</p>
 <ol>
-<li>**本地优先**：能在本机跑的工具就不要暴露到公网；模型如果是云端，注意会不会把敏感反汇编发出去。</li>
-<li>**权限收敛**：只开放需要的工具与目录，禁止任意命令执行；对写操作做人工确认或审计。</li>
-<li>**可追溯**：记录每次工具调用与结果，方便复盘“模型是基于什么得出结论的”。</li>
+<li><strong>隔离环境</strong>：分析样本的机器/容器与日常工作环境隔离，使用测试设备；</li>
+<li><strong>权限控制</strong>：工具只暴露必要目录与命令，避免任意 shell 执行；</li>
+<li><strong>敏感数据</strong>：不要把用户隐私、账号令牌、未公开漏洞细节发送到第三方模型；</li>
+<li><strong>网络限制</strong>：样本可能恶意外联，分析环境断网或走受控代理；</li>
+<li><strong>审计日志</strong>：记录每次工具调用与模型输出，便于复盘；</li>
+<li><strong>合规</strong>：只分析授权样本，遵守软件许可与法律要求。</li>
 </ol>
-<p>对于保密样本，尽量使用本地模型 + 本地 MCP；对外部模型只发送脱敏后的片段或摘要。</p>
+
 <h2 id="sec-4">AI01.4 工作流设计：观察—假设—实验—结论</h2>
-<p>一个可靠的 AI 辅助逆向循环：</p>
+<p>可靠的人机协作循环：</p>
 <ol>
-<li>**观察**：让模型通过 MCP 读目标函数、字符串、交叉引用、调用图。</li>
-<li>**假设**：模型提出“这是签名函数/这是 OLLVM 平坦化/这是 VMP handler”等假设。</li>
-<li>**实验**：模型生成验证脚本（Frida/Unicorn/IDA），人或工具执行。</li>
-<li>**判定**：用实验结果证伪或确认假设，记录证据。</li>
-<li>**结论**：把确认结果写回注释、报告与知识库。</li>
+<li><strong>观察</strong>：工具提供事实（函数列表、反汇编片段、trace、请求数据）；</li>
+<li><strong>假设</strong>：模型提出解释或下一步猜想，并明确「为什么这样猜」；</li>
+<li><strong>实验</strong>：生成可执行脚本或查询，由工具运行得到新事实；</li>
+<li><strong>结论</strong>：只接受被实验支持的部分，记录置信度与反例。</li>
 </ol>
+<p>要求模型在每一步输出「假设—验证方式—预期结果」，可以显著降低盲目自信。遇到失败，让模型分析失败日志并提出下一个最小实验，而不是直接重写整个方案。</p>
+
+<h2 id="sec-5">AI01.5 提示词与上下文管理</h2>
+<ul>
+<li>提供明确目标与限制：样本类型、架构、工具能力、不可触碰的边界；</li>
+<li>按需拉取上下文：让模型先调用「函数概览」「字符串搜索」等工具，再决定读哪些内容；</li>
+<li>要求引用证据：每个结论带上函数地址/工具返回片段；</li>
+<li>长任务做摘要：把已确认事实写入笔记文件，避免对话变长后丢失；</li>
+<li>让模型输出可执行脚本而非仅自然语言，方便你复核与运行。</li>
+</ul>
+
+<h2 id="sec-6">AI01.6 风险与验证</h2>
+<div class="tbl"><table>
+<thead><tr><th>风险</th><th>表现</th><th>缓解</th></tr></thead><tbody>
+<tr><td>幻觉</td><td>编造函数名、地址、参数</td><td>所有地址/数值必须由工具确认</td></tr>
+<tr><td>过度修改</td><td>自动执行危险命令或 patch</td><td>只读工具优先，写操作人工确认</td></tr>
+<tr><td>上下文污染</td><td>错误结论被后续推理沿用</td><td>维护事实清单，定期复核</td></tr>
+<tr><td>数据泄露</td><td>敏感样本/日志上传云端</td><td>脱敏、本地模型或授权服务</td></tr>
+<tr><td>工具误用</td><td>参数错误导致崩溃</td><td>schema 校验、超时与回滚</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-7">AI01.7 一个最小示例流程</h2>
+<div class="code">
+<div class="code-title">示例任务：确认某个校验函数做了什么</div>
+<pre><code>1. 用户给目标：分析 so 中 sub_1234 的输入输出
+2. 模型调用工具：get_decompile(0x1234) / get_xrefs(0x1234)
+3. 模型列出假设：可能是长度校验或哈希
+4. 生成 Frida 小脚本记录调用参数；人工确认后运行
+5. 工具返回真实参数与返回值；模型对照 trace 修正假设
+6. 输出结论 + 证据 + 未确认项，写入报告</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>关键不是让 AI「一次答对」，而是让整个流程可检查、可中断、可复现。工具返回的证据永远高于模型的记忆。</p>
 <figure class="flow" data-key="ai01_loop">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -280,35 +317,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">将样本与验证用例加入回归库</span></div>
   </div>
 </figure>
-<h2 id="sec-5">AI01.5 提示词与上下文管理</h2>
-<p>不要给模型喂几万行反汇编。把上下文分层：</p>
-<ul>
-<li><strong>任务层</strong>：目标是什么（找签名算法/理解检测逻辑/还原 handler 语义），输出格式是什么。</li>
-<li><strong>背景层</strong>：样本类型（ARM64 so、DEX、加壳状态）、已知结论、约束（不能修改目标/需要保留证据）。</li>
-<li><strong>局部层</strong>：当前函数伪代码、少量反汇编、字符串与调用关系（由 MCP 按需取）。</li>
-<li><strong>验证层</strong>：可执行的验证工具与命令。</li>
-</ul>
-<p>对输出要求结构化（JSON 或固定 Markdown 模板），方便后续自动处理与比对。</p>
-<h2 id="sec-6">AI01.6 风险与验证</h2>
-<p>LLM 会编造 API、误读指令语义、把相似函数当同一个。所有输出都要过验证：脚本能跑、结果能复现、结论有证据。不要把模型输出的伪代码直接当最终结论，也不要在没有验证的样本上批量执行模型生成的 patch。</p>
-<h2 id="sec-7">AI01.7 一个最小示例流程</h2>
-<p>任务：理解一个未知 so 的导出函数。</p>
-<ol>
-<li>用 IDA MCP 查询目标地址所在的函数、反汇编与伪代码。</li>
-<li>让模型总结函数用途、参数与返回值假设。</li>
-<li>模型提出验证方案：用 Frida hook 该函数打印入参与返回值。</li>
-<li>执行后对比输入输出，确认模型假设。</li>
-<li>模型给出结构化结论并写入 IDB 注释。</li>
-</ol>
 <h2 id="sec-8">AI01.8 本章自测</h2>
 <ul>
-<li>MCP 相比“复制反汇编给模型”解决了什么问题？</li>
-<li>逆向中常见的 MCP 工具类型有哪些？</li>
-<li>部署 MCP 的安全边界有哪三点？</li>
-<li>AI 辅助逆向的闭环五步是什么？</li>
-<li>如何管理给模型的上下文？</li>
+<li>为什么逆向分析中需要 MCP，而不是把反汇编贴给模型？</li>
+<li>逆向相关 MCP 工具通常分为哪些类别？</li>
+<li>部署 AI 辅助分析环境时有哪些安全边界？</li>
+<li>「观察—假设—实验—结论」循环如何减少幻觉？</li>
+<li>上下文管理有哪些实用做法？</li>
+<li>AI 辅助分析最大的风险有哪些，如何缓解？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>MCP 让模型从“猜代码”变成“查证据”。把工具调用限制在只读和可审计范围内，再用实验验证每个假设，AI 才能真正提高逆向效率。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>MCP 把模型与反汇编器、Frida、文件工具连接起来，让模型按需查事实而不是凭空猜。可靠工作流是「观察—假设—实验—结论」，要求证据可追溯、工具最小权限、环境隔离，并保留人工验证环节。</div></aside>
 </article>
 <div class="pager"><a href="gc05-crossplat.html"><span class="dir">上一讲</span>GC05 Flutter、React Native 与 WebView 跨平台逆向</a><a href="ai02-llm-static.html" style="text-align:right"><span class="dir">下一讲</span>AI02 LLM 辅助静态分析与去混淆</a></div>
 </main>

@@ -223,51 +223,70 @@
 <div class="ch-head"><span class="ch-no">GC05</span><h1>Flutter、React Native 与 WebView 跨平台逆向</h1><p class="ch-en">当业务不在 Java 也不在 native 常规位置</p></div>
 <p class="lead">跨平台框架把业务代码放进了各自的运行时：Flutter 用 Dart AOT 的 libapp.so，React Native 用 JS bundle（可能 Hermes 字节码），WebView 用 H5 与 JS Bridge。分析方法与原生 App 完全不同。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>jadx 看到一个很薄的 MainActivity，但 App 明明很复杂——大概率是跨平台框架。识别框架比盲目反编译重要：Flutter 看 Libapp、RN 看 bundle、WebView 看前端资源与 bridge 接口。</p>
+<p>传统安卓应用像「住在安卓这栋楼里的住户」，Flutter 像自己搭积木盖了个小房子住进来，React Native 像带着翻译官（JS 引擎）在楼里办公，WebView 更直接——把网页塞进窗口里。</p>
+<p>找逻辑之前先确定「它属于哪套体系」，再换对应工具。拿 jadx 翻 Flutter 的 APK，只能看到壳和启动器，相当于查错了户口本。</p>
 </div></aside>
+
 <h2 id="sec-1">GC05.1 跨平台框架速查</h2>
 <div class="tbl"><table>
-<thead><tr><th>框架</th><th>核心文件</th><th>逻辑所在</th><th>入口线索</th></tr></thead><tbody>
-<tr><td>Flutter</td><td>libflutter.so、libapp.so</td><td>Dart AOT 快照</td><td>flutter_assets、Dart 字符串</td></tr>
-<tr><td>React Native</td><td>libhermes.so、index.android.bundle</td><td>JS / Hermes 字节码</td><td>assets/index.android.bundle</td></tr>
-<tr><td>WebView/H5</td><td>assets 里的 html/js</td><td>JavaScript + bridge</td><td>WebView.loadUrl、addJavascriptInterface</td></tr>
-<tr><td>小程序容器</td><td>自定义格式包</td><td>JS/自研 DSL</td><td>容器 sdk 与资源包</td></tr>
+<thead><tr><th>框架</th><th>代码位置</th><th>识别特征</th><th>分析入口</th></tr></thead><tbody>
+<tr><td>Flutter</td><td><code>libflutter.so</code> + <code>libapp.so</code></td><td><code>lib/arm64-v8a/libapp.so</code>、Flutter 资源</td><td>Dart 快照符号恢复、blutter 类工具</td></tr>
+<tr><td>React Native</td><td><code>index.android.bundle</code>（JS 或 Hermes 字节码）</td><td>assets 中 bundle、libhermes.so、libreactnativejni</td><td>读 bundle / Hermes 反编译 / JS Hook</td></tr>
+<tr><td>WebView/H5</td><td>assets、网络加载的 HTML/JS</td><td>WebView、<code>loadUrl</code>、JS Bridge</td><td>抓包/资源提取、Hook WebView 与 Bridge</td></tr>
+<tr><td>小程序/快应用</td><td>包内 app-service.js、页面配置</td><td>特定目录与配置文件</td><td>解包资源 + JS 分析</td></tr>
+<tr><td>Unity/IL2CPP</td><td><code>libil2cpp.so</code> + metadata</td><td>见 GC01</td><td>Il2CppDumper / 动态桥接</td></tr>
 </tbody></table></div>
+<p>先用解包和 so 列表识别框架，再看业务在资源里，还是编码进了二进制。</p>
+
 <h2 id="sec-2">GC05.2 Flutter 结构补充</h2>
-<p>Flutter Release 包核心是 <code>libflutter.so</code>（引擎）与 <code>libapp.so</code>（Dart 业务 AOT 代码），资源在 <code>assets/flutter_assets</code>。Debug 包还会有 <code>kernel_blob.bin</code>，可以直接解析 Dart 内核快照，难度比 Release 低很多。</p>
-<p>工具：blutter（静态分析 libapp.so 输出类/函数/字符串）、reFlutter（通过 patch 引擎辅助分析）、uprobe 或 Frida 按偏移挂钩 Dart 函数。详细流程见 T06。</p>
-<p>抓包注意：Flutter 网络栈不走 Java OkHttp，Java 层证书 hook 可能无效；需要处理 Dart 层证书校验或在网卡层抓包。</p>
-<h2 id="sec-3">GC05.3 React Native 与 Hermes</h2>
-<p>RN 把 JS 代码打进 <code>assets/index.android.bundle</code>。新版默认使用 Hermes 引擎，bundle 编译成 Hermes 字节码（文件头有 magic，常见 <code>c6 1f bc 03 c1 03 19 1f</code> 一类）。</p>
-<ol>
-<li>解压 APK，确认 bundle 是明文 JS 还是 Hermes 字节码。</li>
-<li>明文 JS 可直接读，搜索接口、加密、Storage 逻辑，必要时用 prettier 格式化。</li>
-<li>Hermes 字节码用 hbctool 等工具反汇编/反编译，或运行时 hook Hermes 解释器与 JS 函数。</li>
-<li>React Native 的 bridge 调用可以通过 hook <code>JavaModule</code> 或 JS 侧 `NativeModules` 观察。</li>
-</ol>
-<h2 id="sec-4">GC05.4 WebView 与 JS Bridge</h2>
-<p>WebView 页面加载 <code>file:///android_asset/</code> 或远端 URL。逆向关注点：</p>
+<p>Flutter 应用包含：</p>
 <ul>
-<li><strong>前端资源</strong>：assets 里的 html/js/css，看接口与加密逻辑。</li>
-<li><strong>JS Bridge</strong>：<code>addJavascriptInterface</code> 注入的对象与方法，是网页调用 native 能力的入口；hook 这些方法可观察参数与返回。</li>
-<li><strong>WebView 配置</strong>：<code>setJavaScriptEnabled</code>、<code>setAllowFileAccess</code>、<code>addJavascriptInterface</code>、<code>setWebContentsDebuggingEnabled</code>（如果开了可以 chrome://inspect 直接调试）。</li>
-<li><strong>JS 加密与混淆</strong>：常见 webpack 打包、字符串数组混淆、eval；可以格式化后用浏览器 DevTools 断点或 hook 关键函数。</li>
+<li><strong>引擎</strong>：<code>libflutter.so</code>，负责 Dart 运行时、渲染（Skia/Impeller）、平台通道；</li>
+<li><strong>业务快照</strong>：<code>libapp.so</code>，Dart AOT 编译后的代码与数据；</li>
+<li><strong>资源</strong>：<code>flutter_assets</code> 下的图片、字体、配置、Dart 字符串常量等；</li>
+<li><strong>Platform Channel</strong>：通过 MethodChannel/EventChannel 与 Android 原生代码交换数据。</li>
 </ul>
-<div class="code">
-<div class="code-title">hook WebView addJavascriptInterface 看桥接对象（示意）</div>
-<pre><code>Java.perform(function () {
-  var WebView = Java.use(&quot;android.webkit.WebView&quot;);
-  WebView.addJavascriptInterface.implementation = function (obj, name) {
-    console.log(&quot;[JSBridge] name=&quot; + name + &quot; class=&quot; + obj.getClass().getName());
-    return this.addJavascriptInterface(obj, name);
-  };
-});</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
+<p>分析方式：字符串和配置可以直接从 <code>flutter_assets</code> 与 so 中提取；Dart 逻辑需要适配 Dart 版本的快照解析/符号恢复工具，或者从 Platform Channel 的调用点切入，Hook 原生侧 Channel 处理函数记录参数。注意不同 Flutter 版本快照格式变化大，工具必须匹配版本。</p>
+
+<h2 id="sec-3">GC05.3 React Native 与 Hermes</h2>
+<ul>
+<li><strong>JS bundle</strong>：如果 bundles 是明文 JS，可以直接格式化、搜索关键词，结合 Metro 打包结构还原模块；</li>
+<li><strong>Hermes</strong>：字节码 <code>.hbc</code> 魔数可见，需要用匹配版本的 Hermes 反编译工具或分析字节码结构；</li>
+<li><strong>运行时 Hook</strong>：Hook <code>callFunction</code>/JNI 桥接函数，或利用 JS 引擎调试接口；在授权测试环境中也可通过修改 bundle 注入日志（注意签名校验）；</li>
+<li><strong>原生模块</strong>：加解密、签名常由 Android 原生模块完成，需要回到 Java/Native 层分析。</li>
+</ul>
+<p>Hermes 反编译不一定得到完美 JS，但足以看清业务字符串、接口路径与关键函数；复杂逻辑仍需结合动态调试。</p>
+
+<h2 id="sec-4">GC05.4 WebView 与 JS Bridge</h2>
+<p>混合应用常见做法是 H5 页面加原生 JS Bridge（<code>addJavascriptInterface</code>、<code>evaluateJavascript</code>、WebMessage）。分析：</p>
+<ol>
+<li>抓包/解包获取 H5 页面与 JS 文件，格式化和搜索接口、加密函数；</li>
+<li>静态看 Android 代码中注册了哪些 Bridge 对象、暴露了哪些方法；</li>
+<li>Hook WebView 的 <code>loadUrl</code>/<code>evaluateJavascript</code>/<code>addJavascriptInterface</code>，记录加载地址与调用参数；</li>
+<li>若页面加密或动态下发，可在 WebView 调试（chromium remote debugging）中查看网络与 JS 执行，但需应用 debuggable 或可调试 WebView。</li>
+</ol>
+<p>WebView 调试接口的开放本身是风险，评估安全时可以检查生产包是否误开启。</p>
+
 <h2 id="sec-5">GC05.5 小程序与快应用</h2>
-<p>国内还有小程序容器（微信/支付宝小程序、快应用、自研小程序）。它们通常是自定义包格式 + JS 引擎 + 组件渲染框架。逆向重点是容器 SDK 的包加载、运行时 JS 与 API 桥接。</p>
-<p>常见入口：容器 SDK 的类名前缀、<code>.wxapkg</code> 类似的小程序包格式、JS 引擎（V8/JSC）的加载与调试开关。</p>
+<p>小程序/快应用容器一般把页面、JS 逻辑、配置打包成特定格式。分析步骤：找到运行时容器与资源包、按容器格式解包、读取 <code>app-service.js</code>/配置、关注容器提供的原生能力与网络接口签名。不同平台/宿主版本差异大，优先确认容器版本与包格式；对涉及用户数据的接口分析要遵守隐私与授权边界。</p>
+
 <h2 id="sec-6">GC05.6 选择分析路径</h2>
+<ol>
+<li><strong>先识别框架</strong>：看 lib、assets、入口 Activity；</li>
+<li><strong>定位业务数据在哪</strong>：资源明文/加密/二进制快照；</li>
+<li><strong>优先从接口与交互切入</strong>：抓包看请求，再回溯参数生成位置；</li>
+<li><strong>选择最小成本工具</strong>：能读 bundle 就不硬逆引擎；需要动态时 Hook 高层 API 而非底层；</li>
+<li><strong>验证</strong>：用同样输入对比输出，记录版本与环境。</li>
+</ol>
+
+<h2 id="sec-7">GC05.7 通用建议</h2>
+<ul>
+<li>工具版本与引擎版本强相关，先收集版本号再找工具；</li>
+<li>跨平台应用的加密/签名常在原生模块，别忽略 Java/Native 层；</li>
+<li>动态分析时注意环境检测与完整性校验，尽量在授权测试包中进行；</li>
+<li>不要把跨平台框架当成绝对安全：资源与字符串常量往往泄露大量信息；</li>
+<li>分析结果要注明框架版本、引擎版本与所用方法，便于复现。</li>
+</ul>
 <figure class="flow" data-key="gc05_choose">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -288,19 +307,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">整理分析记录与协议文档</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>跨平台框架不是绝对安全，也不是不可分析：它的难度在于工具链更新快、版本敏感。固定样本版本，记录所用工具版本，避免“工具对了但版本不对”的假失败。</div></aside>
-<h2 id="sec-7">GC05.7 通用建议</h2>
-<p>把跨平台逆向拆成两步：先恢复“结构”（类、函数、字符串、资源），再做“逻辑”（hook、协议、算法）。不要在第一步没做完时就去猜网络字段，否则会浪费大量时间。</p>
-<p>如果框架被加固（如 Flutter 的 libapp.so 被壳或加密），先处理安装包壳，再回到框架分析；两层分开排查。</p>
 <h2 id="sec-8">GC05.8 本章自测</h2>
 <ul>
-<li>Flutter、React Native、WebView 的逻辑分别放在哪里？</li>
-<li>React Native 的 Hermes 字节码怎么判断与处理？</li>
-<li>WebView 逆向关注哪些配置与 bridge？</li>
-<li>跨平台 App 的抓包为什么可能看不到请求？</li>
-<li>遇到跨平台 App，如何快速决定分析路径？</li>
+<li>Flutter、React Native、WebView 的代码分别放在哪里？</li>
+<li>如何快速识别一个 APK 使用的是什么跨平台框架？</li>
+<li>Flutter 的 Platform Channel 在分析中有什么价值？</li>
+<li>Hermes 字节码分析需要注意什么？</li>
+<li>WebView 分析通常从哪些入口入手？</li>
+<li>为什么跨平台应用的复杂逻辑仍常需要回到原生层？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>跨平台逆向的第一步是识别框架与载体文件。工具选对、版本对齐，再谈恢复符号与协议；不要把框架差异误认为加固。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>跨平台逆向先识别框架与代码载体：Flutter 看 libapp.so 与 flutter_assets，RN 看 bundle/Hermes，WebView 抓页面与 Bridge。工具需匹配引擎版本，复杂加密/签名通常回到原生层；分析要限定授权范围并做好版本记录。</div></aside>
 </article>
 <div class="pager"><a href="gc04-unity-protect.html"><span class="dir">上一讲</span>GC04 Unity 加固、热更 DLL 与反作弊</a><a href="ai01-mcp.html" style="text-align:right"><span class="dir">下一讲</span>AI01 AI 辅助逆向工作流与 MCP 工具链</a></div>
 </main>

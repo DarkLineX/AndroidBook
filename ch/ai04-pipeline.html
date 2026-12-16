@@ -223,54 +223,72 @@
 <div class="ch-head"><span class="ch-no">AI04</span><h1>自动采集、分析与验证流水线</h1><p class="ch-en">把个人经验变成可重复的工程流程</p></div>
 <p class="lead">当分析样本多、版本更新快时，靠手工一次一次做不现实。把设备操作、hook 采集、反汇编查询、模型分析、结果验证串成流水线，才能让逆向知识沉淀为团队资产。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>一个人的逆向经验往往散落在笔记和脚本里。好的流水线会把数据采集、分析结论和验证用例都结构化保存，下一个人或下一次版本升级可以直接复用。</p>
+<p>单次分析像手工作坊：老师傅凭经验拆一台机器；流水线像工厂：每台机器都走同一套工位（采集、标注、验证、归档），换型号只改几个参数。好处是快、可比较、出错能追溯到哪一站。</p>
+<p>但流水线不是把手工步骤粗暴脚本化：每站都要定义输入输出、失败处理和置信度，否则只是把错误批量放大。</p>
 </div></aside>
+
 <h2 id="sec-1">AI04.1 流水线的五个环节</h2>
-<div class="tbl"><table>
-<thead><tr><th>环节</th><th>输入</th><th>输出</th><th>失败处理</th></tr></thead><tbody>
-<tr><td>采集</td><td>APK/设备/版本</td><td>反汇编、字符串、动态 trace、抓包</td><td>重试/标记失败原因</td></tr>
-<tr><td>分析</td><td>结构化证据</td><td>函数摘要、结构识别、候选算法</td><td>置信度不足转人工</td></tr>
-<tr><td>验证</td><td>假设与脚本</td><td>通过/失败的实验结果</td><td>记录失败并回补证据</td></tr>
-<tr><td>知识沉淀</td><td>验证后的结论</td><td>注释、报告、语义表、回归样本</td><td>版本化保存</td></tr>
-<tr><td>分发</td><td>报告与工具</td><td>团队知识库、可复跑脚本</td><td>权限与脱敏</td></tr>
-</tbody></table></div>
+<ol>
+<li><strong>输入与预处理</strong>：收集样本、哈希、去重、解包、识别框架/加固类型；</li>
+<li><strong>静态采集</strong>：符号、字符串、函数/类结构、调用图、权限与配置；</li>
+<li><strong>动态采集</strong>：在隔离设备/沙箱运行，抓日志、hook 参数、网络请求、内存痕迹；</li>
+<li><strong>分析与标注</strong>：规则/模型生成摘要、候选语义、风险标签与置信度；</li>
+<li><strong>验证与归档</strong>：用真机/差分/回归验证关键结论，写入结果库与报告。</li>
+</ol>
+<p>每步输出结构化数据（JSON/数据库），不要只留一段自然语言聊天记录。</p>
+
 <h2 id="sec-2">AI04.2 把工具串起来</h2>
-<p>工具层可以按任务组合：</p>
-<ul>
-<li><strong>静态</strong>：jadx、apktool、IDA/Ghidra MCP、Il2CppDumper、blutter。</li>
-<li><strong>动态</strong>：Frida、objection、unidbg、tcpdump、frida-dexdump。</li>
-<li><strong>设备</strong>：adb、emulator、scrcpy、自动化点击。</li>
-<li><strong>模型</strong>：本地或云端 LLM、MCP 客户端、提示模板库。</li>
-<li><strong>存储</strong>：SQLite/JSON 存样本与结论，Git 存脚本和报告。</li>
-</ul>
-<p>每个工具输出统一格式（如 JSON），上下游用键（样本哈希、函数 RVA、case_id）关联，避免数据成了孤岛。</p>
+<div class="tbl"><table>
+<thead><tr><th>环节</th><th>工具示例</th><th>输出字段</th></tr></thead><tbody>
+<tr><td>样本预处理</td><td>apktool/jadx/androguard/文件识别</td><td>hash、包名、版本、dex/so 列表</td></tr>
+<tr><td>静态分析</td><td>Ghidra/IDA 脚本、ripgrep、字符串提取</td><td>函数列表、反编译片段、xref、字符串</td></tr>
+<tr><td>动态分析</td><td>adb/Frida/模拟器/抓包代理</td><td>调用日志、参数、网络请求、环境信息</td></tr>
+<tr><td>模型分析</td><td>MCP/本地/云端 LLM</td><td>摘要、命名建议、假设、置信度</td></tr>
+<tr><td>验证</td><td>差分脚本、回归用例、人工复核</td><td>通过/失败、失败样例、证据</td></tr>
+</tbody></table></div>
+<p>工具之间用明确接口连接：每个环节只读上一步产物，不随意修改原始样本；写操作（patch、重打包）放在隔离副本中并记录版本。</p>
+
 <h2 id="sec-3">AI04.3 结果数据库与置信度</h2>
-<p>模型和脚本都会犯错，所以每条结论都要带证据与置信度：</p>
-<div class="code">
-<div class="code-title">分析结果记录示例（JSON）</div>
-<pre><code>{
-  &quot;sample&quot;: &quot;sha256:...&quot;,
-  &quot;function&quot;: &quot;0x1a2b3c&quot;,
-  &quot;conclusion&quot;: &quot;HMAC-SHA256 签名函数&quot;,
-  &quot;confidence&quot;: &quot;high&quot;,
-  &quot;evidence&quot;: [&quot;trace case-001 输出一致&quot;, &quot;字符串含 HMAC 常量&quot;],
-  &quot;source&quot;: &quot;llm+manual&quot;,
-  &quot;verified_at&quot;: &quot;2026-12-16&quot;
-}</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<p>置信度低的结论进入待验证队列，不直接写进最终报告。</p>
+<ul>
+<li>每条结论包含：样本 ID、生成时间、方法/工具版本、证据引用、置信度（如 confirmed/ probable/ hypothesis）；</li>
+<li>区分「机器产出」与「人工确认」，不要把模型假设写成事实；</li>
+<li>支持按函数地址、类名、字符串、样本版本检索；</li>
+<li>记录反例与失败原因，避免后来者重复踩坑；</li>
+<li>敏感数据脱敏或限定访问权限。</li>
+</ul>
+<p>结果库的目标是让下一次分析新版本时，可以先看旧版本的已确认结论，再做差异验证。</p>
+
 <h2 id="sec-4">AI04.4 回归与版本管理</h2>
-<p>样本升级（so 版本变、App 版本变）时，流水线先跑历史回归集，看哪些结论失效。把回归失败当作信号，而不是麻烦。</p>
-<p>工具版本（Frida、ida、unidbg、模型版本）也要记录；有时候结论变化不是目标变了，而是工具的行为变了。</p>
+<ol>
+<li>每类样本保留一组基准用例（输入、预期输出/行为）；</li>
+<li>样本或工具/脚本升级后，自动重跑基准，比较差异；</li>
+<li>模型更换/提示词修改后，对同一批任务做抽检与对比；</li>
+<li>把流水线配置（模型版本、提示模板、工具版本）纳入版本管理；</li>
+<li>失败时保留现场日志与中间产物，便于定位是哪一站的锅。</li>
+</ol>
+<p>没有回归的流水线，只会稳定地产生无法信任的结论。</p>
+
 <h2 id="sec-5">AI04.5 团队协作与知识库</h2>
-<p>把协议文档、函数注释、语义表、失败案例与避坑指南沉淀成可搜索的知识库。新人上手时不用重头摸；遇到相似壳或算法时能直接复用验证过的流程。</p>
-<p>权限上分清“可外发”和“仅内部”的数据；客户样本、密钥、脱敏要求必须在流水线入口就检查。</p>
+<ul>
+<li>统一报告模板：目标、范围、环境、证据、结论、限制与风险；</li>
+<li>把常见模式、混淆特征、工具脚本沉淀为可复用组件；</li>
+<li>代码/脚本评审：自动化脚本也要审查权限、输入校验与副作用；</li>
+<li>知识库按主题索引（壳、混淆、协议、游戏、检测），并标注适用范围与更新时间；</li>
+<li>对外分享前做脱敏与合规审查。</li>
+</ul>
+
 <h2 id="sec-6">AI04.6 常见陷阱</h2>
-<p>流水线常见问题：只采集不验证导致错误结论堆积、缺少失败记录导致重复踩坑、模型输出没有版本化无法回溯、脱敏不彻底导致数据泄露、自动化过度依赖导致遇到变体就全挂。</p>
-<p>解决方式是“小步自动化”：先把一个稳定环节做成脚本，再逐步加下一步，每一步都要有验收。</p>
+<div class="tbl"><table>
+<thead><tr><th>陷阱</th><th>后果</th><th>避免方式</th></tr></thead><tbody>
+<tr><td>只追求自动化率</td><td>大量低质量结论</td><td>关键结论必须验证，低置信度转人工</td></tr>
+<tr><td>原始样本被脚本修改</td><td>无法复现</td><td>只读原始样本，操作副本</td></tr>
+<tr><td>模型输出未落盘</td><td>上下文丢失无法追溯</td><td>结构化保存每次调用与结果</td></tr>
+<tr><td>环境不隔离</td><td>样本影响真实环境或账号</td><td>专用设备/快照/断网沙箱</td></tr>
+<tr><td>忽略版本差异</td><td>旧结论套到新样本导致错误</td><td>记录样本/工具/模型版本并回归</td></tr>
+</tbody></table></div>
+
 <h2 id="sec-7">AI04.7 展望与建议</h2>
-<p>AI 与自动化会持续提升逆向的“阅读速度”与“批量处理能力”，但逆向的核心仍是理解系统机制与提出可验证的假设。建议把学习重点放在原理与验证方法上，把模型和脚本当作放大器，而不是替代品。</p>
+<p>AI 在逆向流水线中的价值，是把重复的阅读、整理与脚本编写加速，让分析师把时间花在验证、设计与判断上。建议从最小可用流水线开始：先自动采集与归档，再引入静态查询，最后才加模型分析与动态验证。每加一个自动环节，都配对应的人工复核点与回退方式。合规上，只处理授权样本、遵守数据安全法规，不把流水线用于批量破解或绕过他人安全控制。</p>
 <figure class="flow" data-key="ai04_pipeline">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -291,13 +309,14 @@
 </figure>
 <h2 id="sec-8">AI04.8 本章自测</h2>
 <ul>
-<li>自动化流水线的五个环节是什么？</li>
-<li>为什么每条结论都要带证据与置信度？</li>
-<li>版本升级时如何判断结论是否失效？</li>
-<li>团队知识库应该沉淀哪些内容？</li>
-<li>为什么建议“小步自动化”？</li>
+<li>自动分析流水线通常包含哪五个环节？</li>
+<li>工具串联时，各环节的输入输出应如何管理？</li>
+<li>结果数据库中为什么要记录置信度和证据？</li>
+<li>流水线回归要覆盖哪些变化因素？</li>
+<li>常见流水线陷阱有哪些，如何避免？</li>
+<li>引入 AI 分析时，为什么要从最小可用流程开始？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>流水线的价值在于让证据、结论与验证可追溯。先把一个环节自动化并验收，再逐步扩展；模型与脚本都服务于可验证的结论，而不是相反。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>把逆向工作做成「预处理—静态—动态—分析—验证」的结构化流水线：每步有明确输出与版本记录，模型输出带置信度与证据，关键结论必须回归验证。先自动化采集与归档，再逐步引入模型与动态验证，保持隔离与合规。</div></aside>
 </article>
 <div class="pager"><a href="ai03-ai-vmp.html"><span class="dir">上一讲</span>AI03 AI 还原 VMP 与签名算法：辅助而非替代</a><a href="ms01-malware.html" style="text-align:right"><span class="dir">下一讲</span>MS01 Android 恶意样本分析框架</a></div>
 </main>

@@ -223,50 +223,77 @@
 <div class="ch-head"><span class="ch-no">GC04</span><h1>Unity 加固、热更 DLL 与反作弊</h1><p class="ch-en">游戏厂商给 Unity 加的保护，以及怎么一层层拆</p></div>
 <p class="lead">Unity 游戏的保护通常叠三层：安装包加固（壳）、IL2CPP/metadata 保护、运行时反作弊。热更 DLL 与脚本还带来额外的攻击面。分析前先分层，别把壳的问题和 IL2CPP 的问题混在一起。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>一个加固的 Unity 游戏启动闪退，原因可能在壳、在 metadata 解密、在反调试，也可能在热更校验。正确的方法是先确认壳是否解开，再确认 metadata 是否明文，最后才做 IL2CPP 分析。</p>
+<p>Unity 加固像给房子装了三道门：小区大门（安装包壳）、入户防盗门（IL2CPP 元数据加密/混淆）、屋里保安（运行时反作弊）。你连小区门都没进，就别怪屋里家具（游戏逻辑）找不到。</p>
+<p>正确的拆法是先确认当前卡在哪一层：启动失败看壳，打开后找不到类看 metadata/IL2CPP，跑起来被踢看反作弊。一层层来，别一口气全拆。</p>
 </div></aside>
+
 <h2 id="sec-1">GC04.1 Unity 游戏常见的保护层</h2>
 <div class="tbl"><table>
-<thead><tr><th>层次</th><th>保护方式</th><th>表现</th></tr></thead><tbody>
-<tr><td>安装包层</td><td>整体加固（如商业壳）、SO 加固</td><td>dex 被加密、libil2cpp 被藏或被加壳</td></tr>
-<tr><td>元数据层</td><td>global-metadata.dat 加密/混淆</td><td>文件头不是 af 1b b1 fa，dump 工具失败</td></tr>
-<tr><td>代码层</td><td>IL2CPP 符号裁剪、方法内联、VMP 化</td><td>函数找不到或反编译困难</td></tr>
-<tr><td>热更新层</td><td>DLL/脚本加密、签名校验</td><td>Assembly-CSharp.dll 被加密，Lua 加密</td></tr>
-<tr><td>运行时层</td><td>反调试、反注入、完整性校验、服务器校验</td><td>挂 Frida 即退出，改数值无效</td></tr>
+<thead><tr><th>层</th><th>常见手段</th><th>典型表现</th></tr></thead><tbody>
+<tr><td>APK/壳</td><td>整体加密、壳 Application、反调试、完整性校验</td><td>静态打不开业务 dex/so，启动闪退</td></tr>
+<tr><td>IL2CPP 与 metadata</td><td>metadata 加密/魔改、符号裁剪、代码混淆、函数拆分</td><td><code>libil2cpp.so</code> 存在但 Dumper 失败或无符号</td></tr>
+<tr><td>资源/脚本</td><td>AssetBundle 加密、Lua/DLL 热更加密</td><td>配置读取失败、脚本是乱码</td></tr>
+<tr><td>运行时反作弊</td><td>环境检测、内存校验、 Hook 检测、服务端行为校验</td><td>注入后闪退、封号/踢下线</td></tr>
 </tbody></table></div>
+<p>游戏厂商常组合使用，并且版本更新快。先建立「当前看到的现象属于哪一层」的判断习惯。</p>
+
 <h2 id="sec-2">GC04.2 第一步：先处理安装包壳</h2>
-<p>先看 APK 是否加固：Manifest 的 Application 是否被替换、<code>libil2cpp.so</code> 是否直接可见、<code>classes.dex</code> 是否被抽取。如果是加固包，先用第十部的壳脱壳方法拿到内存中的 libil2cpp.so 与 metadata。</p>
-<p>注意：有些 Unity 加固只在启动时解密 libil2cpp，运行期文件被重映射为匿名可执行段，需要从内存 dump 并按 ELF 执行视图重建（见 D06）。</p>
-<h2 id="sec-3">GC04.3 Metadata 保护与还原</h2>
-<p>有些方案只加密 <code>global-metadata.dat</code>，运行时解密到内存再传给 IL2CPP。可以从两个地方拿明文：</p>
 <ol>
-<li>hook 文件读取函数（<code>open/read/mmap</code>）找到 metadata 的读取路径，确认它什么时候被解密、写到哪块内存。</li>
-<li>在 IL2CPP 初始化之前，搜索内存中的 <code>af 1b b1 fa</code> 魔数，dump 出完整 metadata。</li>
-<li>如果 metadata 被分块或头部被改，找到解密函数并直接调用它。</li>
-<li>拿到明文后重新确认版本号，再走 Il2CppDumper。</li>
+<li>按前文方法识别 APK 是否加固：壳 Application、小 dex、可疑 assets/so；</li>
+<li>若存在整体加密/抽取壳，先按壳章节完成脱壳或运行时采集，拿到业务 dex/so；</li>
+<li>确认壳没有在 native 层加密 <code>libil2cpp.so</code> 或 metadata；有些游戏只加密资源，so 可能仍是原始文件；</li>
+<li>在授权测试环境关闭不必要的 Hook，先让游戏正常启动到登录/主界面再分析。</li>
 </ol>
-<h2 id="sec-4">GC04.4 热更 DLL 与脚本</h2>
-<p>Mono 后端的游戏常把 <code>Assembly-CSharp.dll</code> 作为热更资源下发；IL2CPP 后端不能直接热更 C# 逻辑，于是大量游戏转向 HybridCLR、xLua 等方案。</p>
-<div class="tbl"><table>
-<thead><tr><th>方案</th><th>文件/入口</th><th>分析手段</th></tr></thead><tbody>
-<tr><td>Mono 热更 DLL</td><td>Assembly-CSharp.dll 或自定义 dll</td><td>dnSpy/ILSpy 反编译，找加载路径</td></tr>
-<tr><td>HybridCLR</td><td>补充元数据 + 热更 dll</td><td>看 HybridCLR 加载入口与元数据注册</td></tr>
-<tr><td>xLua / Lua</td><td>lua 脚本或字节码</td><td>hook luaL_loadbuffer 抓脚本（见 GC03）</td></tr>
-<tr><td>资源包</td><td>AssetBundle / 配置表</td><td>用 AssetStudio 解包，看脚本与配置</td></tr>
-</tbody></table></div>
-<p>热更 DLL 即使加密，也通常在加载前被解密成内存中的 PE 镜像，可以在加载函数处 dump 出来。</p>
-<h2 id="sec-5">GC04.5 运行时反作弊与检测</h2>
-<p>竞技类手游的反作弊通常比普通 App 更重：</p>
+<p>不要一边带着壳的检测一边调 IL2CPP 工具，变量太多。先把代码加载层解决，再处理数据层。</p>
+
+<h2 id="sec-3">GC04.3 Metadata 保护与还原</h2>
+<p>如果 <code>global-metadata.dat</code> 在磁盘上是加密的或被修改魔数，可以：</p>
 <ul>
-<li>**完整性校验**：启动与运行期校验 so/metadata/资源哈希，篡改即闪退或上报。</li>
-<li>**反调试/反注入**：ptrace、/proc/self/status、扫描 Frida/Xposed、检测内存断点与 Hook 跳转。</li>
-<li>**内存保护**：关键数值加密存储或双份校验（例如血量真实值在别处），改一个地址 UI 变但逻辑不变。</li>
-<li>**异常检测**：对关键函数做返回地址校验、调用栈检查，必要时触发异常进入保护逻辑。</li>
-<li>**服务器校验**：伤害、金币、冷却等核心数值由服务器计算，客户端修改无效。</li>
+<li><strong>静态分析加载逻辑</strong>：在 <code>libil2cpp.so</code> 的初始化或壳 so 里找读取 metadata 的调用，定位解密函数；</li>
+<li><strong>运行时 dump</strong>：在游戏初始化完成后从内存搜索/导出解密后的 metadata（通常有原始魔数或已知结构特征）；</li>
+<li><strong>版本适配</strong>：解密后的 metadata 仍需与 so 的 Unity 版本匹配，再交给 Il2CppDumper；</li>
+<li><strong>元数据混淆</strong>：类名/方法名被改名时，靠调用关系、字符串常量与运行时 API 反推；若方法 RVA 被隐藏，则用动态 il2cpp 桥接查地址。</li>
 </ul>
-<p>看到“改了数值但没用”时先判断是客户端内存保护，还是服务器权威。后者在客户端做任何修改都不会生效。</p>
+<p>判断是否成功，标准不是「解出文件」，而是能生成可读的 <code>dump.cs</code> 且关键类方法地址有意义。注意保护可能只加密部分元数据或采用分块校验。</p>
+
+<h2 id="sec-4">GC04.4 热更 DLL 与脚本</h2>
+<p>热更方案让游戏不更新 APK 也能改逻辑：</p>
+<ul>
+<li><strong>HybridCLR（原 huatuo）</strong>：在 IL2CPP 上解释执行热更 C# DLL，DLL 可能以加密资源下发；</li>
+<li><strong>Lua 热更</strong>：脚本通过 Lua 虚拟机执行（见 GC03）；</li>
+<li><strong>AssetBundle/Addressables</strong>：资源包含脚本/配置数据，可能有加密。</li>
+</ul>
+<p>分析热更内容时，关注加载入口：谁读取/解密 DLL、谁调用 <code>Assembly.Load</code> 或 IL2CPP 的解释器接口、脚本从哪个 URL/目录下载。在授权环境记录版本与下载路径即可，不要干扰线上服务。拿到 DLL 后用 ILSpy/dnSpy 查看；拿到 Lua 字节码按对应版本反编译。</p>
+
+<h2 id="sec-5">GC04.5 运行时反作弊与检测</h2>
+<p>常见检测包括：</p>
+<ul>
+<li>环境检测：root、模拟器、调试器、注入框架、加速/多开；</li>
+<li>内存/代码校验：so 段哈希、关键函数入口是否被改；</li>
+<li>行为/时序：操作间隔、伤害/数值异常、异常调用频率；</li>
+<li>服务端校验：数值合法性、协议签名、设备指纹。</li>
+</ul>
+<p>从研究角度，理解这些检测有助于评估防护强度、写兼容性测试；不要针对线上游戏开发外挂、破解付费或干扰服务。游戏内玩家数据也属于隐私与财产，分析时只使用测试账号与离线/私有服务端环境。</p>
+
 <h2 id="sec-6">GC04.6 对抗顺序与边界</h2>
-<p>推荐顺序：壳 → metadata → 静态 dump 定位 → 动态验证。先验证最薄弱的链路：找只读数值（如面板攻击力）用 Frida 读 getter，如果能读出来说明符号与挂钩都没问题，再往服务端方向看。</p>
+<ol>
+<li>先静态确认保护层次，记录文件与版本；</li>
+<li>处理壳与代码加载（让 so/metadata 可读）；</li>
+<li>处理 metadata 与资源加密（让类/资源可读）；</li>
+<li>搞清热更加载路径（确认实际执行的是哪份逻辑）；</li>
+<li>最后才在有授权的环境中验证运行时检测影响，并评估是否值得继续。</li>
+</ol>
+<p>如果目标是学习游戏逻辑/算法，通常完成前三步就够了；强反作弊联运可能需要服务端配合，单人分析投入产出比很低，要敢于在报告里写明边界。</p>
+
+<h2 id="sec-7">GC04.7 给加固方的建议</h2>
+<ul>
+<li>分层保护但避免过度依赖客户端检测，核心校验放服务端；</li>
+<li>检测要考虑误报：低端机、无障碍用户、正常多开/云游戏场景；</li>
+<li>关键资源/协议多版本兼容，热更包要有签名与防回滚；</li>
+<li>记录安全日志时最小化采集设备信息，遵守隐私法规；</li>
+<li>提前准备漏洞响应与热更新方案，而不是只靠「不可绕过」的承诺。</li>
+</ul>
+<p>保护的目标是提高攻击成本、及时发现与响应，而不是让客户端绝对安全。</p>
 <figure class="flow" data-key="gc04_order">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -287,19 +314,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">分析是否服务器权威与反作弊触发点</span></div>
   </div>
 </figure>
-<p>所有分析限定在自有或授权样本，重点用于了解保护机制、加固方案与反作弊评估；不要用于线上游戏的作弊与破坏公平性。</p>
-<h2 id="sec-7">GC04.7 给加固方的建议</h2>
-<p>从防守角度看，单靠客户端隐藏或静态加密价值有限，真正有效的是：服务器权威、关键路径完整性校验、多检测点组合与版本快速适配，以及异常行为上报。</p>
-<p>不要把安全性寄托在“函数名藏起来”上；IL2CPP 符号本质上会在 metadata 暴露。把核心逻辑放服务端，或对关键数值做多份校验与加密存储，才是性价比更高的方案。</p>
 <h2 id="sec-8">GC04.8 本章自测</h2>
 <ul>
-<li>Unity 游戏的保护通常分哪几层？</li>
-<li>Metadata 被加密时可以从哪两个地方拿明文？</li>
-<li>Mono 热更与 IL2CPP 热更分别有哪些方案？</li>
-<li>改了数值但 UI/战斗没变化，可能是哪些原因？</li>
-<li>为什么说客户端隐藏不能替代服务器权威？</li>
+<li>Unity 游戏通常叠加哪几层保护？各层典型表现是什么？</li>
+<li>为什么分析前要先判断当前问题属于哪一层？</li>
+<li>metadata 加密有哪些还原思路？如何判断还原成功？</li>
+<li>HybridCLR/Lua 热更的加载入口通常关注什么？</li>
+<li>运行时反作弊有哪些检测方向？研究边界是什么？</li>
+<li>给游戏加固方有哪些工程建议？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>分析加固 Unity 游戏要按层拆：先脱壳，再看 metadata，再 dump 与动态验证，最后确认是不是服务器说了算。别把不同层的问题混在一起排查。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>Unity 保护是「安装包壳 + IL2CPP/metadata 保护 + 热更资源 + 运行时反作弊」的组合。按层拆解、先解决加载与元数据可读，再处理热更与运行时检测；始终限定在授权测试环境，避免影响线上服务。</div></aside>
 </article>
 <div class="pager"><a href="gc03-lua.html"><span class="dir">上一讲</span>GC03 Lua 引擎与脚本 dump / hook</a><a href="gc05-crossplat.html" style="text-align:right"><span class="dir">下一讲</span>GC05 Flutter、React Native 与 WebView 跨平台逆向</a></div>
 </main>
