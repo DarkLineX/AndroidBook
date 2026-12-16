@@ -223,7 +223,7 @@
 <div class="ch-head"><span class="ch-no">K03</span><h1>ARM64 异常、中断与信号</h1><p class="ch-en">vector、pt_regs、syscall、IRQ、signal、debug trap</p></div>
 <p class="lead">所有 hook 与 trace，本质都是“在异常入口插一脚”。</p>
 <figure>
-<img src="../assets/k03_exception.png" alt="图 K3-1" width="1080">
+<img src="../assets/k03_exception.svg" alt="图 K3-1" width="1080">
 <figcaption><b>图 K3-1</b><span>控制流被打断的五种方式</span></figcaption>
 </figure>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>CPU 正一条一条执行指令，突然被打断了——可能是程序自己请求系统帮忙（系统调用）、可能是内存访问出错、可能是定时器响了、可能是另一颗核发来一个信号。</p><p>不管哪种，CPU 的处理方式都一样：<strong>跳到一张固定的表里，按“哪类原因 + 从哪来”选一个入口</strong>。这张表叫异常向量表。所有 hook 和 trace 的本质，都是在这张表指向的入口上插一脚。</p><p>这一章讲清五件事：有哪五种打断方式、被打断时现场存在哪几个寄存器里、单步是怎么实现的、系统调用走的哪条路、以及为什么向量表的偏移量特别容易记错（本书专门纠过一个常见错法）。</p></div></aside>
@@ -369,34 +369,6 @@ cat /sys/kernel/tracing/trace_pipe</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">eret 恢复现场，回到用户态继续执行</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_syscall">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">一条 svc 指令，穿越 EL0 → EL1 → EL0</span>
-  </div>
-  <p class="anim-sub">异常向量、pt_regs、系统调用表，五帧串起来</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_syscall/f00.png" alt="一条 svc 指令，穿越 EL0 → EL1 → EL0 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>用户态执行 svc #0，x8 里放调用号</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 用户态执行 svc #0，x8 里放调用号</button>
-    <button type="button" data-i="1">2. CPU 切到 EL1，跳向量表低 EL 同步入口</button>
-    <button type="button" data-i="2">3. 内核把寄存器保存成 pt_regs</button>
-    <button type="button" data-i="3">4. 按 x8 索引 sys_call_table 并调用</button>
-    <button type="button" data-i="4">5. eret 恢复现场，回到用户态继续执行</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_syscall.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["用户态执行 svc #0，x8 里放调用号", "CPU 切到 EL1，跳向量表低 EL 同步入口", "内核把寄存器保存成 pt_regs", "按 x8 索引 sys_call_table 并调用", "eret 恢复现场，回到用户态继续执行"]</script>
 <h2 id="sec-12">把一根手指按在 svc 指令上</h2>
 <p>这一条指令之前，代码在 EL0，用的是 <code>SP_EL0</code>；这一条指令之后，同一个进程已经站在 EL1，用 <code>SP_EL1</code>，寄存器现场被整整齐齐压进内核栈。中间没有跳转、没有函数调用，只有 CPU 自己把异常级别抬了一格。你写的所有 hook，都是在找机会往这一格台阶上塞一只脚。</p>
 <p>现场感来自一个事实：<code>svc #0</code> 指令里<strong>没有系统调用号</strong>。号在 <code>x8</code>，参数在 <code>x0</code> 到 <code>x5</code>，返回值会写回 <code>x0</code>。也就是说，一条看起来什么都没说的指令，靠约定把整个用户态的请求搬进了内核。</p>
@@ -480,34 +452,6 @@ VBAR_EL1 + 0x600  Lower EL using AArch32: Sync / IRQ / FIQ / SError
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">eret 恢复现场，回到 EL0 继续执行</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_arm64exc">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">ARM64 异常向量：svc 之后 CPU 去了哪</span>
-  </div>
-  <p class="anim-sub">从 EL0 陷入 EL1，再 eret 回到用户态</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_arm64exc/f00.png" alt="ARM64 异常向量：svc 之后 CPU 去了哪 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>用户态执行 svc 指令，触发同步异常</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 用户态执行 svc 指令，触发同步异常</button>
-    <button type="button" data-i="1">2. CPU 查 VBAR_EL1 指向的异常向量表</button>
-    <button type="button" data-i="2">3. 把寄存器现场保存到内核栈</button>
-    <button type="button" data-i="3">4. 进入 el1_sync，分诊并执行系统调用处理</button>
-    <button type="button" data-i="4">5. eret 恢复现场，回到 EL0 继续执行</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_arm64exc.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["用户态执行 svc 指令，触发同步异常", "CPU 查 VBAR_EL1 指向的异常向量表", "把寄存器现场保存到内核栈", "进入 el1_sync，分诊并执行系统调用处理", "eret 恢复现场，回到 EL0 继续执行"]</script>
 
 </article>
 <div class="pager"><a href="k02-vma.html"><span class="dir">上一讲</span>K02 Linux 内存管理</a><a href="k04-file.html" style="text-align:right"><span class="dir">下一讲</span>K04 VFS、文件系统与 procfs</a></div>

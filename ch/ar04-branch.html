@@ -230,7 +230,7 @@
 
 <h2 id="sec-1">AR04.1 跳转指令</h2>
 <figure>
-<img src="../assets/f_ar03_branch.png" alt="图 AR04-1" width="1080">
+<img src="../assets/f_ar03_branch.svg" alt="图 AR04-1" width="1080">
 <figcaption><b>图 AR04-1</b><span>分支与调用：b / bl / blr / ret 与条件码</span></figcaption>
 </figure>
 
@@ -247,7 +247,7 @@
 
 <h2 id="sec-2">AR04.2 栈帧与回溯</h2>
 <figure>
-<img src="../assets/f_ar04_stack.png" alt="图 AR04-2" width="1080">
+<img src="../assets/f_ar04_stack.svg" alt="图 AR04-2" width="1080">
 <figcaption><b>图 AR04-2</b><span>栈帧布局：从 sp 到 x29 的一条链</span></figcaption>
 </figure>
 
@@ -267,7 +267,7 @@ while frame:
 <h2 id="sec-2b">AR04.2b 实战：顺着 x29 链把调用栈走回去</h2>
 <p>崩溃日志只给一组寄存器时，调用栈就是靠 x29 这条链<strong>手工走出来</strong>的：每帧固定占 16 字节，前 8 字节存上一帧的 x29，后 8 字节存本函数的返回地址。</p>
 <figure>
-<img src="../assets/f_ar16_unwind.png" alt="栈回溯与 x29 链" width="1080">
+<img src="../assets/f_ar16_unwind.svg" alt="栈回溯与 x29 链" width="1080">
 <figcaption><b>图 AR04-3</b><span>x29 链回溯：读 [x29] 换帧、读 [x29+8] 取返回地址，直到 0 为止</span></figcaption>
 </figure>
 
@@ -290,34 +290,6 @@ while frame:
   </div>
 </figure>
 
-<figure class="anim" data-delay="880" data-n="5" data-key="a_ar_unwind">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">栈回溯：顺着 x29 链一路走回 main</span>
-  </div>
-  <p class="anim-sub">读 [x29] → 读 [x29+8] → 换帧 → 直到 0</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_unwind/f00.png" alt="栈回溯：顺着 x29 链一路走回 main 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>崩溃现场给出 x29（帧指针）与 x30（返回地址），从当前帧开始</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 崩溃现场给出 x29（帧指针）与 x30（返回地址），从当前帧开始</button>
-    <button type="button" data-i="1">2. [x29] 里存的是上一帧的 x29，这就是链表的 next 指针</button>
-    <button type="button" data-i="2">3. [x29+8] 里存的是本函数的返回地址，也就是调用者的下一条指令</button>
-    <button type="button" data-i="3">4. 把 frame 换成读出来的上一帧，继续读下一层的 x29 与返回地址</button>
-    <button type="button" data-i="4">5. 直到读出的 x29 为 0，说明已经回到调用链最顶层</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_unwind.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["崩溃现场给出 x29（帧指针）与 x30（返回地址），从当前帧开始", "[x29] 里存的是上一帧的 x29，这就是链表的 next 指针", "[x29+8] 里存的是本函数的返回地址，也就是调用者的下一条指令", "把 frame 换成读出来的上一帧，继续读下一层的 x29 与返回地址", "直到读出的 x29 为 0，说明已经回到调用链最顶层"]</script>
 
 <div class="tbl"><table>
 <thead><tr><th>步骤</th><th>读什么</th><th>得到什么</th></tr></thead><tbody>
@@ -350,34 +322,24 @@ while frame:
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">br x1 间接跳到对应的 case 块</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_ar_switch">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">switch 被编译成跳转表</span>
+<figure class="flow" data-key="a_ar_switch">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">switch 被编译成跳转表</b>
+    <span class="flow-sub">越界检查 → 查表 → 加基址 → 间接跳转</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">cmp w0, #N；b.hi default 做越界检查</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">adrp / add 取跳转表基址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">ldrsw x1, [table, w0, lsl #2] 读表项（32 位相对偏移）</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">add x1, table, x1 算出目标地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">br x1 间接跳到对应的 case 块</span></div>
   </div>
-  <p class="anim-sub">越界检查 → 查表 → 加基址 → 间接跳转</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_switch/f00.png" alt="switch 被编译成跳转表 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>cmp w0, #N；b.hi default 做越界检查</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. cmp w0, #N；b.hi default 做越界检查</button>
-    <button type="button" data-i="1">2. adrp / add 取跳转表基址</button>
-    <button type="button" data-i="2">3. ldrsw x1, [table, w0, lsl #2] 读表项（32 位相对偏移）</button>
-    <button type="button" data-i="3">4. add x1, table, x1 算出目标地址</button>
-    <button type="button" data-i="4">5. br x1 间接跳到对应的 case 块</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_switch.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["cmp w0, #N；b.hi default 做越界检查", "adrp / add 取跳转表基址", "ldrsw x1, [table, w0, lsl #2] 读表项（32 位相对偏移）", "add x1, table, x1 算出目标地址", "br x1 间接跳到对应的 case 块"]</script>
 
 <aside class="note"><span class="note-tag">要点</span><div>看到 <code>br xN</code> 前面紧跟一次 <code>ldr</code> 和 <code>add</code>，基本就是 switch 跳转表。静态分析时要把表里的偏移读出来，才能恢复每个 case 的去向。</div></aside>
 

@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>很多人的困惑是：我脚本明明加载成功了，为什么 hook 没生效？</p><p>答案通常是：加载 ≠ 执行。脚本被送进目标进程之后，只是排进了一个线程的任务队列，真正跑起来要等那个线程轮到它。这中间有窗口期——在窗口期里，目标方法可能已经被调用过了。</p><p>这一章讲清这五个动作的顺序，以及一个必须记住的结论：<strong>要 hook 早于脚本执行的东西，就得把脚本放在更早的时机注入</strong>，而不是在脚本里想办法。后面还会给一个用 send 打点确认时序的土办法。</p></div></aside>
 <h2 id="sec-1">2.1 五个动作</h2>
 <figure>
-<img src="../assets/f_f02.png" alt="图 F2-1" width="1080">
+<img src="../assets/f_f02.svg" alt="图 F2-1" width="1080">
 <figcaption><b>图 F2-1</b><span>从 create_script 到 hook 生效的时序</span></figcaption>
 </figure>
 <ol><li><code>create_script(source)</code>：把源码交给 Script 对象，此时<strong>还没有执行</strong>。</li><li><code>load()</code>：编译成 QuickJS 或 V8 的字节码。</li><li>JS 线程执行顶层代码：你的 <code>Interceptor.attach</code>、<code>Java.perform</code> 在这一步注册。</li><li>消息循环开始：之后所有回调都由这个循环驱动。</li><li>命中 hook → 事件被投递回 JS 线程 → 你的回调执行。</li></ol>
@@ -367,34 +367,6 @@ cat timing.log</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">回调在 JS 线程上执行，再回到事件循环</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_gumjs">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">GumJS 脚本时序：setImmediate 为什么总在下一拍</span>
-  </div>
-  <p class="anim-sub">脚本运行在独立线程，回调进入队列，由事件循环调度</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_gumjs/f00.png" alt="GumJS 脚本时序：setImmediate 为什么总在下一拍 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>脚本被加载并编译进 QuickJS 运行时</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 脚本被加载并编译进 QuickJS 运行时</button>
-    <button type="button" data-i="1">2. 顶层同步代码先执行完</button>
-    <button type="button" data-i="2">3. setImmediate 把回调放入待执行队列，而不是立即调用</button>
-    <button type="button" data-i="3">4. 事件循环在当前脚本让出后取出下一个任务</button>
-    <button type="button" data-i="4">5. 回调在 JS 线程上执行，再回到事件循环</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_gumjs.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["脚本被加载并编译进 QuickJS 运行时", "顶层同步代码先执行完", "setImmediate 把回调放入待执行队列，而不是立即调用", "事件循环在当前脚本让出后取出下一个任务", "回调在 JS 线程上执行，再回到事件循环"]</script>
 
 </article>
 <div class="pager"><a href="f01-server.html"><span class="dir">上一讲</span>F01 Frida 整体启动、进程注入与 Zygote 门控</a><a href="f03-java.html" style="text-align:right"><span class="dir">下一讲</span>F03 Frida Java.perform 原理</a></div>

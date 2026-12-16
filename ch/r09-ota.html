@@ -238,7 +238,7 @@
 </tbody></table></div>
 
 <figure>
-<img src="../assets/f_r09_ota.png" alt="图 R09-1" width="1080">
+<img src="../assets/f_r09_ota.svg" alt="图 R09-1" width="1080">
 <figcaption><b>图 R09-1</b><span>A/B 无缝更新的五个阶段：当前槽在跑，另一槽在后台写入</span></figcaption>
 </figure>
 
@@ -275,34 +275,6 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">新槽启动失败时，自动切回旧槽，保证还能开机</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_ota">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">OTA 与回滚：把改好的系统安全送上去</span>
-  </div>
-  <p class="anim-sub">生成差分包 → 校验签名 → 写入 → 失败回滚</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ota/f00.png" alt="OTA 与回滚：把改好的系统安全送上去 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>生成 OTA 包：完整包，或基于旧版本的差分包</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 生成 OTA 包：完整包，或基于旧版本的差分包</button>
-    <button type="button" data-i="1">2. 用发布密钥给包签名，设备端用公钥验签</button>
-    <button type="button" data-i="2">3. 设备端检查签名与版本是否匹配</button>
-    <button type="button" data-i="3">4. 把新系统写入非活动的 A/B 槽位</button>
-    <button type="button" data-i="4">5. 新槽启动失败时，自动切回旧槽，保证还能开机</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ota.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["生成 OTA 包：完整包，或基于旧版本的差分包", "用发布密钥给包签名，设备端用公钥验签", "设备端检查签名与版本是否匹配", "把新系统写入非活动的 A/B 槽位", "新槽启动失败时，自动切回旧槽，保证还能开机"]</script>
 
 <div class="code">
 <div class="code-title">A/B 设备的写入流程</div>

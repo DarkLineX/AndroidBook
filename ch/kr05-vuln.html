@@ -239,7 +239,7 @@
 </tbody></table></div>
 
 <figure>
-<img src="../assets/f_kr03_chain.png" alt="图 KR05-1" width="1080">
+<img src="../assets/f_kr03_chain.svg" alt="图 KR05-1" width="1080">
 <figcaption><b>图 KR05-1</b><span>内核漏洞利用的通用链：从 bug 到原语，再到地址、布局与改写</span></figcaption>
 </figure>
 
@@ -268,34 +268,6 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">落到 gadget 或伪造的对象上，完成提权或逃逸</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_uaf_chain">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">UAF 利用链：释放之后怎么重新占住</span>
-  </div>
-  <p class="anim-sub">释放对象 → 用同类对象占位 → 触发回调 → 拿到控制流</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_uaf_chain/f00.png" alt="UAF 利用链：释放之后怎么重新占住 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>某个对象被释放，但还有地方保存着指向它的指针</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 某个对象被释放，但还有地方保存着指向它的指针</button>
-    <button type="button" data-i="1">2. 用同样大小的对象去分配，复用刚释放的那块内存</button>
-    <button type="button" data-i="2">3. 往这块内存里写内容，把函数指针改成想要的值</button>
-    <button type="button" data-i="3">4. 触发一次对旧指针的调用，内核跳到被改写的地址</button>
-    <button type="button" data-i="4">5. 落到 gadget 或伪造的对象上，完成提权或逃逸</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_uaf_chain.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["某个对象被释放，但还有地方保存着指向它的指针", "用同样大小的对象去分配，复用刚释放的那块内存", "往这块内存里写内容，把函数指针改成想要的值", "触发一次对旧指针的调用，内核跳到被改写的地址", "落到 gadget 或伪造的对象上，完成提权或逃逸"]</script>
 
 <h2 id="sec-3">KR05.3 类型混淆长什么样</h2>
 <p>典型写法是 <code>union</code> 或 <code>container_of</code> 用错。比如同一个指针既被当成 <code>struct file</code> 又被当成 <code>struct socket</code>，字段偏移完全不同，于是读到的“函数指针”其实是别的数据。</p>

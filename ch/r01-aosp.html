@@ -231,7 +231,7 @@
 
 <h2 id="sec-1">R01.1 流水线五步</h2>
 <figure>
-<img src="../assets/f_r01_pipeline.png" alt="图 R01-1" width="1080">
+<img src="../assets/f_r01_pipeline.svg" alt="图 R01-1" width="1080">
 <figcaption><b>图 R01-1</b><span>AOSP 构建流水线：repo sync → lunch → Soong → ninja → 打包</span></figcaption>
 </figure>
 
@@ -301,34 +301,6 @@ m -j8</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">最后打包成 system.img、vendor.img、boot.img 等镜像</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_aosp_build">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">AOSP 构建：一条命令背后的流水线</span>
-  </div>
-  <p class="anim-sub">lunch → soong 生成 ninja → 编译 → 打包镜像</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_aosp_build/f00.png" alt="AOSP 构建：一条命令背后的流水线 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>repo sync 把几百个 git 仓库同步到本地源码树</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. repo sync 把几百个 git 仓库同步到本地源码树</button>
-    <button type="button" data-i="1">2. lunch 选择产品与构建变体：user、userdebug 或 eng</button>
-    <button type="button" data-i="2">3. Soong 读取 Android.bp，生成 ninja 构建规则</button>
-    <button type="button" data-i="3">4. ninja 按依赖并行编译、链接，产出目标文件</button>
-    <button type="button" data-i="4">5. 最后打包成 system.img、vendor.img、boot.img 等镜像</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_aosp_build.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["repo sync 把几百个 git 仓库同步到本地源码树", "lunch 选择产品与构建变体：user、userdebug 或 eng", "Soong 读取 Android.bp，生成 ninja 构建规则", "ninja 按依赖并行编译、链接，产出目标文件", "最后打包成 system.img、vendor.img、boot.img 等镜像"]</script>
 
 <aside class="note"><span class="note-tag">要点</span><div>构建不是黑盒：<strong>lunch 选错了 product，后面全白编</strong>。先确认 <code>lunch</code> 输出里的设备名与变体，再按 <code>m</code>。</div></aside>
 

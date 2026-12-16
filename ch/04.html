@@ -226,7 +226,7 @@
 <h2 id="sec-1">4.1 分层的意义</h2>
 <p>把检测按层排开，好处是：每一层的能力与代价不同，可以按需组合；而且当某一层被绕过时，你能立刻知道“剩下几层还在不在”。</p>
 <figure>
-<img src="../assets/f04_matrix.png" alt="图 4-1" width="1080">
+<img src="../assets/f04_matrix.svg" alt="图 4-1" width="1080">
 <figcaption><b>图 4-1</b><span>六层检测矩阵与三条工程铁律</span></figcaption>
 </figure>
 <h2 id="sec-2">4.2 六层逐一拆解</h2>
@@ -382,34 +382,6 @@ diff clean_maps.txt after_maps.txt                     # 差出来的就是新�
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">把多条弱信号加权汇总，得出设备的风险评分</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_rootdetect">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">root 检测：一个 App 到底在查什么</span>
-  </div>
-  <p class="anim-sub">路径、属性、进程、挂载点，四类线索拼出设备画像</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_rootdetect/f00.png" alt="root 检测：一个 App 到底在查什么 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>检测方先检查常见 root 路径是否存在或可执行</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 检测方先检查常见 root 路径是否存在或可执行</button>
-    <button type="button" data-i="1">2. 读取系统属性，看是否处于可调试或非安全状态</button>
-    <button type="button" data-i="2">3. 扫描 /proc 下的进程列表，寻找已知的 root 进程</button>
-    <button type="button" data-i="3">4. 检查挂载信息，寻找可疑的 overlay 或 bind 挂载</button>
-    <button type="button" data-i="4">5. 把多条弱信号加权汇总，得出设备的风险评分</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_rootdetect.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["检测方先检查常见 root 路径是否存在或可执行", "读取系统属性，看是否处于可调试或非安全状态", "扫描 /proc 下的进程列表，寻找已知的 root 进程", "检查挂载信息，寻找可疑的 overlay 或 bind 挂载", "把多条弱信号加权汇总，得出设备的风险评分"]</script>
 
 </article>
 <div class="pager"><a href="11.html"><span class="dir">上一讲</span>11 Android 注入检测</a><a href="10-frida.html" style="text-align:right"><span class="dir">下一讲</span>10 Android frida 源码讲解</a></div>

@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>root 之后 frida 还是起不来，九成是 SELinux 拦的。</p><p>这两种“拒绝”要分清：DAC 拒绝长得像“Permission denied”，意思是“你的权限不够”；MAC 拒绝也长得像“Permission denied”，但意思是“你权限够了，但规则不允许”。分不清这两种，就会一直在“我明明 root 了”里打转。</p><p>这一章讲怎么从 dmesg 里认出 avc denied 这条记录、frida 到底需要哪几项权限、以及两条处理路线（改规则 / 换域）各自的代价。</p></div></aside>
 <h2 id="sec-1">5.1 两种“拒绝”</h2>
 <figure>
-<img src="../assets/f_f05.png" alt="图 F5-1" width="1080">
+<img src="../assets/f_f05.svg" alt="图 F5-1" width="1080">
 <figcaption><b>图 F5-1</b><span>DAC 与 MAC 的区别，以及三条排查命令</span></figcaption>
 </figure>
 <div class="tbl"><table>
@@ -384,34 +384,6 @@ adb shell &#x27;dmesg | grep -i avc | tail -n 20&#x27;</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">选择补规则、切换上下文或调整访问路径</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_fridaselinux">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Frida 与 SELinux：avc denied 之后怎么办</span>
-  </div>
-  <p class="anim-sub">先看拒绝日志定位被拦的动作，再决定是补规则还是换路径</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_fridaselinux/f00.png" alt="Frida 与 SELinux：avc denied 之后怎么办 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>进程在某个上下文中执行了策略不允许的操作</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 进程在某个上下文中执行了策略不允许的操作</button>
-    <button type="button" data-i="1">2. 内核在审计日志里记下一条 avc denied</button>
-    <button type="button" data-i="2">3. 读取日志中的源上下文、目标上下文、类别与权限</button>
-    <button type="button" data-i="3">4. 判断是策略缺失还是确实越权</button>
-    <button type="button" data-i="4">5. 选择补规则、切换上下文或调整访问路径</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_fridaselinux.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["进程在某个上下文中执行了策略不允许的操作", "内核在审计日志里记下一条 avc denied", "读取日志中的源上下文、目标上下文、类别与权限", "判断是策略缺失还是确实越权", "选择补规则、切换上下文或调整访问路径"]</script>
 
 </article>
 <div class="pager"><a href="f04-webservice.html"><span class="dir">上一讲</span>F04 Frida server IPC 逻辑</a><a href="f06-pthread.html" style="text-align:right"><span class="dir">下一讲</span>F06 Frida 默认 Hook</a></div>

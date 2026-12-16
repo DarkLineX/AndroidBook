@@ -223,7 +223,7 @@
 <div class="ch-head"><span class="ch-no">K06</span><h1>BTF、vmlinux 与内核类型</h1><p class="ch-en">Image/vmlinux、DWARF、BTF、CO-RE、offset</p></div>
 <p class="lead">写内核代码最怕结构体对不上；BTF 就是解决这件事的。</p>
 <figure>
-<img src="../assets/k06_btf.png" alt="图 K6-1" width="1080">
+<img src="../assets/k06_btf.svg" alt="图 K6-1" width="1080">
 <figcaption><b>图 K6-1</b><span>类型信息的五种来源与取 offset 的三条路</span></figcaption>
 </figure>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>你按手里的头文件算出某个字段在偏移 32，写进代码，装到设备上就崩——因为那台设备的内核是另一个版本，字段挪到了 40。崩的位置还离你改的地方很远，很难查。</p><p>真正的麻烦不是「偏移算错了」，而是「你根本不知道对面长什么样」。所以解法不是更小心地算，而是让内核自己把类型信息带出来，运行时现问现取，不再把偏移写死。</p><p>这一章讲类型信息有哪五种来源、取字段偏移有哪三条路、以及为什么 BTF 是现在的最优解。</p></div></aside>
@@ -400,34 +400,6 @@ bpftool btf dump file /sys/kernel/btf/vmlinux format raw | grep -A3 'task_struct
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">得到成员偏移后，就能按字段名读写内核数据</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_btf">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">BTF：内核自己给自己写一份类型说明</span>
-  </div>
-  <p class="anim-sub">有了类型信息，才能按名字访问结构体字段</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_btf/f00.png" alt="BTF：内核自己给自己写一份类型说明 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>编译内核时打开 CONFIG_DEBUG_INFO_BTF，生成 .BTF 段</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 编译内核时打开 CONFIG_DEBUG_INFO_BTF，生成 .BTF 段</button>
-    <button type="button" data-i="1">2. BTF 段记录了所有结构体、成员名和偏移</button>
-    <button type="button" data-i="2">3. 内核启动时解析 BTF 并做校验</button>
-    <button type="button" data-i="3">4. 模块或 eBPF 按类型名查询目标结构体</button>
-    <button type="button" data-i="4">5. 得到成员偏移后，就能按字段名读写内核数据</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_btf.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["编译内核时打开 CONFIG_DEBUG_INFO_BTF，生成 .BTF 段", "BTF 段记录了所有结构体、成员名和偏移", "内核启动时解析 BTF 并做校验", "模块或 eBPF 按类型名查询目标结构体", "得到成员偏移后，就能按字段名读写内核数据"]</script>
 
 </article>
 <div class="pager"><a href="k05-printk.html"><span class="dir">上一讲</span>K05 Linux 内核调试与追踪</a><a href="k07-kallsyms.html" style="text-align:right"><span class="dir">下一讲</span>K07 内核符号、KASLR 与运行地址</a></div>

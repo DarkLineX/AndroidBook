@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>Linux 里每个线程都有一个名字，最长 15 个字节，存在 <code>/proc/&lt;pid&gt;/task/&lt;tid&gt;/comm</code> 里。任何进程都能读，不需要任何权限。</p><p>frida 的线程叫 <code>gum-js-loop</code>、<code>gmain</code>、<code>pool-frida</code>。这几乎是最廉价的检测手段：一行 shell 命令，列出所有线程名，看见 gum 就知道 frida 在。</p><p>这一章讲名字有哪四个来源、为什么“改名字”这件事比看起来难（改的时机有窗口期、而且名字之外的字段会互相矛盾）、以及规范化的三条规则。</p></div></aside>
 <h2 id="sec-1">8.1 名字的四个来源</h2>
 <figure>
-<img src="../assets/f_f08.png" alt="图 F8-1" width="1080">
+<img src="../assets/f_f08.svg" alt="图 F8-1" width="1080">
 <figcaption><b>图 F8-1</b><span>线程名的来源与一行检测命令</span></figcaption>
 </figure>
 <div class="tbl"><table>
@@ -377,34 +377,6 @@ static void* entry(void* arg) {
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">再次枚举确认已经没有特征线程名</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_glibc_thread">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Frida 线程名：为什么要改名</span>
-  </div>
-  <p class="anim-sub">检测方枚举 /proc/self/task/*/comm，特征名一抓一个准</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_glibc_thread/f00.png" alt="Frida 线程名：为什么要改名 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>Frida 创建的线程默认带有 gum-js-loop 等特征名</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. Frida 创建的线程默认带有 gum-js-loop 等特征名</button>
-    <button type="button" data-i="1">2. 检测方枚举 /proc/self/task 下的 comm 文件</button>
-    <button type="button" data-i="2">3. 把线程名与已知特征列表比对</button>
-    <button type="button" data-i="3">4. 把特征线程名改写成普通名字，覆盖原值</button>
-    <button type="button" data-i="4">5. 再次枚举确认已经没有特征线程名</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_glibc_thread.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["Frida 创建的线程默认带有 gum-js-loop 等特征名", "检测方枚举 /proc/self/task 下的 comm 文件", "把线程名与已知特征列表比对", "把特征线程名改写成普通名字，覆盖原值", "再次枚举确认已经没有特征线程名"]</script>
 
 </article>
 <div class="pager"><a href="f07-follow.html"><span class="dir">上一讲</span>F07 Frida Stalker 原理与修复</a><a href="f09-relocation.html" style="text-align:right"><span class="dir">下一讲</span>F09 Frida 自定义 linker</a></div>

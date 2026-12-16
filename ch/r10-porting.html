@@ -230,7 +230,7 @@
 
 <h2 id="sec-1">R10.1 阶段路线</h2>
 <figure>
-<img src="../assets/f_r06_loop.png" alt="图 R10-1" width="1080">
+<img src="../assets/f_r06_loop.svg" alt="图 R10-1" width="1080">
 <figcaption><b>图 R10-1</b><span>定制闭环：改 → 编 → 刷 → 验 → 回滚，每一步都要能退回去</span></figcaption>
 </figure>
 
@@ -285,34 +285,24 @@ adb logcat | grep -i &quot;dlopen failed&quot;</code></pre>
 </ul>
 <aside class="note"><span class="note-tag">要点</span><div>移植的节奏是<strong>“先能开，再能亮，再能用”</strong>。每个阶段只解决一个问题，别把十个问题混在一起调。</div></aside>
 
-<figure class="anim" data-delay="880" data-n="5" data-key="a_r_porting">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">移植一条 ROM：从设备树到能开机</span>
+<figure class="flow" data-key="a_r_porting">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">移植一条 ROM：从设备树到能开机</b>
+    <span class="flow-sub">设备树 → vendor blobs → 内核 → AVB → SELinux → 开机验证</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">先写对设备树，让内核能识别内存、中断与外设节点</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">从原厂固件包里提取 vendor blobs，补齐闭源库与固件</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">编译内核或匹配 GKI 版本，确认符号列表与模块 ABI 对齐</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">重新签名 vbmeta，并按需调整 super 分区尺寸</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">补全 SELinux 标签与规则，反复开机验证直到系统正常启动</span></div>
   </div>
-  <p class="anim-sub">设备树 → vendor blobs → 内核 → AVB → SELinux → 开机验证</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_r_porting/f00.png" alt="移植一条 ROM：从设备树到能开机 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>先写对设备树，让内核能识别内存、中断与外设节点</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 先写对设备树，让内核能识别内存、中断与外设节点</button>
-    <button type="button" data-i="1">2. 从原厂固件包里提取 vendor blobs，补齐闭源库与固件</button>
-    <button type="button" data-i="2">3. 编译内核或匹配 GKI 版本，确认符号列表与模块 ABI 对齐</button>
-    <button type="button" data-i="3">4. 重新签名 vbmeta，并按需调整 super 分区尺寸</button>
-    <button type="button" data-i="4">5. 补全 SELinux 标签与规则，反复开机验证直到系统正常启动</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_r_porting.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["先写对设备树，让内核能识别内存、中断与外设节点", "从原厂固件包里提取 vendor blobs，补齐闭源库与固件", "编译内核或匹配 GKI 版本，确认符号列表与模块 ABI 对齐", "重新签名 vbmeta，并按需调整 super 分区尺寸", "补全 SELinux 标签与规则，反复开机验证直到系统正常启动"]</script>
 <p>把六个阶段排成一条线，就能看出为什么“整包编完再试”是最慢的做法：每一步都有自己的验收点，设备树认不认板子、vendor 库缺不缺、内核符号对不对、vbmeta 签没签、SELinux 拦不拦——任何一步没过，后面都白做。</p>
 <h2 id="sec-5">R10.5 找一台“模板机”：参考设备怎么选、配置怎么抄</h2>
 <p>没人从空白写设备树。移植的第一步是找一台同 SoC、同代机型的参考设备，把它的 device / vendor 配置当模板，再对着自己设备的原件一项项核对。</p>

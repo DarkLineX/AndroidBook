@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>自动化脚本最容易失败的地方，不是点不准，而是<strong>等不对</strong>。</p><p>新手写脚本喜欢写“点一下，睡两秒，再点下一个”。问题是两秒对慢机器不够、对快机器浪费，而且界面一旦卡一下，后面全错位。正确做法是把它改成三段：先等“某个元素出现了”这个确定事件，再动作，最后断言“确实到了下一页”。</p><p>这一章还澄清一个常见误解：截图（scrcpy）和控件树（uiautomator2）是两条独立的通道，不是一条链——一条挂了另一条照样能用。把它们画成串联，是这类脚本最常见的架构错误。</p></div></aside>
 <h2 id="sec-1">15.1 并列的两条主通道，外加一条兜底</h2>
 <figure>
-<img src="../assets/f15_automation.png" alt="图 15-1" width="1080">
+<img src="../assets/f15_automation.svg" alt="图 15-1" width="1080">
 <figcaption><b>图 15-1</b><span>自动化测试链路：u2 控件通道、scrcpy 画面通道与事件驱动三段式</span></figcaption>
 </figure>
 
@@ -379,34 +379,6 @@ print(&#x27;flow ok&#x27;)</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">主机解码渲染到窗口，同时可把键鼠事件回传设备</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_scrcpy">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">scrcpy：手机屏幕怎么跑到电脑上</span>
-  </div>
-  <p class="anim-sub">adb 通道 + 设备端编码 + 主机端解码显示</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_scrcpy/f00.png" alt="scrcpy：手机屏幕怎么跑到电脑上 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>主机通过 adb 连接设备，推送并启动 scrcpy-server</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 主机通过 adb 连接设备，推送并启动 scrcpy-server</button>
-    <button type="button" data-i="1">2. server 创建虚拟显示或镜像真实屏幕，拿到画面 Surface</button>
-    <button type="button" data-i="2">3. MediaCodec 把画面编码成 H.264/H.265 码流</button>
-    <button type="button" data-i="3">4. 编码后的码流经 adb 通道实时传回主机</button>
-    <button type="button" data-i="4">5. 主机解码渲染到窗口，同时可把键鼠事件回传设备</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_scrcpy.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["主机通过 adb 连接设备，推送并启动 scrcpy-server", "server 创建虚拟显示或镜像真实屏幕，拿到画面 Surface", "MediaCodec 把画面编码成 H.264/H.265 码流", "编码后的码流经 adb 通道实时传回主机", "主机解码渲染到窗口，同时可把键鼠事件回传设备"]</script>
 
 </article>
 <div class="pager"><a href="tk06-history.html"><span class="dir">上一讲</span>TK06 Android 加固与逆向对抗发展史</a><a href="02-abl.html" style="text-align:right"><span class="dir">下一讲</span>02 Android 手机启动过程</a></div>

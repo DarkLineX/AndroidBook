@@ -226,7 +226,7 @@
 <h2 id="sec-1">7.1 ptrace 能做什么</h2>
 <p><code>ptrace</code> 是内核提供的一套调试接口：一个进程（tracer）可以附加到另一个进程（tracee）上，读它的寄存器、读写它的内存、单步执行、拦截信号。合法的调试器、崩溃收集、以及各种注入器，都建立在它上面。</p>
 <figure>
-<img src="../assets/f07_ptrace.png" alt="图 7-1" width="1080">
+<img src="../assets/f07_ptrace.svg" alt="图 7-1" width="1080">
 <figcaption><b>图 7-1</b><span>ptrace 注入的七步时序</span></figcaption>
 </figure>
 <h2 id="sec-2">7.2 注入的七步</h2>
@@ -407,34 +407,6 @@ ptrace(PTRACE_DETACH, pid, 0, 0);</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">shellcode 调 dlopen 后返回，恢复现场，PTRACE_DETACH</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_ptrace">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">ptrace 注入：attach 之后每一步在做什么</span>
-  </div>
-  <p class="anim-sub">让目标进程“替你”执行 mmap 与 dlopen，最后恢复现场</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ptrace/f00.png" alt="ptrace 注入：attach 之后每一步在做什么 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>PTRACE_ATTACH 让目标线程停住，ptrace 关系建立</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. PTRACE_ATTACH 让目标线程停住，ptrace 关系建立</button>
-    <button type="button" data-i="1">2. 借目标进程调用 remote mmap，拿到一块可执行内存</button>
-    <button type="button" data-i="2">3. 把一段很小的 shellcode 写进这块内存</button>
-    <button type="button" data-i="3">4. 改目标寄存器：PC 指向 shellcode，参数指向 so 路径</button>
-    <button type="button" data-i="4">5. shellcode 调 dlopen 后返回，恢复现场，PTRACE_DETACH</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ptrace.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["PTRACE_ATTACH 让目标线程停住，ptrace 关系建立", "借目标进程调用 remote mmap，拿到一块可执行内存", "把一段很小的 shellcode 写进这块内存", "改目标寄存器：PC 指向 shellcode，参数指向 so 路径", "shellcode 调 dlopen 后返回，恢复现场，PTRACE_DETACH"]</script>
 
 </article>
 <div class="pager"><a href="13-binder.html"><span class="dir">上一讲</span>13 Android IPC 相关内容</a><a href="08-fork.html" style="text-align:right"><span class="dir">下一讲</span>08 Android zygisk 原理</a></div>

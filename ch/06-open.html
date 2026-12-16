@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>Android 上的 .so 文件，地位相当于 Windows 上的 .dll：都是一段编译好的机器码，运行时才被装进进程。负责“装”的这个东西叫 linker（链接器）。</p><p>为什么专门拿一章讲它？因为 linker 装东西的时候，会在一本账上登记：谁装的、装在哪、多大。这本账是所有“注入检测”的第一现场——你的代码只要走了正常流程，账上就有名字；想不留名字，就得绕开 linker 自己装。</p><p>这一章讲清两件事：一次 dlopen 到底走了哪五步；以及那本账具体长什么样、记了哪些字段。</p></div></aside>
 <h2 id="sec-1">6.1 五步生命周期</h2>
 <figure>
-<img src="../assets/f06_linker.png" alt="图 6-1" width="1080">
+<img src="../assets/f06_linker.svg" alt="图 6-1" width="1080">
 <figcaption><b>图 6-1</b><span>dlopen 的六个阶段与 linker 的两本账</span></figcaption>
 </figure>
 <ol><li><strong>dlopen</strong>：先查 <code>solist</code> 缓存，命中就直接返回；没命中就打开文件、读 ELF 头。</li><li><strong>mmap</strong>：按每个 <code>PT_LOAD</code> 段的 <code>p_offset</code> / <code>p_vaddr</code> / <code>p_memsz</code> 建立映射，分别给 r-x、r--、rw- 权限。</li><li><strong>解析依赖</strong>：读 <code>DT_NEEDED</code>，递归加载 libc、liblog 等，并按依赖顺序排好初始化顺序。</li><li><strong>重定位</strong>：处理 <code>R_AARCH64_RELATIVE</code>（基址加偏移）、<code>GLOB_DAT</code>（全局符号）、<code>JUMP_SLOT</code>（GOT 表项）。</li><li><strong>初始化</strong>：按 <code>DT_INIT_ARRAY</code> 顺序跑构造函数，最后调用 <code>JNI_OnLoad</code> 注册 native 方法。</li></ol>
@@ -319,35 +319,6 @@ addr   = base + lookup(symtab, strtab, &quot;target_func&quot;);</code></pre>
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">调用 JNI_OnLoad，注册 native 方法</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="6" data-key="a_linker">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">一个 so 从 open 到 JNI_OnLoad</span>
-  </div>
-  <p class="anim-sub">六步走完，native 方法才真正可被 Java 调用</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_linker/f00.png" alt="一个 so 从 open 到 JNI_OnLoad 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 6</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>dlopen 先查 solist，避免重复加载</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. dlopen 先查 solist，避免重复加载</button>
-    <button type="button" data-i="1">2. 解析 ELF 头，读出 PT_LOAD 与依赖</button>
-    <button type="button" data-i="2">3. 按段 mmap，建立内存映射</button>
-    <button type="button" data-i="3">4. 重定位：把真实地址填进 GOT / PLT</button>
-    <button type="button" data-i="4">5. 执行 init_array 里的构造函数</button>
-    <button type="button" data-i="5">6. 调用 JNI_OnLoad，注册 native 方法</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_linker.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["dlopen 先查 solist，避免重复加载", "解析 ELF 头，读出 PT_LOAD 与依赖", "按段 mmap，建立内存映射", "重定位：把真实地址填进 GOT / PLT", "执行 init_array 里的构造函数", "调用 JNI_OnLoad，注册 native 方法"]</script>
 <p>App 里那行 <code>System.loadLibrary</code> 看起来只是一句声明。把它按成逐帧回放：Java 层先去找 so 到底躺在哪个目录，然后一次调用穿过 JNI 掉进 bionic linker；linker 打开文件、只读几十个字节的 ELF 头，接着连续发起若干次 <code>mmap</code>，把磁盘上的段一页页铺进内存；再回头把依赖一个个拉进来、把表项一个个填好、把构造函数一个个跑完，最后才轮到 <code>JNI_OnLoad</code>。整个过程中，<strong>没有一帧是「加载完了」——只有一长串必须按顺序做完的动作</strong>。</p>
 <p>为什么要盯这么细？因为每一步都有可观测的副作用：mmap 会在 <code>/proc/self/maps</code> 里留段，依赖加载会在 <code>solist</code> 里留节点，重定位会改 GOT 页，构造函数会跑你的 <code>init_array</code>。注入与检测的战场，就铺在这条链上。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>.so 不是拷进去就能用的。它进来之后要先被“接上线”：谁依赖谁、每个符号该对应哪个地址、初始化函数按什么顺序跑，这些活由 linker 干。</p><p>看这八拍时只需要盯住一件事：<strong>地址是什么时候被填进去的</strong>。因为后面所有的 hook 方案，本质都是在某个“已经填好”的地址上做替换；替换得早还是晚，决定了你会不会被后续的填充覆盖掉。</p></div></aside>
@@ -408,34 +379,6 @@ adb shell setprop debug.ld.all &#x27;&#x27;</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">下一次调用直接经 GOT 进真实函数，零解析开销</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_plt">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">PLT 与 GOT：懒绑定是怎么省掉启动时间的</span>
-  </div>
-  <p class="anim-sub">第一次调用才解析符号，解析完把地址写回 GOT，之后直接跳</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_plt/f00.png" alt="PLT 与 GOT：懒绑定是怎么省掉启动时间的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>call puts@plt：调用方跳进 PLT 桩</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. call puts@plt：调用方跳进 PLT 桩</button>
-    <button type="button" data-i="1">2. GOT 项还是初始值，间接跳到解析器桩</button>
-    <button type="button" data-i="2">3. 动态链接器查符号，找到 libc 中的真实 puts</button>
-    <button type="button" data-i="3">4. 把真实地址写回 GOT，再跳到 puts 执行</button>
-    <button type="button" data-i="4">5. 下一次调用直接经 GOT 进真实函数，零解析开销</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_plt.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["call puts@plt：调用方跳进 PLT 桩", "GOT 项还是初始值，间接跳到解析器桩", "动态链接器查符号，找到 libc 中的真实 puts", "把真实地址写回 GOT，再跳到 puts 执行", "下一次调用直接经 GOT 进真实函数，零解析开销"]</script>
 
 </article>
 <div class="pager"><a href="05-zygote.html"><span class="dir">上一讲</span>05 Android App 启动过程</a><a href="14-dex.html" style="text-align:right"><span class="dir">下一讲</span>14 Android dex 详解</a></div>

@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>这一章是基础篇（第 01–16 章）所有工具的综合练习：给你一个陌生 App，把它的算法挖出来。</p><p>核心方法论只有一句：<strong>先找到“结果是被算出来的那一点”，再决定是改输入还是改输出</strong>。很多人一上来就反编译读代码，读到几千行就放弃了；实际上更快的路子是用 hook 在对的地方打几个点，看输入输出长什么样，先把“它在算什么”猜出来，再去代码里验证。</p><p>这一章给两个最小可用脚本、一套标准流程、以及反调试最常见的几个布点位置。</p></div></aside>
 <h2 id="sec-1">16.1 两个最小可用脚本</h2>
 <figure>
-<img src="../assets/f16_script.png" alt="图 16-1" width="1080">
+<img src="../assets/f16_script.svg" alt="图 16-1" width="1080">
 <figcaption><b>图 16-1</b><span>Java 层抓输入输出 + Native 层抓比较点</span></figcaption>
 </figure>
 <div class="code">
@@ -390,34 +390,6 @@ Java.perform(function () {
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">在替换里调用原方法，并返回修改后的结果</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_hookscript">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">一个基础 hook 脚本的骨架</span>
-  </div>
-  <p class="anim-sub">定位类 → 拿方法 → attach → 打印 → 改返回</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_hookscript/f00.png" alt="一个基础 hook 脚本的骨架 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>用 Java.perform 等 Java 运行时就绪</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 用 Java.perform 等 Java 运行时就绪</button>
-    <button type="button" data-i="1">2. 用 Java.use 拿到目标类的引用</button>
-    <button type="button" data-i="2">3. 用 overload 指定参数签名，取出目标方法</button>
-    <button type="button" data-i="3">4. 用 implementation 替换方法实现</button>
-    <button type="button" data-i="4">5. 在替换里调用原方法，并返回修改后的结果</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_hookscript.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["用 Java.perform 等 Java 运行时就绪", "用 Java.use 拿到目标类的引用", "用 overload 指定参数签名，取出目标方法", "用 implementation 替换方法实现", "在替换里调用原方法，并返回修改后的结果"]</script>
 
 </article>
 <div class="pager"><a href="f11-maps.html"><span class="dir">上一讲</span>F11 当前工程隐藏与兼容处理总表</a><a href="l01-zygisk.html" style="text-align:right"><span class="dir">下一讲</span>L01 LSPosed 总体设计与进程进入</a></div>

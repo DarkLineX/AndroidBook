@@ -223,7 +223,7 @@
 <div class="ch-head"><span class="ch-no">L10</span><h1>验证矩阵与工程交付</h1><p class="ch-en">基本 Hook、原方法、连续调用、冷启动、full GC、晚附加、tombstone、产物哈希</p></div>
 <p class="lead">能被重复验证的，才叫“做完了”。</p>
 <figure>
-<img src="../assets/l_l10.png" alt="图 L10-1" width="1080">
+<img src="../assets/l_l10.svg" alt="图 L10-1" width="1080">
 <figcaption><b>图 L10-1</b><span>八项验证用例与判定标准</span></figcaption>
 </figure>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>这一章回答一个问题：怎么才算“做完了”。</p><p>答案是：<strong>能被重复验证的，才叫做完了</strong>。功能跑通一次不算，因为你不知道那次成功是“真的没问题”还是“运气好”。要证明它稳，得准备八项用例：基本 hook、原方法调用、连续调用、冷启动、full GC 之后、晚附加、崩溃现场、产物哈希。</p><p>这一章给这八项的具体做法、交付物清单、以及全书的收束——为什么“验证矩阵”比“功能实现”更重要。</p></div></aside>
@@ -385,34 +385,6 @@ adb pull /data/tombstones/ tombstones/ 2&gt;/dev/null || true
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">把输出、日志与差异存档，作为证据</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_verify_matrix">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">验证矩阵：怎么证明“真的生效了”</span>
-  </div>
-  <p class="anim-sub">每个结论配一组可复现的用例，正反两面都要有</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_verify_matrix/f00.png" alt="验证矩阵：怎么证明“真的生效了” 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>把要验证的结论逐条写下来</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 把要验证的结论逐条写下来</button>
-    <button type="button" data-i="1">2. 给每条结论配一个最小可复现用例</button>
-    <button type="button" data-i="2">3. 跑正例：确认在预期场景下确实生效</button>
-    <button type="button" data-i="3">4. 跑反例：确认在不应命中的场景下没有误触发</button>
-    <button type="button" data-i="4">5. 把输出、日志与差异存档，作为证据</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_verify_matrix.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["把要验证的结论逐条写下来", "给每条结论配一个最小可复现用例", "跑正例：确认在预期场景下确实生效", "跑反例：确认在不应命中的场景下没有误触发", "把输出、日志与差异存档，作为证据"]</script>
 
 </article>
 <div class="pager"><a href="l09-classloader.html"><span class="dir">上一讲</span>L09 侧信道与结构差分检测</a><a href="k01-fork.html" style="text-align:right"><span class="dir">下一讲</span>K01 Linux 进程、线程与调度</a></div>

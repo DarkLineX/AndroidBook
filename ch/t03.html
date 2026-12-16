@@ -279,33 +279,6 @@ rows.append(snapshot(&#x27;hidden&#x27;))</code></pre>
     <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">换维度交叉校验，把闭环再跑一轮并记录</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="4" data-key="a_detect">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">隐藏与检测：一轮完整闭环</span>
-  </div>
-  <p class="anim-sub">造 → 验 → 破 → 加固，四步循环才是真正的训练</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_detect/f00.png" alt="隐藏与检测：一轮完整闭环 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 4</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>在靶场 App 里写一道具体、可证伪的检测</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 在靶场 App 里写一道具体、可证伪的检测</button>
-    <button type="button" data-i="1">2. 干净环境与修改环境各跑一遍，确认差异可复现</button>
-    <button type="button" data-i="2">3. 找出检测依赖的事实，让事实本身恢复正常</button>
-    <button type="button" data-i="3">4. 换维度交叉校验，把闭环再跑一轮并记录</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_detect.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["在靶场 App 里写一道具体、可证伪的检测", "干净环境与修改环境各跑一遍，确认差异可复现", "找出检测依赖的事实，让事实本身恢复正常", "换维度交叉校验，把闭环再跑一轮并记录"]</script>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>一次测量说明不了问题：设备本来就抖，网络也抖。所以要先在完全没动过的情况下采三次，看清「什么都不做时数字怎么跳」。</p><p>这个范围就是你后面判断「有没有真的变化」的尺子。这一节讲这三次怎么采、记什么，读完你不会再把一次侥幸的读数当成结论。</p></div></aside>
 <h2 id="sec-8">三次基线，一拍一拍采</h2>
 <ol><li><strong>你</strong> → 对 <strong>进程</strong> → <code>am force-stop</code> 后冷启动，等 SDK 初始化完成再采 → 结果是避开「检测代码自己改变被测量量」的自污染，拿到真正的 clean 基线。</li><li><strong>你</strong> → 对 <strong>`/proc/&lt;pid&gt;/maps`</strong> → 数行数，另外单独数 <code>r-xp</code> 且路径为空的匿名可执行段 → 结果是两个数字，后者往往比总行数更敏感。</li><li><strong>你</strong> → 对 <strong>`/proc/&lt;pid&gt;/task`</strong> → 数目录项 → 结果是线程总数；连采三次取中位数，别拿第一次的值当基线。</li><li><strong>你</strong> → 对 <strong>`/proc/&lt;pid&gt;/fd`</strong> → 数目录项 → 结果是 FD 数；注意采集脚本自己打开的文件也会算进去，要在读数前先关掉。</li><li><strong>你</strong> → 对 <strong>Java 侧 ClassLoader</strong> → 用 <code>Java.enumerateClassLoaders</code> 数实例 → 结果是 loaders 数；这一项对「谁注入了 dex」最敏感。</li><li><strong>你</strong> → 对 <strong>三次结果</strong> → 取中位数写进 CSV 的 clean 列 → 结果是后面所有比较都有同一把尺子，而不是拿某一次 lucky run 当参照。</li></ol>

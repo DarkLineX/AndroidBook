@@ -223,16 +223,83 @@
 <div class="ch-head"><span class="ch-no">GC01</span><h1>Unity 与 IL2CPP 的结构</h1><p class="ch-en">C# 变成 C++ 再变成 so，游戏逻辑到底去了哪里</p></div>
 <p class="lead">Unity 有 Mono 与 IL2CPP 两种脚本后端。IL2CPP 把 C# 代码转成 C++ 再编译为 native 代码，这让反编译 dex 完全看不到游戏逻辑，但元数据与函数名仍然保留在特定文件里。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>用 jadx 打开 Unity 游戏，看到的只是启动壳，真正的类和方法都在 <code>libil2cpp.so</code> 与 <code>global-metadata.dat</code> 里。理解这套转换链，才知道该拿哪个文件、用什么工具。</p>
+<p>Mono 模式像把 C# 剧本交给一个随游戏一起跑的翻译官，剧本文件本身在 APK 里，容易读；IL2CPP 是提前把剧本翻译成机器码编进 <code>libil2cpp.so</code>，剧本原文不见了，但还留了一本「目录和角色表」（元数据），记载有哪些类、方法、字段，只是不知道方法体在哪。</p>
+<p>所以做 Unity 逆向，第一步通常不是直接反编译 so，而是恢复「目录和角色表」，再把它和 so 里的机器码对上号。</p>
 </div></aside>
+
 <h2 id="sec-1">GC01.1 Unity 的两种脚本后端</h2>
 <div class="tbl"><table>
-<thead><tr><th>后端</th><th>编译路径</th><th>逆向入口</th></tr></thead><tbody>
-<tr><td>Mono</td><td>C# → .NET 程序集 → JIT/AOT</td><td>Assembly-CSharp.dll、libmono</td></tr>
-<tr><td>IL2CPP</td><td>C# → IL → C++ → native so</td><td>libil2cpp.so + global-metadata.dat</td></tr>
+<thead><tr><th>特性</th><th>Mono</th><th>IL2CPP</th></tr></thead><tbody>
+<tr><td>代码位置</td><td>Managed DLL（CIL 字节码）</td><td><code>libil2cpp.so</code> 等 native 库</td></tr>
+<tr><td>反编译</td><td>dnSpy/ILSpy 较易还原</td><td>需要恢复元数据 + 分析 native 代码</td></tr>
+<tr><td>性能/平台</td><td>迭代快，部分平台受限</td><td>性能更好、跨平台、安全性更高</td></tr>
+<tr><td>常见文件</td><td><code>Managed/*.dll</code></td><td><code>libil2cpp.so</code>、<code>global-metadata.dat</code></td></tr>
 </tbody></table></div>
-<p>Mono 后端能看到 DLL，用 dnSpy/ILSpy 很轻松；IL2CPP 把逻辑都变成机器码，因此游戏厂商更偏爱它，也让逆向需要专门的 dump 工具。</p>
+<p>新上线的商业游戏越来越多使用 IL2CPP，部分游戏还会再加壳、加密元数据或做代码混淆。分析前先确认后端类型，别对着空壳 dll 找逻辑。</p>
+
 <h2 id="sec-2">GC01.2 IL2CPP 的转换链</h2>
+<p>构建流程大致是：</p>
+<ol>
+<li>C# 源码先由 Roslyn 编译成 CIL 程序集（dll）；</li>
+<li>IL2CPP 工具读取这些程序集，把 CIL 转译成 C++ 源码；</li>
+<li>同时生成全局元数据文件（类、方法、字段、字符串等信息）；</li>
+<li>C++ 代码由平台编译器（NDK/Xcode等）编译成 <code>libil2cpp.so</code> 等；</li>
+<li>运行时由 il2cpp runtime 负责对象分配、GC、反射与 Metadata 注册。</li>
+</ol>
+<p>这意味着 so 里的逻辑已经被「展开」成普通 C++ 函数，函数之间通过元数据表与方法指针注册连接；名字不一定保留在符号表里（发布包通常 strip），但元数据文件里保留了大量类与方法信息。</p>
+
+<h2 id="sec-3">GC01.3 文件布局与版本</h2>
+<p>典型 IL2CPP APK 里可以找到：</p>
+<ul>
+<li><code>lib/&lt;abi&gt;/libil2cpp.so</code>：虚拟机运行时与转译后的游戏逻辑；</li>
+<li><code>assets/bin/Data/Managed/Metadata/global-metadata.dat</code>：全局元数据；</li>
+<li><code>assets/bin/Data/Managed/*.dll</code>：在 IL2CPP 包里常是占位/空壳程序集，不含真实逻辑；</li>
+<li>其他 Unity 资源包（<code>assets/bin/Data</code>、<code>resources.assets</code> 等）。</li>
+</ul>
+<p><code>global-metadata.dat</code> 开头有魔数（常见为 <code>0xFAB11BAF</code>）和版本号。不同 Unity 版本的元数据布局差异很大，所以工具必须先识别版本；厂商也可能修改魔数或加密文件。</p>
+
+<h2 id="sec-4">GC01.4 元数据里有什么</h2>
+<p>元数据文件相当于运行时的类型数据库，通常包含：</p>
+<ul>
+<li><strong>类型定义</strong>：命名空间、类名、父类、字段列表、方法列表；</li>
+<li><strong>方法定义</strong>：方法名、参数与返回类型签名、所属类；</li>
+<li><strong>字段定义</strong>：字段名、类型、偏移信息（运行时用于对象布局）；</li>
+<li><strong>字符串/字面量</strong>：脚本里的字符串常量、资源名；</li>
+<li><strong>映像/程序集信息</strong>：来自哪些 dll，以及类型索引。</li>
+</ul>
+<p>元数据本身不包含方法体的 CIL 代码，但配合 Il2CppDumper 等工具可生成 <code>dump.cs</code>（类结构+方法 RVA）和 IDA 脚本（符号重命名），把可读名称映射回 so 里的函数地址。</p>
+
+<h2 id="sec-5">GC01.5 运行时对象模型</h2>
+<p>IL2CPP 中每个托管对象在内存里有布局：</p>
+<ul>
+<li>对象头包含 <code>klass</code> 指针（指向 <code>Il2CppClass</code>）和同步/监视信息；</li>
+<li>之后是实例字段，布局由元数据与运行时确定；</li>
+<li><code>Il2CppClass</code> 里保存方法表、字段信息、父类、静态字段等；</li>
+<li>字符串、数组、委托等有专门布局。</li>
+</ul>
+<p>理解对象模型是做内存 dump、字段读写、Frida Hook 的基础。比如要改某个角色属性，就需要先找到对象实例，再按字段偏移读取/写入，而不是直接改 so 代码。</p>
+
+<h2 id="sec-6">GC01.6 方法地址与调用约定</h2>
+<p>IL2CPP 的<strong>托管方法</strong>编译后成为 native 函数，参数通常遵循平台调用约定：</p>
+<ul>
+<li>实例方法第一个参数通常是 <code>this</code>（指向对象）；</li>
+<li>静态方法与普通 C/C++ 函数类似，参数按 ABI 规则放在寄存器/栈上；</li>
+<li>返回值按类型放在寄存器或通过隐藏参数返回（结构体等）；</li>
+<li>类/方法在运行时的注册信息（方法指针表）可用于从元数据索引找到函数地址。</li>
+</ul>
+<p>Il2CppDumper 输出里的地址通常是相对基址的 RVA；在 Frida 中需要加上 <code>libil2cpp.so</code> 的模块基址，并考虑 Thumb/ARM64 指令集细节（ARM64 通常无 Thumb 位问题）。</p>
+
+<h2 id="sec-7">GC01.7 怎么识别一个 Unity IL2CPP 应用</h2>
+<div class="code">
+<div class="code-title">快速识别命令</div>
+<pre><code>unzip -l game.apk | grep -iE "libil2cpp|global-metadata|unity"
+# 查看元数据魔数与版本（十六进制）
+# xxd assets/bin/Data/Managed/Metadata/global-metadata.dat | head
+# 查看 lib 目录下是否有 libil2cpp.so
+unzip -l game.apk | grep "lib/.*\.so"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>识别特征：<code>libil2cpp.so</code> 存在、<code>global-metadata.dat</code> 存在、<code>assets/bin/Data</code> 目录结构、Manifest 里可能有 Unity 相关 Activity（如 <code>UnityPlayerActivity</code>）或 native 库 <code>libunity.so</code>。Mono 包则更多见到 <code>Managed/*.dll</code> 里有真正的方法体。</p>
 <figure class="flow" data-key="gc01_chain">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -253,66 +320,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">游戏启动时加载两文件并初始化运行时</span></div>
   </div>
 </figure>
-<p>关键点是：<strong>函数名以字符串形式保存在 metadata 里</strong>，但机器码在 so 里。Il2CppDumper 把两者对上，就恢复了符号。</p>
-<h2 id="sec-3">GC01.3 文件布局与版本</h2>
-<p>一份 IL2CPP 的 Android 包通常包含：<code>lib/arm64-v8a/libil2cpp.so</code>、<code>assets/bin/Data/Managed/Resources/global-metadata.dat</code>（路径随 Unity 版本变化）、<code>libunity.so</code>、若干资源包与配置。</p>
-<p><code>global-metadata.dat</code> 开头的 4 字节魔数是 <code>AF 1B B1 FA</code>，接下来的 4 字节是版本号。不同 Unity 版本对应不同 metadata 版本，解析器必须匹配，否则会读出乱码或报错。</p>
-<div class="code">
-<div class="code-title">确认 metadata 版本（Python 示例）</div>
-<pre><code>with open(&quot;global-metadata.dat&quot;, &quot;rb&quot;) as f:
-    magic = f.read(4)
-    version = int.from_bytes(f.read(4), &quot;little&quot;)
-print(&quot;magic=&quot; + magic.hex(), &quot;version=&quot; + str(version))</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-4">GC01.4 元数据里有什么</h2>
-<p>metadata 包含 IL2CPP 运行时需要的全部描述信息：字符串表、类型定义、方法定义、字段定义、参数、泛型实例、元数据用法等。工具会把它解析成类图与函数地址表。</p>
-<div class="tbl"><table>
-<thead><tr><th>结构</th><th>内容</th><th>逆向价值</th></tr></thead><tbody>
-<tr><td>String Table</td><td>类名、方法名、字段名、字符串字面量</td><td>定位业务逻辑的入口线索</td></tr>
-<tr><td>Type Definitions</td><td>类/结构/枚举的继承与字段</td><td>还原对象布局</td></tr>
-<tr><td>Method Definitions</td><td>方法名、参数、RVA 偏移</td><td>在 so 中定位函数</td></tr>
-<tr><td>Field Definitions</td><td>字段类型与偏移</td><td>内存读写对象属性</td></tr>
-<tr><td>Images</td><td>程序集清单</td><td>区分 Assembly-CSharp 与系统库</td></tr>
-</tbody></table></div>
-<h2 id="sec-5">GC01.5 运行时对象模型</h2>
-<p>IL2CPP 的所有对象继承自 <code>Il2CppObject</code>：头部有 <code>klass</code> 指针和 <code>monitor</code>，后面是字段数据。每个类的元数据由 <code>Il2CppClass</code> 描述，包含父类、字段、方法、接口、静态字段等。</p>
-<div class="code">
-<div class="code-title">IL2CPP 对象的典型布局（版本相关，示意）</div>
-<pre><code>struct Il2CppObject {
-    Il2CppClass *klass;
-    void *monitor;
-    // 后面跟着对象字段
-};
-
-struct Il2CppClass {
-    const Il2CppImage *image;
-    void *gc_desc;
-    const char *name;
-    const char *namespaze;
-    Il2CppClass *parent;
-    void *fields;      // FieldInfo 数组
-    void *methods;     // MethodInfo 数组
-    // ...
-};</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<p>知道对象布局后，就可以从对象指针读字段、从 <code>klass->name</code> 确认类型，这在 Frida 动态分析里非常有用。</p>
-<h2 id="sec-6">GC01.6 方法地址与调用约定</h2>
-<p>IL2CPP 方法在 dump 中以 RVA（相对虚拟地址）给出，运行时地址 = <code>libil2cpp.so</code> 基址 + RVA。实例方法的第一个参数是 <code>this</code> 指针，静态方法没有；结构体按值传参时会走额外指针（C++ ABI）。</p>
-<p>当方法被内联或泛型实例化时，dump 的 RVA 可能指向共享桩或找不到独立函数，遇到这种情况需要在调用点或相邻函数附近确认。</p>
-<h2 id="sec-7">GC01.7 怎么识别一个 Unity IL2CPP 应用</h2>
-<p>快速识别信号：APK 里有 <code>libunity.so</code>、<code>libil2cpp.so</code>、<code>assets/bin/Data</code>；jadx 里业务类很少，MainActivity 继承自 UnityPlayerActivity；<code>global-metadata.dat</code> 开头是 <code>af 1b b1 fa</code>。</p>
-<p>确认后先查是否加固（如果 libil2cpp.so 或 metadata 被隐藏/加密，需要先脱壳），再确认 metadata 版本，最后才开始 dump。顺序错了会浪费时间。</p>
 <h2 id="sec-8">GC01.8 本章自测</h2>
 <ul>
 <li>Unity 的 Mono 与 IL2CPP 后端有什么区别？</li>
-<li>global-metadata.dat 的魔数与版本号有什么作用？</li>
-<li>IL2CPP 元数据里包含哪几类定义？</li>
-<li>Il2CppObject 的前两个字段是什么？</li>
-<li>怎样快速识别一个 Unity IL2CPP 应用？</li>
+<li>IL2CPP 的转换链包括哪些步骤？</li>
+<li><code>global-metadata.dat</code> 里保存了什么，不包含什么？</li>
+<li>IL2CPP 运行时对象布局的关键字段是什么？</li>
+<li>托管方法变成 native 函数后，调用约定要注意什么？</li>
+<li>如何快速判断一个 APK 是否是 Unity IL2CPP 应用？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>IL2CPP 逆向的两个核心文件是 so 和 metadata：so 提供机器码，metadata 提供符号与结构。先确认版本、再确认是否加固，然后用工具把两者对上。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>IL2CPP 把 C# 转成 C++ 再编译成 native 代码，逻辑在 <code>libil2cpp.so</code>，类型与方法信息留在 <code>global-metadata.dat</code>。分析路线是解析元数据恢复类结构与方法 RVA，再结合运行时对象模型与调用约定分析 native 逻辑。</div></aside>
 </article>
 <div class="pager"><a href="ev12-quality.html"><span class="dir">上一讲</span>EV12 隐藏工程的质量：兼容性、回归与失效分析</a><a href="gc02-dump.html" style="text-align:right"><span class="dir">下一讲</span>GC02 Il2CppDumper 与 Frida 动态 dump</a></div>
 </main>

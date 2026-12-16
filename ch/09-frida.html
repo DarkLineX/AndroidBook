@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>Hook 这个词被用得很滥，但它的本质只有一句：<strong>在别人必经的路上设一个卡口</strong>。</p><p>路可以有很多条：函数调用要经过一张跳转表（改表就是 GOT Hook）、函数开头那几条指令是固定的（改指令就是 Inline Hook）、Java 方法要通过一个入口指针才跳得进去（改指针就是 Java Hook）。选哪条路，取决于两件事：你要改的东西在哪一层，以及你要骗过谁。</p><p>这一章把三种 Hook 摆在同一个台面上比：各自改了什么、各自留下什么痕迹、各自在什么情况下会崩。读完你应该能根据“我要达到什么效果”和“对方在查什么”这两个条件，自己选一种。</p></div></aside>
 <h2 id="sec-1">9.1 三种实现位置</h2>
 <figure>
-<img src="../assets/f09_hook_compare.png" alt="图 9-1" width="1080">
+<img src="../assets/f09_hook_compare.svg" alt="图 9-1" width="1080">
 <figcaption><b>图 9-1</b><span>GOT / Inline / Java 三种 Hook 的步骤与痕迹对照</span></figcaption>
 </figure>
 <div class="tbl"><table>
@@ -330,34 +330,6 @@ BTI j    // 只允许 jump 类型
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">执行备份的原指令后跳回 0x1008，函数继续</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_hook">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Inline Hook：把前两条指令换成一个跳转</span>
-  </div>
-  <p class="anim-sub">备份 → 覆盖 → 中转 → 回调 → 回原路径，五帧看完整过程</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_hook/f00.png" alt="Inline Hook：把前两条指令换成一个跳转 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>CPU 顺序执行原函数，一切正常</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. CPU 顺序执行原函数，一切正常</button>
-    <button type="button" data-i="1">2. 把入口两条指令替换为 b trampoline</button>
-    <button type="button" data-i="2">3. 调用方照常 call 0x1000</button>
-    <button type="button" data-i="3">4. PC 进入 trampoline，保存现场并执行 hook 回调</button>
-    <button type="button" data-i="4">5. 执行备份的原指令后跳回 0x1008，函数继续</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_hook.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["CPU 顺序执行原函数，一切正常", "把入口两条指令替换为 b trampoline", "调用方照常 call 0x1000", "PC 进入 trampoline，保存现场并执行 hook 回调", "执行备份的原指令后跳回 0x1008，函数继续"]</script>
 <p>把镜头贴在 <code>libtarget.so</code> 里那条 <code>BL</code> 指令上。它要调 <code>strcmp</code>，CPU 顺着 PLT 跳进 GOT 表取地址，取到的是 <code>libc.so</code> 里真正的实现——这条路径走了几十纳秒，稳定得像钟表。现在有人在 GOT 那个表项里换了一个地址：同样的 <code>BL</code>、同样的 PLT、同样的取数动作，取出来的却变成了另一个函数。<strong>一条指令没改，行为已经全变了</strong>。</p>
 <p>但这条捷径有个硬边界：只有「跨 so、经过 PLT 的调用」才走 GOT。目标 so 内部自己调自己的函数，编译器直接生成一条相对跳转，根本不查表。想连这种调用也拦住，就得把函数开头的几条指令抠掉、换成一条跳板——代价是动了代码段。两种手法，两种痕迹，选哪个取决于你要骗过谁。</p>
 <h2 id="sec-13">GOT 表项被换掉的那一拍</h2>

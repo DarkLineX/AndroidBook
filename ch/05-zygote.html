@@ -228,7 +228,7 @@
 <p>这也是为什么“注入 zygote 就能影响所有 App”：所有 App 进程都是它的 fork 产物，继承它已经加载的一切。</p>
 <h2 id="sec-2">5.2 一次启动的完整时序</h2>
 <figure>
-<img src="../assets/f05_app_launch.png" alt="图 5-1" width="1080">
+<img src="../assets/f05_app_launch.svg" alt="图 5-1" width="1080">
 <figcaption><b>图 5-1</b><span>四列时序：zygote、system_server、ActivityThread、主线程</span></figcaption>
 </figure>
 <p>把这张图拆成六句话：</p>
@@ -324,34 +324,6 @@ Activity.attach(...)  -&gt;  onCreate(...)  -&gt;  onStart -&gt; onResume</code>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">进入 ActivityThread.main，Java 世界正式启动</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_zygote">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">点一下图标，zygote 做了什么</span>
-  </div>
-  <p class="anim-sub">从 AMS 请求到 Activity 可见的五步时序</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_zygote/f00.png" alt="点一下图标，zygote 做了什么 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>Launcher 通过 Binder 请 AMS 启动 Activity</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. Launcher 通过 Binder 请 AMS 启动 Activity</button>
-    <button type="button" data-i="1">2. AMS 发现进程不存在，socket 通知 zygote</button>
-    <button type="button" data-i="2">3. zygote 执行 fork，子进程继承预加载内容</button>
-    <button type="button" data-i="3">4. 子进程 specialize：降权、设域、设包名</button>
-    <button type="button" data-i="4">5. 进入 ActivityThread.main，Java 世界正式启动</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_zygote.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["Launcher 通过 Binder 请 AMS 启动 Activity", "AMS 发现进程不存在，socket 通知 zygote", "zygote 执行 fork，子进程继承预加载内容", "子进程 specialize：降权、设域、设包名", "进入 ActivityThread.main，Java 世界正式启动"]</script>
 <p>图标被点下去，屏幕还没来得及变。此刻 Launcher 只是把一个 Intent 递了出去；真正决定「会不会多出一个进程」的，是 system_server 里那句「这个包还没有活着的进程」。再往后几十微秒，zygote 收到一条 socket 消息，执行了一条 <code>fork</code>——从这一瞬间开始，一个新进程带着<strong>整套 framework 的类、资源和已打开的 fd</strong> 一起出生了。把这个瞬间放慢，App 启动的全部秘密都在这条 fork 的两侧。</p>
 <p>先纠正一个画法：zygote <strong>从不 exec</strong>。常规 Linux 是「fork 一个新进程，再 exec 换成另一个程序」；Android 反着来——fork 之后不换程序映像，子进程继续跑 zygote 的那份代码，只是沿着不同的分支走进 <code>RuntimeInit</code> 与 <code>ActivityThread.main()</code>，然后原地降权变成某个 App。正因为不 exec，预加载的类才能被全体 App 共享。</p>
 <p>这里还有个容易被忽略的经济账：那些预加载的类与资源页，在 zygote 里是<strong>共享的只读页</strong>，fork 时内核只把它们在新进程的页表里再指一遍，并不真的复制内存——靠的是写时复制。所以几十个 App 同时跑，framework 的代码在物理内存里大体只有一份。等到某个 App 往自己的堆上写对象，那一页才单独变成它的私有副本。这也解释了为什么 zygote 预加载的东西必须尽量只读：一旦有人在 zygote 里改了可写数据，后续所有 fork 出去的进程都会带着这份改动出生，改动面会被放大到全机。</p>

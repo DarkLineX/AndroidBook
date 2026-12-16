@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>KPM 可以理解成“跑在内核里的插件”：编译成一段 ELF，运行时被加载进内核，就能直接看内核的数据、挂内核的钩子。</p><p>它跟普通内核模块（.ko）最大的区别是：<strong>它自己带装载器</strong>。.ko 由内核的模块系统负责加载、解决符号、处理依赖；KPM 得自己干这些事，因为它的目标环境往往根本没有正常的模块加载通道。</p><p>这一章讲五个阶段（编译、重定位、解析符号、装载、卸载）、四类风险（写崩内核、符号对不上、卸载不干净、被检测到），以及一份生命周期管理清单。</p></div></aside>
 <h2 id="sec-1">1.1 五个阶段</h2>
 <figure>
-<img src="../assets/m01_kpm.png" alt="图 M1-1" width="1080">
+<img src="../assets/m01_kpm.svg" alt="图 M1-1" width="1080">
 <figcaption><b>图 M1-1</b><span>从编译到卸载的五个阶段，以及四类风险</span></figcaption>
 </figure>
 <ol><li><strong>编译输出 .kpm</strong>：ELF 格式，保留符号表与重定位信息。</li><li><strong>用户态 loader 读取</strong>：解析段，向内核申请内存（<code>vmalloc</code> / <code>module_alloc</code>）。</li><li><strong>重定位与符号绑定</strong>：解析内核符号地址，填入 GOT 或直接改写指令。</li><li><strong>执行入口</strong>：调用 init 函数，注册 hook 与观测点。</li><li><strong>卸载</strong>：还原 hook、释放内存、摘除链表节点。</li></ol>
@@ -402,34 +402,6 @@ cat /proc/vmallocinfo | grep -c demo
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">调用 kpm_init，注册 hook，模块开始工作</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_kpm">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">KPM 模块的一生：从 .kpm 文件到 hook 生效</span>
-  </div>
-  <p class="anim-sub">装载、重定位、初始化，每一步都可能失败</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_kpm/f00.png" alt="KPM 模块的一生：从 .kpm 文件到 hook 生效 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>用户态 loader 读取 .kpm 文件</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 用户态 loader 读取 .kpm 文件</button>
-    <button type="button" data-i="1">2. 校验模块头、段表与内核版本是否匹配</button>
-    <button type="button" data-i="2">3. 在内核地址空间分配内存并拷贝各段</button>
-    <button type="button" data-i="3">4. 对未解析符号逐个填入内核函数真实地址</button>
-    <button type="button" data-i="4">5. 调用 kpm_init，注册 hook，模块开始工作</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kpm.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["用户态 loader 读取 .kpm 文件", "校验模块头、段表与内核版本是否匹配", "在内核地址空间分配内存并拷贝各段", "对未解析符号逐个填入内核函数真实地址", "调用 kpm_init，注册 hook，模块开始工作"]</script>
 
 </article>
 <div class="pager"><a href="k08-domain.html"><span class="dir">上一讲</span>K08 SELinux 安全模型</a><a href="m02-maps.html" style="text-align:right"><span class="dir">下一讲</span>M02 内核观察面与基础检测处理</a></div>

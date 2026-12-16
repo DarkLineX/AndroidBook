@@ -242,7 +242,7 @@
 
 <p>头部里的 <code>magic</code> 是判断格式的第一步。看到 <code>ANDROID!</code> 就是标准 boot header；看到 <code>VNDRBOOT</code> 是 vendor_boot；看到 <code>AVB0</code> 说明这个镜像带 AVB 签名尾巴。</p>
 <figure>
-<img src="../assets/f_kr01_layers.png" alt="图 KR01-1" width="1080">
+<img src="../assets/f_kr01_layers.svg" alt="图 KR01-1" width="1080">
 <figcaption><b>图 KR01-1</b><span>同一份内核被包装、压缩、重定位了三次：boot.img → 压缩 kernel → Image → 运行时内存</span></figcaption>
 </figure>
 
@@ -288,34 +288,6 @@ magiskboot repack boot.img new_boot.img</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">读出 cmdline 与 bootconfig，它们决定内核启动参数</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_bootimg_unpack">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">boot.img 拆包：一个镜像里装了什么</span>
-  </div>
-  <p class="anim-sub">boot header → kernel → ramdisk → dtb → 各自落到不同地址</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_bootimg_unpack/f00.png" alt="boot.img 拆包：一个镜像里装了什么 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>读 boot header：确认魔数、版本、各段的大小与加载地址</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 读 boot header：确认魔数、版本、各段的大小与加载地址</button>
-    <button type="button" data-i="1">2. 取出 kernel 段，通常是 gzip 或 lz4 压缩的内核镜像</button>
-    <button type="button" data-i="2">3. 取出 ramdisk，里面是 init 与第一阶段挂载脚本</button>
-    <button type="button" data-i="3">4. 取出 dtb 设备树，它描述内存、中断与设备节点</button>
-    <button type="button" data-i="4">5. 读出 cmdline 与 bootconfig，它们决定内核启动参数</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_bootimg_unpack.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["读 boot header：确认魔数、版本、各段的大小与加载地址", "取出 kernel 段，通常是 gzip 或 lz4 压缩的内核镜像", "取出 ramdisk，里面是 init 与第一阶段挂载脚本", "取出 dtb 设备树，它描述内存、中断与设备节点", "读出 cmdline 与 bootconfig，它们决定内核启动参数"]</script>
 
 <h2 id="sec-3">KR01.3 从 Image 到 vmlinux</h2>
 <p>解压出来的是裸的 <code>Image</code>（ARM64 通常是 <code>Image.gz</code> 解压后得到的 ELF 或 binary）。它没有符号表，但内核镜像里其实<strong>自带压缩的 kallsyms</strong>，用 <code>vmlinux-to-elf</code> 可以把它还原成带符号的 ELF。</p>
@@ -336,38 +308,28 @@ readelf -S vmlinux.elf | grep -E &quot;text|rodata|data&quot;</code></pre>
 
 <p>拿到带符号的 <code>vmlinux.elf</code> 后，IDA / Ghidra 才能正确识别函数边界。如果还原失败，说明这个内核的 kallsyms 被裁剪或压缩格式不标准，退一步可以用 <code>System.map</code>（如果设备树或源码里有）或直接从运行时读 <code>/proc/kallsyms</code>。</p>
 <figure>
-<img src="../assets/f_kr02_symbols.png" alt="图 KR01-2" width="1080">
+<img src="../assets/f_kr02_symbols.svg" alt="图 KR01-2" width="1080">
 <figcaption><b>图 KR01-2</b><span>拿到内核地址的几条路：静态符号、运行时表、指针泄露与结构反推</span></figcaption>
 </figure>
 
-<figure class="anim" data-delay="860" data-n="5" data-key="a_vmlinux_reloc">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">内核解压与重定位：vmlinux 是怎么被摆好的</span>
+<figure class="flow" data-key="a_vmlinux_reloc">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">内核解压与重定位：vmlinux 是怎么被摆好的</b>
+    <span class="flow-sub">解压 → 按段加载 → 重定位 → 处理绝对地址 → 跳到入口</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">解压压缩过的内核镜像，得到可执行的 ELF 内容</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">按 ELF 段把 .text、.data、.bss 放到各自的虚拟地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">处理重定位表：修正绝对地址与长跳转</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">叠加 KASLR 随机偏移，整个内核在虚拟地址空间里平移</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">跳到内核入口开始执行，随后建立页表、初始化子系统</span></div>
   </div>
-  <p class="anim-sub">解压 → 按段加载 → 重定位 → 处理绝对地址 → 跳到入口</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_vmlinux_reloc/f00.png" alt="内核解压与重定位：vmlinux 是怎么被摆好的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>解压压缩过的内核镜像，得到可执行的 ELF 内容</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 解压压缩过的内核镜像，得到可执行的 ELF 内容</button>
-    <button type="button" data-i="1">2. 按 ELF 段把 .text、.data、.bss 放到各自的虚拟地址</button>
-    <button type="button" data-i="2">3. 处理重定位表：修正绝对地址与长跳转</button>
-    <button type="button" data-i="3">4. 叠加 KASLR 随机偏移，整个内核在虚拟地址空间里平移</button>
-    <button type="button" data-i="4">5. 跳到内核入口开始执行，随后建立页表、初始化子系统</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_vmlinux_reloc.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["解压压缩过的内核镜像，得到可执行的 ELF 内容", "按 ELF 段把 .text、.data、.bss 放到各自的虚拟地址", "处理重定位表：修正绝对地址与长跳转", "叠加 KASLR 随机偏移，整个内核在虚拟地址空间里平移", "跳到内核入口开始执行，随后建立页表、初始化子系统"]</script>
 
 <h2 id="sec-4">KR01.4 设备树：硬件的地图</h2>
 <p>设备树（DTB）是内核了解硬件布局的唯一途径：内存基址与大小、中断控制器、串口、GPIO、电源管理芯片都在里面。做内核调试时，它决定了你串口打印能不能出来。</p>

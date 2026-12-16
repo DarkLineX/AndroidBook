@@ -223,49 +223,81 @@
 <div class="ch-head"><span class="ch-no">EV09</span><h1>反调试系统化：检测、时序与多进程</h1><p class="ch-en">从零散技巧到一套可回归的反调试设计</p></div>
 <p class="lead">反调试不只是读一次 TracerPid。成熟方案会组合多种检测、分散在 Java/native/多个进程里，并结合时序、信号和完整性校验。理解这套系统化设计，既能帮助 App 开发者加固，也能帮助研究者在分析时快速定位触发点。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-反调试像一套安保系统：门口查证件（TracerPid）、走廊装摄像头（断点扫描）、还有巡逻队定时查岗（时序/多进程）。只关掉一个警报没用，得先看懂哪条线连着总闸。
+<p>反调试像家里防盗：只在门口装一个摄像头（读 TracerPid）容易被绕过；成熟方案会在门口、窗台、后院都放传感器，还看时间是否异常、有没有陌生人一直盯着。你分析时被踢出来，不一定是某个单一检测，而是多个信号叠加的结果。</p>
+<p>对开发者来说，好的反调试应低误报、可维护；对分析者来说，定位触发点比堆工具更重要。</p>
 </div></aside>
+
 <h2 id="sec-1">EV09.1 反调试检测面</h2>
 <div class="tbl"><table>
-<thead><tr><th>类别</th><th>检查内容</th><th>常见实现层</th></tr></thead><tbody>
-<tr><td>进程状态</td><td>TracerPid、/proc/self/status</td><td>Java/native/shell</td></tr>
-<tr><td>系统调用</td><td>ptrace 自附加、attach 失败</td><td>native</td></tr>
-<tr><td>代码完整性</td><td>断点指令、函数入口字节、段哈希</td><td>native</td></tr>
-<tr><td>时序</td><td>关键函数耗时、循环间隔</td><td>native/Java</td></tr>
-<tr><td>调试接口</td><td>JDWP 端口、调试标志、调试器线程</td><td>Java/native</td></tr>
-<tr><td>硬件调试</td><td>调试寄存器/硬件断点痕迹</td><td>native/内核</td></tr>
+<thead><tr><th>类别</th><th>常见手段</th><th>触发后的常见行为</th></tr></thead><tbody>
+<tr><td>状态检测</td><td>TracerPid、调试标志、被 ptrace 自附加</td><td>退出、卡死、功能异常</td></tr>
+<tr><td>环境检测</td><td>调试器进程/端口/文件、模拟器特征</td><td>上报、限制功能</td></tr>
+<tr><td>代码检测</td><td>断点指令扫描、代码段哈希校验</td><td>崩溃或跳转异常</td></tr>
+<tr><td>时序检测</td><td>测量关键函数耗时、时钟跳变</td><td>误判为被调试</td></tr>
+<tr><td>信号/多进程</td><td>信号处理检测、子进程守护、互相 ptrace</td><td>守护进程发现异常后退出主进程</td></tr>
+<tr><td>完整性</td><td>校验 APK/so/dex、校验内存代码</td><td>拒绝运行或降级</td></tr>
 </tbody></table></div>
+<p>成熟方案会把这些检查分散在启动、进入页面、关键业务调用前后，并组合多个弱信号。分析时要记录「什么时候、什么操作触发、表现是什么」。</p>
+
 <h2 id="sec-2">EV09.2 部署时机与分层</h2>
-<p>反调试最好分散在多个时机：Application 启动、JNI_OnLoad、关键业务函数前、定时线程、独立守护进程。这样分析者即使绕过某一处，其他检测仍会触发；但也会增加误报和性能开销，需要权衡。</p>
-<p>很多壳把检测放在 native 层并通过混淆隐藏调用点，Java 层只做转发。分析时先看启动流程里加载了哪些 so、创建了哪些线程，再定位检测逻辑。</p>
+<ul>
+<li><strong>Application/attachBaseContext</strong>：最早检测环境，失败可能直接退出；</li>
+<li><strong>Native 库初始化</strong>：<code>JNI_OnLoad</code>、<code>.init_array</code> 中做反调试/完整性检查；</li>
+<li><strong>业务关键路径</strong>：登录、支付、签名计算前再检查一次，提高绕过成本；</li>
+<li><strong>后台线程/定时器</strong>：周期性检查，发现异常后延迟上报或破坏关键数据；</li>
+<li><strong>子进程守护</strong>：独立进程监控主进程状态，主进程被调试时子进程响应。</li>
+</ul>
+<p>对分析者来说，越早的检测越容易定位（启动阶段调用栈短），越晚的检测越隐蔽。先观察启动日志与退出点，再逐步向后排查。</p>
+
 <h2 id="sec-3">EV09.3 TracerPid 与 ptrace 检测</h2>
-<p>读取 <code>/proc/self/status</code> 的 TracerPid 是最常见做法；native 可直接 open/read，Java 可用 Runtime.exec 或文件 API。ptrace 自附加（PTRACE_TRACEME）会让后续调试器无法附加；还有的调用 ptrace(PTRACE_ATTACH) 检查是否已有 tracer。</p>
-<p>应对时可在目标进程内 hook open/read 过滤 status，或 hook ptrace 返回成功/合理值；但要注意 native 直接 syscall 可能绕过 libc hook，此时需内联 hook 系统调用入口或在更底层处理。</p>
+<p>Linux 下被调试进程的 <code>/proc/self/status</code> 中 <code>TracerPid</code> 非 0；壳也常用 <code>ptrace(PTRACE_TRACEME)</code> 自附加，使外部调试器无法再附加。检测与观察方法：</p>
+<ol>
+<li>查看目标进程的 <code>TracerPid</code>；</li>
+<li>检查是否已有子进程/守护进程对其 ptrace；</li>
+<li>观察进程在附加调试器前后的行为差异（退出、日志、网络上报）；</li>
+<li>注意某些检测只在特定时机执行，过早附加可能错过。</li>
+</ol>
+<p>研究时不需要破坏 ptrace 机制，优先考虑无附加的内存 dump 或内核观测，或者判断该检测是否只影响调试而不影响其他分析方式。</p>
+
 <h2 id="sec-4">EV09.4 断点扫描、完整性校验与时序</h2>
-<p>断点扫描会读取函数入口或代码段，检查是否出现 <code>BRK</code>/<code>INT3</code> 等断点指令或用 CRC/哈希比对代码段。时序检测测量一段计算耗时，如果被单步/断点拖慢就判定被调试。还有用信号处理（故意触发 SIGTRAP/SIGSEGV）观察是否被吞掉。</p>
-<p>这类检测对“临时附加调试器”很有效。研究时优先硬件断点/Stalker 之外的低侵入方式，或者接受“先过检测再附加”的节奏；如果必须 patch，就定位校验结果的实际消费者，而不是简单把所有检测函数返回 false。</p>
+<ul>
+<li><strong>断点扫描</strong>：检查函数入口是否被替换成 <code>0xCC</code>（x86 软件断点）或 BRK 指令（ARM），或入口跳转是否被改；</li>
+<li><strong>代码校验</strong>：计算函数/段哈希与预期比较，检测内存 patch；</li>
+<li><strong>时序检测</strong>：测量一段代码执行时间，若明显变长可能认为被调试/Hook；受设备性能影响大，需多次采样与阈值调优；</li>
+<li><strong>时钟/信号</strong>：检测时钟被修改、异常信号处理，作为辅助信号。</li>
+</ul>
+<p>这些检测误报率不低，尤其时序检测在低端机或繁忙系统上容易误判。评估时要在不同设备上测试。</p>
+
 <h2 id="sec-5">EV09.5 多进程与信号守护</h2>
-<p>双进程守护：主进程与子进程互相 ptrace/监控，一个退出另一个拉起或上报；也有的把检测放在独立 provider/remote 进程，降低被一次性 Hook 的概率。应对时需要枚举进程/线程关系（ps、/proc、Binder 通信），找到真正的检测执行者。</p>
-<p>信号层面：注册 SIGTRAP/SIGSEGV handler，检测异常是否按预期到达；调试器接管会改变信号路径。分析时用 <code>handle</code> 让调试器透传信号，或在 Frida 里 hook sigaction 观察注册的 handler。</p>
+<p>常见做法是 App 启动一个或多个子进程（如 <code>:guard</code>、<code>:daemon</code>），通过管道/共享内存与主进程通信：</p>
+<ul>
+<li>子进程定期检查主进程是否存活、是否被调试；</li>
+<li>主进程检测到异常后通知子进程退出或清理数据；</li>
+<li>通过信号（如 SIGTRAP）处理流程增加调试难度。</li>
+</ul>
+<p>分析时先列出进程树与通信方式（<code>ps</code>、<code>/proc</code>、日志），观察退出时哪个进程先动。不要盲目 kill 子进程，可能触发主进程立即退出。</p>
+
 <h2 id="sec-6">EV09.6 开发与测试矩阵</h2>
-<p>如果为自己的 App 设计反调试，应分等级：基础检测用于提高门槛，高风险操作前做加强检测；所有检测必须有降级/申诉策略，避免误伤正常用户。测试矩阵覆盖：无调试器、gdb/lldb、Frida attach/spawn、多线程、不同 Android 版本与 ABI、模拟器/真机。</p>
-<aside class="note"><span class="note-tag">要点</span><div>反调试的目标是提高攻击成本，不是让分析完全不可能。过度检测会增加崩溃率和维护成本，也可能被应用商店/合规审查关注。</div></aside>
+<div class="tbl"><table>
+<thead><tr><th>测试项</th><th>方法</th><th>关注指标</th></tr></thead><tbody>
+<tr><td>正常环境</td><td>未 root、未调试真机启动并使用核心功能</td><td>无误报、启动耗时正常</td></tr>
+<tr><td>可访问性/开发选项</td><td>开启开发者选项、无障碍服务</td><td>不应被误判为调试</td></tr>
+<tr><td>不同 Android 版本</td><td>覆盖主流版本与厂商 ROM</td><td>检测字段兼容</td></tr>
+<tr><td>低端设备</td><td>低性能机跑时序检测</td><td>时序阈值是否稳定</td></tr>
+<tr><td>调试器附加</td><td>授权测试环境验证检测</td><td>是否按预期响应</td></tr>
+</tbody></table></div>
+<p>开发者侧建议检测异步执行、结果分级使用、避免在主线程做重活，并给正常用户留申诉或降级路径。</p>
+
 <h2 id="sec-7">EV09.7 分析者的排查顺序</h2>
 <ol>
-<li>确认是不是反调试：无工具运行正常，附加调试器/Frida 后退出或异常。</li>
-<li>看 logcat/tombstone：是否出现主动 exit、abort、SIGTRAP 或 SELinux denial。</li>
-<li>枚举线程/进程/加载库：找检测线程、守护进程和可疑 so。</li>
-<li>在文件/系统调用层观测：open status、ptrace、kill、定时器调用。</li>
-<li>用最小 Hook 隐藏单个信号，逐步定位触发点。</li>
+<li>先确认异常时间点：启动阶段还是某个页面/操作后；</li>
+<li>看 logcat、退出码、崩溃栈与进程树；</li>
+<li>用最小化观测定位可疑检测（文件读取、属性、ptrace、信号）；</li>
+<li>单变量验证：只改变一个因素，看结果是否变化；</li>
+<li>记录检测点与影响，判断是否必须处理，还是改用其他分析路线；</li>
+<li>把复现步骤和现象写入笔记，方便后续样本对比。</li>
 </ol>
-<h2 id="sec-8">EV09.8 本章自测</h2>
-<ul>
-<li>常见反调试检测面有哪些？分别在 Java 还是 native 层？</li>
-<li>TracerPid 检测的原理是什么？为什么 hook libc 可能不够？</li>
-<li>时序检测如何判断被调试？如何降低被检测概率？</li>
-<li>双进程守护给分析带来什么麻烦？如何定位检测进程？</li>
-<li>为自己的 App 设计反调试时需要考虑哪些误报与降级策略？</li>
-</ul>
+<p>如果检测只针对调试器，改用内存 dump 或 eBPF 观测可能更省事；如果检测影响整个分析环境，先评估投入产出，不必为一个样本死磕。研究仅在授权设备和样本上开展。</p>
 <figure class="flow" data-key="ev09_antidbg">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -284,7 +316,16 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">在多版本与多线程环境回归</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>系统化反调试靠多层、分散部署和组合信号，而不是单个技巧。分析时先确认触发条件，再枚举进程/线程/系统调用，用最小改动逐个排除；设计时则要平衡强度、性能与误报。</div></aside>
+<h2 id="sec-8">EV09.8 本章自测</h2>
+<ul>
+<li>反调试检测面包括哪些类别？</li>
+<li>为什么成熟方案要把检测分散在不同时机和进程？</li>
+<li>TracerPid 与 ptrace 自附加分别有什么作用？</li>
+<li>时序检测为什么会误报？如何降低误报？</li>
+<li>多进程守护的常见行为是什么？分析时要注意什么？</li>
+<li>分析者遇到反调试时的排查顺序是什么？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>系统化反调试组合状态、环境、代码、时序、信号与完整性检测，并分布在启动、业务路径与守护进程中。开发侧要控制误报与性能；分析侧先定位触发时机与检测点，再选择最小侵入路线或替代采集方式。</div></aside>
 </article>
 <div class="pager"><a href="ev08-integrity.html"><span class="dir">上一讲</span>EV08 Play Integrity、Key Attestation 与设备完整性</a><a href="ev10-anti-hook.html" style="text-align:right"><span class="dir">下一讲</span>EV10 反 Hook 与内存完整性检测</a></div>
 </main>

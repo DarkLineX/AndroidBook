@@ -231,38 +231,28 @@
 
 <h2 id="sec-1">R05.1 AVB 的两道校验</h2>
 <figure>
-<img src="../assets/f_r04_avb.png" alt="图 R05-1" width="1080">
+<img src="../assets/f_r04_avb.svg" alt="图 R05-1" width="1080">
 <figcaption><b>图 R05-1</b><span>AVB 与 dm-verity：启动时校验一次，运行时按块校验</span></figcaption>
 </figure>
 
-<figure class="anim" data-delay="860" data-n="5" data-key="a_avb">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">AVB 校验链：设备为什么只认签过名的镜像</span>
+<figure class="flow" data-key="a_avb">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">AVB 校验链：设备为什么只认签过名的镜像</b>
+    <span class="flow-sub">vbmeta 存哈希与签名 → boot 时逐级校验 → 不通过就拒绝启动</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">vbmeta 分区记录各分区哈希、大小与描述符</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">发布方用私钥对 vbmeta 签名，公钥内置在设备里</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">开机时读入分区，计算其哈希</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">把算出的哈希与 vbmeta 里记录的值比较</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">匹配则继续启动；不匹配就停住，进入恢复或直接报错</span></div>
   </div>
-  <p class="anim-sub">vbmeta 存哈希与签名 → boot 时逐级校验 → 不通过就拒绝启动</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_avb/f00.png" alt="AVB 校验链：设备为什么只认签过名的镜像 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>vbmeta 分区记录各分区哈希、大小与描述符</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. vbmeta 分区记录各分区哈希、大小与描述符</button>
-    <button type="button" data-i="1">2. 发布方用私钥对 vbmeta 签名，公钥内置在设备里</button>
-    <button type="button" data-i="2">3. 开机时读入分区，计算其哈希</button>
-    <button type="button" data-i="3">4. 把算出的哈希与 vbmeta 里记录的值比较</button>
-    <button type="button" data-i="4">5. 匹配则继续启动；不匹配就停住，进入恢复或直接报错</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_avb.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["vbmeta 分区记录各分区哈希、大小与描述符", "发布方用私钥对 vbmeta 签名，公钥内置在设备里", "开机时读入分区，计算其哈希", "把算出的哈希与 vbmeta 里记录的值比较", "匹配则继续启动；不匹配就停住，进入恢复或直接报错"]</script>
 
 <div class="tbl"><table>
 <thead><tr><th>阶段</th><th>校验什么</th><th>失败后果</th></tr></thead><tbody>
@@ -322,34 +312,6 @@ fastboot flash boot boot.img</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">对不上就返回 I/O 错误，篡改当场暴露</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_vbmeta">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">vbmeta 与 dm-verity：运行时也要验</span>
-  </div>
-  <p class="anim-sub">启动时校验一次，运行时按块校验；改一块数据就露馅</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_vbmeta/f00.png" alt="vbmeta 与 dm-verity：运行时也要验 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>每块数据的哈希逐层汇总成一棵哈希树</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 每块数据的哈希逐层汇总成一棵哈希树</button>
-    <button type="button" data-i="1">2. 树的根哈希写进 vbmeta，作为信任起点</button>
-    <button type="button" data-i="2">3. dm-verity 把分区挂成只读设备</button>
-    <button type="button" data-i="3">4. 每次读一个块，就按树校验一次它的哈希</button>
-    <button type="button" data-i="4">5. 对不上就返回 I/O 错误，篡改当场暴露</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_vbmeta.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["每块数据的哈希逐层汇总成一棵哈希树", "树的根哈希写进 vbmeta，作为信任起点", "dm-verity 把分区挂成只读设备", "每次读一个块，就按树校验一次它的哈希", "对不上就返回 I/O 错误，篡改当场暴露"]</script>
 
 <aside class="note"><span class="note-tag">要点</span><div>AVB 不是“签名就完事”：<strong>签名、公钥、设备状态</strong>三者要一致。解锁设备是前提，user 版本上不能随意改。</div></aside>
 

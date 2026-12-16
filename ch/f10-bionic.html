@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>线程名只是一个标签，改掉它成本很低；但系统在内存里还留着一份「这个线程是什么、从哪儿开始跑」的登记表，那份东西不是改个名字就能变的。</p><p>麻烦就在这：名字洗白了，登记表还是原样。而且登记表和名字之间、和栈的位置之间必须能对上——只改一处，另外几处就露馅。</p><p>这一章讲这个结构体的关键字段、检测怎么利用它、以及要洗干净得动哪四处（少洗一处，另外三处就会互相矛盾）。</p></div></aside>
 <h2 id="sec-1">10.1 结构体里的关键字段</h2>
 <figure>
-<img src="../assets/f_f10.png" alt="图 F10-1" width="1080">
+<img src="../assets/f_f10.svg" alt="图 F10-1" width="1080">
 <figcaption><b>图 F10-1</b><span>pthread_internal_t 的字段与要洗干净的四处</span></figcaption>
 </figure>
 <div class="code">
@@ -383,34 +383,6 @@ void* tls = __get_tls();
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">确认偏移后，读写目标字段完成适配</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_bionic_thread">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">bionic 线程结构体：字段偏移怎么定</span>
-  </div>
-  <p class="anim-sub">不同 Android 版本结构体不同，靠特征字段与偏移探测来适配</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_bionic_thread/f00.png" alt="bionic 线程结构体：字段偏移怎么定 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>pthread_self 返回当前线程结构体的地址</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. pthread_self 返回当前线程结构体的地址</button>
-    <button type="button" data-i="1">2. 在结构体内寻找 tid、栈地址等可辨识的特征字段</button>
-    <button type="button" data-i="2">3. 用已知值反推出字段在结构体中的偏移</button>
-    <button type="button" data-i="3">4. 与 /proc/self/task 下的实际数据对照校验</button>
-    <button type="button" data-i="4">5. 确认偏移后，读写目标字段完成适配</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_bionic_thread.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["pthread_self 返回当前线程结构体的地址", "在结构体内寻找 tid、栈地址等可辨识的特征字段", "用已知值反推出字段在结构体中的偏移", "与 /proc/self/task 下的实际数据对照校验", "确认偏移后，读写目标字段完成适配"]</script>
 
 </article>
 <div class="pager"><a href="f09-relocation.html"><span class="dir">上一讲</span>F09 Frida 自定义 linker</a><a href="f11-maps.html" style="text-align:right"><span class="dir">下一讲</span>F11 当前工程隐藏与兼容处理总表</a></div>

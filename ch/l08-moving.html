@@ -223,7 +223,7 @@
 <div class="ch-head"><span class="ch-no">L08</span><h1>Android 14 / 16 分层适配</h1><p class="ch-en">moving GC、declaring-class 引用、API 36 gate、跨版本回归</p></div>
 <p class="lead">版本差异不是“改个常量”，而是“引用语义变了”。</p>
 <figure>
-<img src="../assets/l_l08.png" alt="图 L8-1" width="1080">
+<img src="../assets/l_l08.svg" alt="图 L8-1" width="1080">
 <figcaption><b>图 L8-1</b><span>四个变化点与对应策略</span></figcaption>
 </figure>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>版本适配最容易被误解成“改个常量”。实际上 Android 14 到 16 变的是<strong>引用的语义</strong>：垃圾回收器会移动对象了（moving GC），你手里那个裸指针可能下一秒就指向别处；“谁声明了这个类”这件事的引用方式也变了。</p><p>这一类变化没法靠“试出来正确值”解决，只能靠<strong>分层</strong>：把“跟版本相关”的部分抽成一层，上层逻辑完全不感知版本。</p><p>这一章讲四个变化点分别动了什么、适配层为什么值这个钱、以及跨版本回归该怎么做。</p></div></aside>
@@ -386,34 +386,6 @@ adb shell ls /data/tombstones/ | tail -1</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">在每个目标版本上跑同一套用例做回归</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_layer_adapt">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">分层适配：一次改动怎么落到多个版本</span>
-  </div>
-  <p class="anim-sub">接口层、行为层、策略层分开，每层按版本做分支</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_layer_adapt/f00.png" alt="分层适配：一次改动怎么落到多个版本 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>抽出一层跨版本保持不变的接口</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 抽出一层跨版本保持不变的接口</button>
-    <button type="button" data-i="1">2. 列出目标版本之间的行为差异</button>
-    <button type="button" data-i="2">3. 把实现拆成接口层、行为层、策略层</button>
-    <button type="button" data-i="3">4. 只在策略层做版本判断，其余层保持统一</button>
-    <button type="button" data-i="4">5. 在每个目标版本上跑同一套用例做回归</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_layer_adapt.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["抽出一层跨版本保持不变的接口", "列出目标版本之间的行为差异", "把实现拆成接口层、行为层、策略层", "只在策略层做版本判断，其余层保持统一", "在每个目标版本上跑同一套用例做回归"]</script>
 
 </article>
 <div class="pager"><a href="l07-generated.html"><span class="dir">上一讲</span>L07 Android 16 ART / JVMTI 根因修复</a><a href="l09-classloader.html" style="text-align:right"><span class="dir">下一讲</span>L09 侧信道与结构差分检测</a></div>

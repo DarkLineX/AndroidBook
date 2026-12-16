@@ -231,7 +231,7 @@
 
 <h2 id="sec-1">AR06.1 向量寄存器与指令</h2>
 <figure>
-<img src="../assets/f_ar06_neon.png" alt="图 AR06-1" width="1080">
+<img src="../assets/f_ar06_neon.svg" alt="图 AR06-1" width="1080">
 <figcaption><b>图 AR06-1</b><span>NEON / 浮点：128 位向量寄存器怎么用</span></figcaption>
 </figure>
 
@@ -273,34 +273,24 @@ sha256h q0, q1, v2.4s     ; SHA-256 一轮</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">循环里对同一块数据反复异或移位：CRC 或简单混淆</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_ar_algo">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">从指令形状猜用途</span>
+<figure class="flow" data-key="a_ar_algo">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">从指令形状猜用途</b>
+    <span class="flow-sub">先看数据宽度与指令类别，再定位常量与循环</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">大量 ldr qN + eor / add：块加密或校验</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">出现 aese / sha256h：AES / SHA 硬件指令</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">出现 sdiv / udiv 与取模：可能是哈希表或编码</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">fadd / fmul / fsqrt：浮点数学或物理计算</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">循环里对同一块数据反复异或移位：CRC 或简单混淆</span></div>
   </div>
-  <p class="anim-sub">先看数据宽度与指令类别，再定位常量与循环</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_algo/f00.png" alt="从指令形状猜用途 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>大量 ldr qN + eor / add：块加密或校验</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 大量 ldr qN + eor / add：块加密或校验</button>
-    <button type="button" data-i="1">2. 出现 aese / sha256h：AES / SHA 硬件指令</button>
-    <button type="button" data-i="2">3. 出现 sdiv / udiv 与取模：可能是哈希表或编码</button>
-    <button type="button" data-i="3">4. fadd / fmul / fsqrt：浮点数学或物理计算</button>
-    <button type="button" data-i="4">5. 循环里对同一块数据反复异或移位：CRC 或简单混淆</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_algo.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["大量 ldr qN + eor / add：块加密或校验", "出现 aese / sha256h：AES / SHA 硬件指令", "出现 sdiv / udiv 与取模：可能是哈希表或编码", "fadd / fmul / fsqrt：浮点数学或物理计算", "循环里对同一块数据反复异或移位：CRC 或简单混淆"]</script>
 
 <div class="tbl"><table>
 <thead><tr><th>特征</th><th>可能是什么</th><th>下一步</th></tr></thead><tbody>
@@ -316,7 +306,7 @@ sha256h q0, q1, v2.4s     ; SHA-256 一轮</code></pre>
 <h2 id="sec-2b">AR06.2b 通道数就是信息：从元素宽度反推数据语义</h2>
 <p>NEON 的 128 位寄存器没有「类型」，只有<strong>你怎么切它</strong>。切法（<code>.16b</code> / <code>.8h</code> / <code>.4s</code> / <code>.2d</code>）直接暴露了数据是什么：字节流、16 位采样还是 32 位整数。</p>
 <figure>
-<img src="../assets/f_ar17_neon.png" alt="NEON 通道划分与数据语义" width="1080">
+<img src="../assets/f_ar17_neon.svg" alt="NEON 通道划分与数据语义" width="1080">
 <figcaption><b>图 AR06-2</b><span>同一条 128 位寄存器，四种切法对应四类数据</span></figcaption>
 </figure>
 
@@ -339,34 +329,6 @@ sha256h q0, q1, v2.4s     ; SHA-256 一轮</code></pre>
   </div>
 </figure>
 
-<figure class="anim" data-delay="880" data-n="5" data-key="a_ar_neon">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">NEON 识别：从数据形状猜出算法</span>
-  </div>
-  <p class="anim-sub">看寄存器宽度 → 看指令后缀 → 看访存步长 → 猜算法</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_neon/f00.png" alt="NEON 识别：从数据形状猜出算法 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>先看是不是 v0–v31：128 位向量寄存器，一次能装很多个数据</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 先看是不是 v0–v31：128 位向量寄存器，一次能装很多个数据</button>
-    <button type="button" data-i="1">2. 看指令后缀的元素宽度：.i8 是 16 通道，.i16 是 8 通道，.i32 是 4 通道</button>
-    <button type="button" data-i="2">3. vadd / vmul / veor / vshl 这些是按通道并行计算的批量运算</button>
-    <button type="button" data-i="3">4. vld1 / vst1 一次搬 16 字节，说明处理的是整块数据而不是单个变量</button>
-    <button type="button" data-i="4">5. 宽寄存器 + 小元素宽度 + 批量访存，通常就是哈希、加密轮函数或图像滤镜</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_neon.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["先看是不是 v0–v31：128 位向量寄存器，一次能装很多个数据", "看指令后缀的元素宽度：.i8 是 16 通道，.i16 是 8 通道，.i32 是 4 通道", "vadd / vmul / veor / vshl 这些是按通道并行计算的批量运算", "vld1 / vst1 一次搬 16 字节，说明处理的是整块数据而不是单个变量", "宽寄存器 + 小元素宽度 + 批量访存，通常就是哈希、加密轮函数或图像滤镜"]</script>
 
 <div class="tbl"><table>
 <thead><tr><th>写法</th><th>通道数</th><th>每个通道</th><th>典型数据</th></tr></thead><tbody>

@@ -260,38 +260,28 @@ vendor/&lt;vendor&gt;/&lt;codename&gt;/
 </tbody></table></div>
 
 <figure>
-<img src="../assets/f_r02_device.png" alt="图 R02-1" width="1080">
+<img src="../assets/f_r02_device.svg" alt="图 R02-1" width="1080">
 <figcaption><b>图 R02-1</b><span>设备配置四件套，以及编译时谁读谁</span></figcaption>
 </figure>
 
-<figure class="anim" data-delay="860" data-n="5" data-key="a_device_tree">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Device Tree 与 Vendor：让一台机器能被编出来</span>
+<figure class="flow" data-key="a_device_tree">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">Device Tree 与 Vendor：让一台机器能被编出来</b>
+    <span class="flow-sub">device tree 描述硬件 → vendor blobs 提供闭源库 → 两者一起被加载</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">设备树描述内存、中断、引脚与外设节点，内核按它初始化硬件</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">BoardConfig.mk 定义分区大小、内核路径与 AVB 参数</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">从原厂包提取 vendor blobs：闭源的 so 与固件</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">init 脚本在启动时挂载分区、设置属性、拉起服务</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">最后能 lunch 通过并编出完整镜像，移植才算起步</span></div>
   </div>
-  <p class="anim-sub">device tree 描述硬件 → vendor blobs 提供闭源库 → 两者一起被加载</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_device_tree/f00.png" alt="Device Tree 与 Vendor：让一台机器能被编出来 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>设备树描述内存、中断、引脚与外设节点，内核按它初始化硬件</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 设备树描述内存、中断、引脚与外设节点，内核按它初始化硬件</button>
-    <button type="button" data-i="1">2. BoardConfig.mk 定义分区大小、内核路径与 AVB 参数</button>
-    <button type="button" data-i="2">3. 从原厂包提取 vendor blobs：闭源的 so 与固件</button>
-    <button type="button" data-i="3">4. init 脚本在启动时挂载分区、设置属性、拉起服务</button>
-    <button type="button" data-i="4">5. 最后能 lunch 通过并编出完整镜像，移植才算起步</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_device_tree.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["设备树描述内存、中断、引脚与外设节点，内核按它初始化硬件", "BoardConfig.mk 定义分区大小、内核路径与 AVB 参数", "从原厂包提取 vendor blobs：闭源的 so 与固件", "init 脚本在启动时挂载分区、设置属性、拉起服务", "最后能 lunch 通过并编出完整镜像，移植才算起步"]</script>
 
 <h2 id="sec-3">R02.3 Vendor Blobs 怎么来</h2>
 <p>原厂镜像里有很多闭源 <code>.so</code> 与固件。提取它们通常有两条路：</p>
@@ -317,34 +307,6 @@ vendor/&lt;vendor&gt;/&lt;codename&gt;/
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">验证 init 脚本与 SELinux 标签，确保开机时能被加载</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_vendor_blobs">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">提取 Vendor Blobs：从原厂包里把闭源部分挖出来</span>
-  </div>
-  <p class="anim-sub">解包原厂镜像 → 找 so 与固件 → 写 vendor.mk → 补齐依赖</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_vendor_blobs/f00.png" alt="提取 Vendor Blobs：从原厂包里把闭源部分挖出来 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>把原厂的 system.img、vendor.img 解开，得到文件树</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 把原厂的 system.img、vendor.img 解开，得到文件树</button>
-    <button type="button" data-i="1">2. 筛选出闭源的 so、固件与配置文件</button>
-    <button type="button" data-i="2">3. 写 vendor.mk，为每个文件声明模块名与安装路径</button>
-    <button type="button" data-i="3">4. 补齐依赖：缺的库要么从别处取，要么自己编一份</button>
-    <button type="button" data-i="4">5. 验证 init 脚本与 SELinux 标签，确保开机时能被加载</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_vendor_blobs.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["把原厂的 system.img、vendor.img 解开，得到文件树", "筛选出闭源的 so、固件与配置文件", "写 vendor.mk，为每个文件声明模块名与安装路径", "补齐依赖：缺的库要么从别处取，要么自己编一份", "验证 init 脚本与 SELinux 标签，确保开机时能被加载"]</script>
 
 <div class="code">
 <div class="code-title">vendor.mk 片段</div>

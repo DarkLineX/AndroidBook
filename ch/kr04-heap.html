@@ -237,38 +237,28 @@
 <li>不同 CPU 的 freelist 相互独立，这会影响“占位”是否成功。</li>
 </ul>
 <figure>
-<img src="../assets/f_kr04_heap.png" alt="图 KR04-1" width="1080">
+<img src="../assets/f_kr04_heap.svg" alt="图 KR04-1" width="1080">
 <figcaption><b>图 KR04-1</b><span>SLUB 缓存：同尺寸对象紧挨着放，越界读能碰到谁取决于邻居是谁</span></figcaption>
 </figure>
 
-<figure class="anim" data-delay="880" data-n="5" data-key="a_kr_slub">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">SLUB 空闲链表：堆利用为什么要“先占位再释放”</span>
+<figure class="flow" data-key="a_kr_slub">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">SLUB 空闲链表：堆利用为什么要“先占位再释放”</b>
+    <span class="flow-sub">分配 → 释放进 freelist → 再分配拿到同一块 → 写坏指针</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">kmalloc 按请求大小选一个 slab cache，从空闲链表取一块内存</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">kfree 把对象挂回该 cache 的 freelist，通常插在头部</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">紧接着同尺寸的分配会拿到刚释放的那一块，这是 UAF 的基础</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">若还有指针指向已释放对象，或写越过边界，就能覆盖邻近对象</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">覆盖目标对象的函数指针或长度字段，把一次写变成任意读写</span></div>
   </div>
-  <p class="anim-sub">分配 → 释放进 freelist → 再分配拿到同一块 → 写坏指针</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_kr_slub/f00.png" alt="SLUB 空闲链表：堆利用为什么要“先占位再释放” 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>kmalloc 按请求大小选一个 slab cache，从空闲链表取一块内存</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. kmalloc 按请求大小选一个 slab cache，从空闲链表取一块内存</button>
-    <button type="button" data-i="1">2. kfree 把对象挂回该 cache 的 freelist，通常插在头部</button>
-    <button type="button" data-i="2">3. 紧接着同尺寸的分配会拿到刚释放的那一块，这是 UAF 的基础</button>
-    <button type="button" data-i="3">4. 若还有指针指向已释放对象，或写越过边界，就能覆盖邻近对象</button>
-    <button type="button" data-i="4">5. 覆盖目标对象的函数指针或长度字段，把一次写变成任意读写</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kr_slub.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["kmalloc 按请求大小选一个 slab cache，从空闲链表取一块内存", "kfree 把对象挂回该 cache 的 freelist，通常插在头部", "紧接着同尺寸的分配会拿到刚释放的那一块，这是 UAF 的基础", "若还有指针指向已释放对象，或写越过边界，就能覆盖邻近对象", "覆盖目标对象的函数指针或长度字段，把一次写变成任意读写"]</script>
 
 <h2 id="sec-2">KR04.2 占位与释放的节奏</h2>
 <p>一个典型的堆布局操作序列：</p>
@@ -297,34 +287,6 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">多读出来的部分落在相邻对象上，泄露里面的指针</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_msg_msg">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">msg_msg 堆布局：越界读是怎么读到别人的数据</span>
-  </div>
-  <p class="anim-sub">消息头 + 消息体连续分配 → 溢出长度 → 读到相邻对象</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_msg_msg/f00.png" alt="msg_msg 堆布局：越界读是怎么读到别人的数据 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>msgsnd 会为每条消息分配一个 msg_msg 结构</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. msgsnd 会为每条消息分配一个 msg_msg 结构</button>
-    <button type="button" data-i="1">2. 结构头部有链表指针、类型、长度与 next 指针</button>
-    <button type="button" data-i="2">3. 消息体紧跟在头部后面，长度由发送方控制</button>
-    <button type="button" data-i="3">4. 如果能改掉长度字段，读消息时就会多读一截</button>
-    <button type="button" data-i="4">5. 多读出来的部分落在相邻对象上，泄露里面的指针</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_msg_msg.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["msgsnd 会为每条消息分配一个 msg_msg 结构", "结构头部有链表指针、类型、长度与 next 指针", "消息体紧跟在头部后面，长度由发送方控制", "如果能改掉长度字段，读消息时就会多读一截", "多读出来的部分落在相邻对象上，泄露里面的指针"]</script>
 
 <h2 id="sec-3">KR04.3 常见可占位对象</h2>
 <div class="tbl"><table>

@@ -233,7 +233,7 @@
 </tbody></table></div>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>把一段自定义指令翻译成机器能执行的东西，本质就是「写一个编译器」。这件事有一整套成熟的方法，学过的人几天能上手，没学过的要摸索几个月。</p><p>这一节讲这个先后顺序的道理。读完你不会再从「背指令表」开始，而会先建立「词法、语法、中间表示、生成」这套框架。</p></div></aside>
 <figure>
-<img src="../assets/x_vmp.png" alt="图 P01-1" width="1080">
+<img src="../assets/x_vmp.svg" alt="图 P01-1" width="1080">
 <figcaption><b>图 P01-1</b><span>VMP 分析的五个步骤：找 dispatcher、找 handler 表、定义语义、翻译成 IR、重建控制流</span></figcaption>
 </figure>
 
@@ -337,34 +337,6 @@ for op in code:
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">回到 dispatcher 继续循环，直到 EXIT</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_vmp">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">VMP：一段指令是怎么被“解释”出来的</span>
-  </div>
-  <p class="anim-sub">dispatcher 循环 + handler 表，五帧看懂自定义字节码</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_vmp/f00.png" alt="VMP：一段指令是怎么被“解释”出来的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>pc 指向自定义字节码，取出当前 opcode</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. pc 指向自定义字节码，取出当前 opcode</button>
-    <button type="button" data-i="1">2. 用 opcode 索引 handler 表，拿到处理函数</button>
-    <button type="button" data-i="2">3. 执行 handler，用虚拟寄存器模拟一条语义</button>
-    <button type="button" data-i="3">4. 更新 pc 与虚拟上下文（栈、寄存器、标志）</button>
-    <button type="button" data-i="4">5. 回到 dispatcher 继续循环，直到 EXIT</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_vmp.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["pc 指向自定义字节码，取出当前 opcode", "用 opcode 索引 handler 表，拿到处理函数", "执行 handler，用虚拟寄存器模拟一条语义", "更新 pc 与虚拟上下文（栈、寄存器、标志）", "回到 dispatcher 继续循环，直到 EXIT"]</script>
 <h2 id="sec-12">一句源码走完正向编译链</h2>
 <ol><li><strong>词法分析器</strong> → 对 <strong>字符流 `a = b + 1;`</strong> → 切成 token（<code>ID(a)</code> <code>ASSIGN</code> <code>ID(b)</code> <code>PLUS</code> <code>NUM(1)</code> <code>SEMI</code>）→ 结果是丢掉了空格和换行，只留下带类型的记号序列。</li><li><strong>语法分析器</strong> → 对 <strong>token 序列</strong> → 按优先级把 <code>b + 1</code> 先收成一个表达式节点，再挂到赋值节点下 → 结果是一棵 AST，树根是 <code>Assign</code>，左子是 <code>a</code>，右子是 <code>Add(b, 1)</code>。</li><li><strong>IR 生成</strong> → 对 <strong>AST</strong> → 后序遍历，给每个中间结果分配临时变量 → 结果是三地址码 <code>t0 = b + 1</code> 和 <code>a = t0</code>，控制流第一次变成线性的。</li><li><strong>SSA 改写</strong> → 对 <strong>三地址码</strong> → 给每次定义换一个新版本号（<code>b_1</code>、<code>t0_1</code>、<code>a_1</code>）→ 结果是每个名字只被赋一次值，常量传播和死代码消除可以直接跑。</li><li><strong>优化器</strong> → 对 <strong>SSA</strong> → 若 <code>b</code> 是编译期常量就折叠、若 <code>a</code> 之后没被用就整条删掉 → 结果是 IR 变短，但语义完全不变，这也解释了为什么反编译出来的代码常常「不像人写的」。</li><li><strong>后端</strong> → 对 <strong>IR</strong> → 做寄存器分配、选指令、排基本块 → 结果是几条 ARM64 指令，CFG 里的边变成 <code>b.eq</code> / <code>b</code> 这样的跳转。</li></ol>
 <h2 id="sec-13">VMP 把这条链倒着放给你看</h2>

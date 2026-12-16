@@ -223,7 +223,7 @@
 <div class="ch-head"><span class="ch-no">T01</span><h1>训练营一：给自写靶场 App 加一道检测，再绕过它</h1><p class="ch-en">从“造”到“破”，一个完整闭环</p></div>
 <p class="lead">很多人学了很久却做不出东西，原因很简单：从来没走完过一次完整闭环。</p>
 <figure>
-<img src="../assets/x_trainloop.png" alt="图 T1-1" width="1080">
+<img src="../assets/x_trainloop.svg" alt="图 T1-1" width="1080">
 <figcaption><b>图 T1-1</b><span>造 → 验 → 破 → 加固 → 再破 → 记录 的六步闭环</span></figcaption>
 </figure>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>「闭环」听着抽象，落到手上就是四件事：先让它按你的意思正常工作，再自己动手把它打坏，然后补上一块，再打一次。</p><p>走完这一圈你会发现，最难的不是技术，是「我以为是这样的」和「实际是这样的」之间那道缝——而这道缝只能靠亲手撞一次才知道在哪。</p><p>这一章的任务：给一个自写的小 App 加三道检测，然后一道道绕过它。三道检测分别对应静态、结构、时序三个层次，难度递增。</p></div></aside>
@@ -366,34 +366,6 @@ adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">换一条信号重新验证，确认是否还有效</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_training1">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">训练营一：加一道检测，再绕过它</span>
-  </div>
-  <p class="anim-sub">先自己写检测，再自己绕，才能看清两边的边界</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_training1/f00.png" alt="训练营一：加一道检测，再绕过它 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>在自写靶场 App 里加入一条检测逻辑</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 在自写靶场 App 里加入一条检测逻辑</button>
-    <button type="button" data-i="1">2. 确认这条检测能正确触发并给出结论</button>
-    <button type="button" data-i="2">3. 分析它依据了哪些信号、权重如何</button>
-    <button type="button" data-i="3">4. 只针对这条依据做处理</button>
-    <button type="button" data-i="4">5. 换一条信号重新验证，确认是否还有效</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_training1.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["在自写靶场 App 里加入一条检测逻辑", "确认这条检测能正确触发并给出结论", "分析它依据了哪些信号、权重如何", "只针对这条依据做处理", "换一条信号重新验证，确认是否还有效"]</script>
 
 <h2 id="deep-2">深入：工具只是手，思路才是脑</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>

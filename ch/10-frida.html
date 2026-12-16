@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>frida 是这套东西里最常用的工具，但大部分人只会背 API。这一章不讲 API，讲它内部是怎么排布工作的：你在电脑上敲的那条命令，最后是怎么变成手机里某个进程中的一段 JS 在跑。</p><p>整条链有五个环节：电脑端的命令行、手机里的 server、把 agent 塞进目标进程的注入器、agent 里的运行时、以及你写的那段脚本。每一环都有自己的职责和通信方式。</p><p>为什么要弄清这个？因为<strong>排查问题时，你必须先知道问题出在哪一环</strong>。脚本没反应，可能是脚本本身错、可能是注入没成功、可能是 server 没起来、也可能是端口没通——四件事的修法完全不同。</p></div></aside>
 <h2 id="sec-1">10.1 五段式启动</h2>
 <figure>
-<img src="../assets/f10_frida_boot.png" alt="图 10-1" width="1080">
+<img src="../assets/f10_frida_boot.svg" alt="图 10-1" width="1080">
 <figcaption><b>图 10-1</b><span>从 host 命令行到脚本执行的五段链路</span></figcaption>
 </figure>
 <ol><li><strong>host 端</strong>：<code>frida-tools</code> 通过 <code>frida-core</code> 连接设备（USB 走 adb forward，或直接 TCP）。</li><li><strong>设备端 server</strong>：<code>frida-server</code> 监听端口，管理 Session、进程枚举、注入。</li><li><strong>注入器</strong>：ptrace 进目标，或走 zygote 门控；把 agent so 映射进目标地址空间。</li><li><strong>agent</strong>：自带 Gum（插桩引擎）与 JS 运行时（QuickJS 或 V8），跑你的脚本。</li><li><strong>脚本</strong>：<code>createScript()</code> 把源码交给 agent 的运行时编译求值，<code>send()</code> 的消息再经 agent → server → host 中转到终端。</li></ol>
@@ -306,34 +306,6 @@ frida -U -f com.app -l a.js    # 能进 = 注入通了
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">agent 启动 Gum 与 JS 线程，脚本开始注册 hook</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_frida">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Frida 从敲下命令到 hook 生效</span>
-  </div>
-  <p class="anim-sub">五层结构，任何一层断掉都会表现为“脚本没反应”</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_frida/f00.png" alt="Frida 从敲下命令到 hook 生效 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>frida-tools 发起 spawn / attach 请求</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. frida-tools 发起 spawn / attach 请求</button>
-    <button type="button" data-i="1">2. 设备端 frida-server 建立 HostSession</button>
-    <button type="button" data-i="2">3. ptrace 暂停目标，或由 zygote 门控抢占 fork 窗口</button>
-    <button type="button" data-i="3">4. bootstrap / loader 把 frida-agent 映射进目标</button>
-    <button type="button" data-i="4">5. agent 启动 Gum 与 JS 线程，脚本开始注册 hook</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_frida.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["frida-tools 发起 spawn / attach 请求", "设备端 frida-server 建立 HostSession", "ptrace 暂停目标，或由 zygote 门控抢占 fork 窗口", "bootstrap / loader 把 frida-agent 映射进目标", "agent 启动 Gum 与 JS 线程，脚本开始注册 hook"]</script>
 <p>终端里 <code>frida -U -f com.target.app -l a.js</code> 敲下去，到屏幕上蹦出第一行 log，大约一秒。这一秒里发生了五次换手：host 上的 Python 客户端找到设备，设备上的 <code>frida-server</code> 接下请求，注入器把一段 so 塞进刚被 spawn 出来、还停在 zygote 门口的进程，这段 so 在目标进程里起了一个 JS 引擎，最后才轮到你写的那行 <code>send(&#x27;alive&#x27;)</code>。把这一秒按帧拆开，「Device / Session / Script 三层」就不再是三个名词，而是三个具体的交接点。</p>
 <p>最容易搞错的一件事先摆在前面：<strong>你写的 JS 从来不在 host 上跑</strong>。它在目标进程的地址空间里执行，由 agent 自带的 QuickJS（部分构建用 V8）解释；<code>console.log</code> 和 <code>send</code> 只是把消息序列化后，经 server 中转运回 host 显示。这个事实决定了后面所有排查顺序。</p>
 <h2 id="sec-10">一条命令穿过的六拍</h2>

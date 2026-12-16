@@ -248,7 +248,7 @@ gdb vmlinux.elf
 
 <p>注意 <code>nokaslr</code>：调试时关掉 KASLR，符号地址直接可用，省掉算偏移的麻烦。研究完再打开 KASLR 验证真实行为。</p>
 <figure>
-<img src="../assets/f_kr08_debug.png" alt="图 KR09-1" width="1080">
+<img src="../assets/f_kr08_debug.svg" alt="图 KR09-1" width="1080">
 <figcaption><b>图 KR09-1</b><span>内核调试三件套：QEMU 造环境、ftrace 看调用、kprobe 打点</span></figcaption>
 </figure>
 
@@ -296,34 +296,24 @@ cat trace_pipe</code></pre>
 
 <aside class="note"><span class="note-tag">要点</span><div>调试内核的第一原则：<strong>先让它能复现，再让它能观察</strong>。复现不了的问题，看再多代码也没用。</div></aside>
 
-<figure class="anim" data-delay="880" data-n="5" data-key="a_kr_panic">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">内核 panic 之后：从崩溃到定位</span>
+<figure class="flow" data-key="a_kr_panic">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">内核 panic 之后：从崩溃到定位</b>
+    <span class="flow-sub">异常 → 打印调用栈 → 保存现场 → 回到源码对应行</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">非法内存访问、BUG_ON 或显式 panic 触发内核异常</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">内核打印当前 PC、LR、各寄存器与调用栈回溯</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">用带符号的 vmlinux 把打印出的地址翻译成函数名与偏移</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">对照反汇编确认是哪条指令出错，回看对应源码逻辑</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">修改后重跑同一复现用例，确认崩溃点消失</span></div>
   </div>
-  <p class="anim-sub">异常 → 打印调用栈 → 保存现场 → 回到源码对应行</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_kr_panic/f00.png" alt="内核 panic 之后：从崩溃到定位 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>非法内存访问、BUG_ON 或显式 panic 触发内核异常</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 非法内存访问、BUG_ON 或显式 panic 触发内核异常</button>
-    <button type="button" data-i="1">2. 内核打印当前 PC、LR、各寄存器与调用栈回溯</button>
-    <button type="button" data-i="2">3. 用带符号的 vmlinux 把打印出的地址翻译成函数名与偏移</button>
-    <button type="button" data-i="3">4. 对照反汇编确认是哪条指令出错，回看对应源码逻辑</button>
-    <button type="button" data-i="4">5. 修改后重跑同一复现用例，确认崩溃点消失</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kr_panic.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["非法内存访问、BUG_ON 或显式 panic 触发内核异常", "内核打印当前 PC、LR、各寄存器与调用栈回溯", "用带符号的 vmlinux 把打印出的地址翻译成函数名与偏移", "对照反汇编确认是哪条指令出错，回看对应源码逻辑", "修改后重跑同一复现用例，确认崩溃点消失"]</script>
 <p>崩溃定位是一条固定路线：<strong>打印现场 → 翻译地址 → 对照反汇编 → 回看源码 → 复现验证</strong>。没有带符号的 <code>vmlinux</code>，打印出来的地址只是一串数字；没有可复现的用例，改完也不知道是不是真的修好了。</p>
 <h2 id="sec-5">KR09.5 ftrace 进阶：function_graph、按进程过滤与 trace-cmd</h2>
 <p><code>function</code> 只能告诉你“进了哪个函数”，<code>function_graph</code> 还能画出调用层级和耗时。但它开销也大，只适合短时间、窄范围的追踪。</p>

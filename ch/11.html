@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>注入这件事，无论手法多干净，都会改变进程的状态。检测的本质不是“找坏人”，而是“知道正常长什么样”——然后找出对不上的地方。</p><p>这一章列了六个可以观测的面：内存映射、线程、文件描述符、加载器列表、系统调用、耗时分布。每个面都是一本账，注入一定会在某本账上多记一笔或少记一笔。</p><p>后面还讲了一种更难对付的思路：不看“有没有多出来的东西”，而看“结构的比例合不合理”。前者可以靠改名躲，后者躲不掉——因为要让比例合理，你得让整个进程真的变成一个正常 App 该有的样子。</p></div></aside>
 <h2 id="sec-1">11.1 六个观测面</h2>
 <figure>
-<img src="../assets/f11_inject_detect.png" alt="图 11-1" width="1080">
+<img src="../assets/f11_inject_detect.svg" alt="图 11-1" width="1080">
 <figcaption><b>图 11-1</b><span>六个观测面与对应的检测手段</span></figcaption>
 </figure>
 <div class="tbl"><table>
@@ -375,34 +375,6 @@ grep -c &#x27;Private_Dirty&#x27; A_smaps.txt B_smaps.txt</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">任一信号命中就标记为被注入，触发后续处置</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_injectdetect">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">注入检测：怎么发现“有人在看我”</span>
-  </div>
-  <p class="anim-sub">maps 里的陌生模块、线程名、TracerPid、断点指令，都是痕迹</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_injectdetect/f00.png" alt="注入检测：怎么发现“有人在看我” 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>读取 /proc/self/maps，寻找不在白名单里的陌生 so</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 读取 /proc/self/maps，寻找不在白名单里的陌生 so</button>
-    <button type="button" data-i="1">2. 检查线程名列表，匹配 gum-js-loop 等已知特征</button>
-    <button type="button" data-i="2">3. 查看 TracerPid 是否为非零，判断是否被 ptrace</button>
-    <button type="button" data-i="3">4. 检查关键函数首字节是否被替换成断点指令</button>
-    <button type="button" data-i="4">5. 任一信号命中就标记为被注入，触发后续处置</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_injectdetect.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["读取 /proc/self/maps，寻找不在白名单里的陌生 so", "检查线程名列表，匹配 gum-js-loop 等已知特征", "查看 TracerPid 是否为非零，判断是否被 ptrace", "检查关键函数首字节是否被替换成断点指令", "任一信号命中就标记为被注入，触发后续处置"]</script>
 
 </article>
 <div class="pager"><a href="09-frida.html"><span class="dir">上一讲</span>09 Android hook 原理</a><a href="04.html" style="text-align:right"><span class="dir">下一讲</span>04 Android root 检测</a></div>

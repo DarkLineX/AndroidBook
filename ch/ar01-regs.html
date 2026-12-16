@@ -231,7 +231,7 @@
 
 <h2 id="sec-1">AR01.1 寄存器分工</h2>
 <figure>
-<img src="../assets/f_ar01_regs.png" alt="图 AR01-1" width="1080">
+<img src="../assets/f_ar01_regs.svg" alt="图 AR01-1" width="1080">
 <figcaption><b>图 AR01-1</b><span>ARM64 寄存器全景：31 个通用寄存器 + SP + PC</span></figcaption>
 </figure>
 
@@ -298,34 +298,24 @@ add:
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">尾声恢复寄存器，ret 跳回 X30</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_ar_call">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">ARM64 函数调用：寄存器怎么接力</span>
+<figure class="flow" data-key="a_ar_call">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">ARM64 函数调用：寄存器怎么接力</b>
+    <span class="flow-sub">参数进 X0–X7 → bl 写 X30 → 被调方保存寄存器 → 结果回 X0 → ret 跳回 X30</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">调用方把参数放进 X0–X7，浮点参数放进 V0–V7</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">执行 bl：把返回地址写进 X30，跳到被调函数</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">被调方在序言里保存 X29、X30 和要用的 X19–X28</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">函数体执行，计算结果放进 X0</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">尾声恢复寄存器，ret 按 X30 跳回调用点</span></div>
   </div>
-  <p class="anim-sub">参数进 X0–X7 → bl 写 X30 → 被调方保存寄存器 → 结果回 X0 → ret 跳回 X30</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_call/f00.png" alt="ARM64 函数调用：寄存器怎么接力 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>调用方把参数放进 X0–X7，浮点参数放进 V0–V7</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 调用方把参数放进 X0–X7，浮点参数放进 V0–V7</button>
-    <button type="button" data-i="1">2. 执行 bl：把返回地址写进 X30，跳到被调函数</button>
-    <button type="button" data-i="2">3. 被调方在序言里保存 X29、X30 和要用的 X19–X28</button>
-    <button type="button" data-i="3">4. 函数体执行，计算结果放进 X0</button>
-    <button type="button" data-i="4">5. 尾声恢复寄存器，ret 按 X30 跳回调用点</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_call.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["调用方把参数放进 X0–X7，浮点参数放进 V0–V7", "执行 bl：把返回地址写进 X30，跳到被调函数", "被调方在序言里保存 X29、X30 和要用的 X19–X28", "函数体执行，计算结果放进 X0", "尾声恢复寄存器，ret 按 X30 跳回调用点"]</script>
 
 <h2 id="sec-4">AR01.4 SP、PC、XZR：不在 31 个里的三个特殊寄存器</h2>
 <p>X0–X30 之外，还有三个名字经常出现在反汇编里：栈指针 <code>SP</code>、程序计数器 <code>PC</code>、零寄存器 <code>XZR</code>。它们各有各的脾气，不能当普通寄存器用。</p>

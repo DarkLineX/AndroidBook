@@ -261,7 +261,7 @@ apktool b demo_dec --use-aapt2 -o demo_unsigned.apk</code></pre>
 <p>回编报错时，先把错误信息从第一行读起，不要只看最后一句：</p>
 <ul>
 <li><strong>资源找不到 / 资源引用错误</strong>：通常是改了 <code>res/values</code> 的引用名、删了资源但 XML 还在用，或者 apktool 版本和 APK 的 aapt2 版本不匹配；先试升级 apktool，或加 <code>--use-aapt2</code>。</li>
-<li><strong>9-patch 图片错误</strong>：<code>.9.png</code> 文件边框被改坏，或把普通 png 当 9-patch 处理；恢复原始文件或按 9-patch 规范修补。</li>
+<li><strong>9-patch 图片错误</strong>：<code>.9.svg</code> 文件边框被改坏，或把普通 png 当 9-patch 处理；恢复原始文件或按 9-patch 规范修补。</li>
 <li><strong>Manifest 解析错误</strong>：XML 拼写、命名空间、属性格式有问题；对照 <code>aapt2 dump xmltree</code> 检查。</li>
 <li><strong>smali 汇编错误</strong>：寄存器、标签、指令语法写错，错误信息通常会指出文件和行号，直接按位置修。</li>
 </ul>

@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>LSPosed 的目标是：把模块代码送进目标 App 的进程里，在它的 Java 方法上挂钩子。听起来跟 frida 类似，区别在于它是<strong>常驻的、模块化的</strong>——装一次，之后所有 App 启动时自动生效。</p><p>第一个问题是“进不进得来”。Android 的进程不是你想进就能进的，得借道 zygote：在 App 进程刚被复制出来、还没开始跑自己的代码之前，抢先插进去。这个时机只有两个窗口，错过就得等下一次启动。</p><p>这一章讲这五个阶段、为什么要分两个时机、以及检测方会从哪里看出“这个进程被动过”。</p></div></aside>
 <h2 id="sec-1">1.1 五个阶段</h2>
 <figure>
-<img src="../assets/l_l01.png" alt="图 L1-1" width="1080">
+<img src="../assets/l_l01.svg" alt="图 L1-1" width="1080">
 <figcaption><b>图 L1-1</b><span>从 zygote 注入到 forkCommon 的五个阶段</span></figcaption>
 </figure>
 <ol><li><strong>Zygisk 注入 zygote</strong>：与第 08 章同一套机制。</li><li><strong>pre-specialize</strong>：读模块配置，决定哪些包需要注入。</li><li><strong>fork 出 App</strong>：子进程带着已加载的 framework dex。</li><li><strong>post-specialize</strong>：按包名 / UID 做二次筛选。</li><li><strong>Main.forkCommon</strong>：初始化 Hook 框架，加载模块。</li></ol>
@@ -330,34 +330,6 @@ post-specialize: 把 dex 插进 dexElements</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">before → 原方法 → after，结果沿链回传</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_lsp">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">LSPosed：一次被 Hook 的方法调用</span>
-  </div>
-  <p class="anim-sub">从进程进入到 before/after 回调链完成</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_lsp/f00.png" alt="LSPosed：一次被 Hook 的方法调用 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>Zygisk 在 specialize 前后把 framework 注入进程</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. Zygisk 在 specialize 前后把 framework 注入进程</button>
-    <button type="button" data-i="1">2. 加载模块 DEX，调整 ClassLoader 委派顺序</button>
-    <button type="button" data-i="2">3. LSPlant 改写 ArtMethod，生成 trampoline 与 backup</button>
-    <button type="button" data-i="3">4. 多个模块按 priority 串成 HookItem 回调链</button>
-    <button type="button" data-i="4">5. before → 原方法 → after，结果沿链回传</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_lsp.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["Zygisk 在 specialize 前后把 framework 注入进程", "加载模块 DEX，调整 ClassLoader 委派顺序", "LSPlant 改写 ArtMethod，生成 trampoline 与 backup", "多个模块按 priority 串成 HookItem 回调链", "before → 原方法 → after，结果沿链回传"]</script>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>模块要在目标进程里跑起来，得过两道门：第一道决定“你能不能进来”，第二道决定“进来之后以什么身份待着”。很多人卡住，是因为把这两道门当成了一件事——结果第一道过了、第二道没过，就以为模块根本没加载。</p><p>这一节把两道门之间“谁把什么交给了谁”摊开：模块代码是什么时候被搬进目标进程的、身份是什么时候换的、中间那段空窗期由谁负责。搞清这个，“模块日志一条都没打出来”这种问题就有地方下手了。</p></div></aside>
 <h2 id="sec-13">两道门之间，谁搬了什么</h2>
 <ol><li><strong>Zygisk 加载器 → zygote 进程</strong>：Magisk / KernelSU 的 Zygisk 在 zygote 启动时 <code>dlopen</code> 模块 so，注册 <code>preAppSpecialize</code> 与 <code>postAppSpecialize</code> 两个回调；结果是此后每个即将诞生的 App 都会先穿过这一段 native 代码，没有例外。</li><li><strong>preAppSpecialize → 模块配置与 framework dex</strong>：框架在这道门里读 scope 配置、把 <code>framework.dex</code> 的字节缓存进堆；结果是子进程不需要再碰 <code>/data/adb</code>，配置已经以内存形态躺在被继承的页表里。</li><li><strong>companion 进程 → 特权读写</strong>：枚举模块 APK、读 sqlite 配置这类需要高权限的活，通过 <code>connectCompanion()</code> 转交给一个独立进程；结果是 zygote 里不会长时间挂着一个指向模块目录的 fd。</li><li><strong>fork + specialize → 子进程</strong>：内核复制页表（COW），Android 侧补上 UID/GID、进程名与 SELinux context；结果是同一份 framework dex 被父子共享，但权限已经塌到 <code>untrusted_app</code>。</li><li><strong>postAppSpecialize → 二次筛选</strong>：框架用此时才准确的包名与 UID 查 scope 表，不在作用域内就直接返回并释放缓存；结果是白名单外的进程几乎零残留，连初始化日志都不打。</li><li><strong>Main.forkCommon → 进程内框架</strong>：命中作用域才初始化 <code>LSPosedBridge</code>、装配 LSPlant、构造模块 ClassLoader、把 <code>handleLoadPackage</code> 派发给各模块；结果是 App 的 <code>onCreate</code> 执行时，回调链已经挂好，业务代码一无所知。</li></ol>

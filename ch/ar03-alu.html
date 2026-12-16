@@ -243,38 +243,28 @@
 </tbody></table></div>
 
 <figure>
-<img src="../assets/f_ar07_alu.png" alt="图 AR03-1" width="1080">
+<img src="../assets/f_ar07_alu.svg" alt="图 AR03-1" width="1080">
 <figcaption><b>图 AR03-1</b><span>ARM64 条件码：CMP 只更新 NZCV，真正的判断靠 B.cond 或 CSEL</span></figcaption>
 </figure>
 
-<figure class="anim" data-delay="880" data-n="5" data-key="a_ar_nzcv">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">CMP 之后：四个标志位怎么决定走哪条路</span>
+<figure class="flow" data-key="a_ar_nzcv">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">CMP 之后：四个标志位怎么决定走哪条路</b>
+    <span class="flow-sub">CMP 只做一次减法 → 更新 NZCV → 后面的 B.cond / CSEL 才用得上</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">CMP X0, X1 做一次减法，结果丢弃，只更新标志位</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">减法结果决定 N（负）、Z（零）、C（进位）、V（溢出）</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">B.EQ / B.NE / B.LT 等条件跳转根据标志位决定是否跳</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">CSEL 不做跳转，按条件从两个寄存器里挑一个写入目标</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">把条件链对回源码，判断这一段是 if 分支还是循环条件</span></div>
   </div>
-  <p class="anim-sub">CMP 只做一次减法 → 更新 NZCV → 后面的 B.cond / CSEL 才用得上</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_nzcv/f00.png" alt="CMP 之后：四个标志位怎么决定走哪条路 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>CMP X0, X1 做一次减法，结果丢弃，只更新标志位</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. CMP X0, X1 做一次减法，结果丢弃，只更新标志位</button>
-    <button type="button" data-i="1">2. 减法结果决定 N（负）、Z（零）、C（进位）、V（溢出）</button>
-    <button type="button" data-i="2">3. B.EQ / B.NE / B.LT 等条件跳转根据标志位决定是否跳</button>
-    <button type="button" data-i="3">4. CSEL 不做跳转，按条件从两个寄存器里挑一个写入目标</button>
-    <button type="button" data-i="4">5. 把条件链对回源码，判断这一段是 if 分支还是循环条件</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_nzcv.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["CMP X0, X1 做一次减法，结果丢弃，只更新标志位", "减法结果决定 N（负）、Z（零）、C（进位）、V（溢出）", "B.EQ / B.NE / B.LT 等条件跳转根据标志位决定是否跳", "CSEL 不做跳转，按条件从两个寄存器里挑一个写入目标", "把条件链对回源码，判断这一段是 if 分支还是循环条件"]</script>
 
 <h2 id="sec-2">AR03.2 条件码 NZCV</h2>
 <div class="code">
@@ -307,33 +297,22 @@ csel w2, w3, w4, gt ; w2 = (x0 &gt; 0) ? w3 : w4</code></pre>
     <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">两块在汇合点继续，后续代码不关心走了哪边</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="4" data-key="a_ar_cond">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">if / else 编译后的控制流</span>
+<figure class="flow" data-key="a_ar_cond">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">if / else 编译后的控制流</b>
+    <span class="flow-sub">cmp 设标志 → b.cond 选分支 → 两块在汇合点继续</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">先执行 cmp / subs，把比较结果写进 NZCV 标志位</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">b.cond 根据条件码跳到 then 或 else 分支</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">执行其中一个分支的指令块</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">两块在汇合点继续，后续代码不关心走了哪边</span></div>
   </div>
-  <p class="anim-sub">cmp 设标志 → b.cond 选分支 → 两块在汇合点继续</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_cond/f00.png" alt="if / else 编译后的控制流 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 4</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>先执行 cmp / subs，把比较结果写进 NZCV 标志位</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 先执行 cmp / subs，把比较结果写进 NZCV 标志位</button>
-    <button type="button" data-i="1">2. b.cond 根据条件码跳到 then 或 else 分支</button>
-    <button type="button" data-i="2">3. 执行其中一个分支的指令块</button>
-    <button type="button" data-i="3">4. 两块在汇合点继续，后续代码不关心走了哪边</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_cond.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["先执行 cmp / subs，把比较结果写进 NZCV 标志位", "b.cond 根据条件码跳到 then 或 else 分支", "执行其中一个分支的指令块", "两块在汇合点继续，后续代码不关心走了哪边"]</script>
 
 <h2 id="sec-3">AR03.3 位操作与常见模式</h2>
 <div class="code">

@@ -322,7 +322,7 @@ apkanalyzer dex packages demo.apk | head -50
 #   (zh-rCN) "示例"</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<p>apktool 会把资源表反编译成可读的 <code>res/values/strings.xml</code>、<code>res/values-zh/strings.xml</code> 等，方便修改。资源文件名在发布版里常常被混淆成 <code>res/ab/cd.png</code> 这种短路径，这是资源混淆或压缩工具做的，不代表文件坏了；但 apktool 解码后通常能恢复资源引用关系。</p>
+<p>apktool 会把资源表反编译成可读的 <code>res/values/strings.xml</code>、<code>res/values-zh/strings.xml</code> 等，方便修改。资源文件名在发布版里常常被混淆成 <code>res/ab/cd.svg</code> 这种短路径，这是资源混淆或压缩工具做的，不代表文件坏了；但 apktool 解码后通常能恢复资源引用关系。</p>
 
 <h2 id="sec-6">AB01.6 AAB、APKS、split APK：为什么装不上一个包</h2>
 <p>应用商店上传用的 <strong>AAB（Android App Bundle）</strong> 不是手机直接安装的格式。它包含基础模块、功能模块和按设备配置拆分的资源与 native 库；商店会按你的设备生成一组 APK，再下发安装。</p>

@@ -245,7 +245,7 @@
 <h2 id="sec-4">1.4 APatch 的思路：动 kernel</h2>
 <p>APatch 把改动点下移了一层：不在 ramdisk 里做文章，而是往<strong>内核</strong>里塞进一段能被调用的代码。它引入了 KPM（Kernel Patch Module）这个概念——一种自带的、轻量的内核模块，由用户态的 loader 加载进内核并执行。</p>
 <figure>
-<img src="../assets/f02_apatch.png" alt="图 1-1" width="1080">
+<img src="../assets/f02_apatch.svg" alt="图 1-1" width="1080">
 <figcaption><b>图 1-1</b><span>boot.img 的组成与 APatch 的四步走</span></figcaption>
 </figure>
 <ol><li><strong>解包</strong>：把 boot.img 拆成 kernel 与 ramdisk，取出原始内核镜像。</li><li><strong>打桩</strong>：在内核里定位一个稳定的调用点，写入跳转，或者预留一个 hook 槽位。</li><li><strong>装模块</strong>：把编译好的 .kpm 通过自己的 loader 加载进内核内存，完成重定位与符号绑定。</li><li><strong>提权</strong>：模块代码运行在内核态（EL1），直接改写目标进程的 cred，uid 变 0。</li></ol>
@@ -339,33 +339,6 @@ fastboot reboot</code></pre>
     <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">模块在 EL1 改写目标进程 cred，uid 归零</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="4" data-key="a_apatch">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">APatch：改一个镜像，怎么换来 uid=0</span>
-  </div>
-  <p class="anim-sub">四步走：解包 → 打桩 → 装模块 → 改 cred</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_apatch/f00.png" alt="APatch：改一个镜像，怎么换来 uid=0 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 4</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>把 boot.img 拆成各段，取出原始内核</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 把 boot.img 拆成各段，取出原始内核</button>
-    <button type="button" data-i="1">2. 在内核里定位调用点，写入跳转槽</button>
-    <button type="button" data-i="2">3. loader 把 .kpm 映射、重定位并运行</button>
-    <button type="button" data-i="3">4. 模块在 EL1 改写目标进程 cred，uid 归零</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_apatch.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["把 boot.img 拆成各段，取出原始内核", "在内核里定位调用点，写入跳转槽", "loader 把 .kpm 映射、重定位并运行", "模块在 EL1 改写目标进程 cred，uid 归零"]</script>
 <p>想象你正拿着一台刚解锁的机器，屏幕上停着一个终端，<code>$</code> 提示符一闪一闪。你敲下 <code>su</code>，回车。不到一百毫秒，提示符变成了 <code>#</code>。这一百毫秒里没有新文件被写进 <code>/system</code>，也没有哪个守护进程被拉起——真正变的，是内核里某一个进程的<strong>几十个字节</strong>。把镜头放慢，跟着这几十个字节走一遍，APatch 的全部原理就在里面了。</p>
 <p>先把「拿到 root」这句口语拆成内核能听懂的话：每个进程的 <code>task_struct</code> 里挂着一个 <code>cred</code>，<code>cred</code> 里写着 uid。所谓提权，就是让<strong>这个 uid 字段从 2000 变成 0</strong>。麻烦在于用户态根本碰不到 <code>cred</code>——那是内核内存。于是所有 root 方案本质上都在回答同一个问题：怎么让一段跑在内核态（EL1）的代码，替你去改那几个字节。</p>
 <h2 id="sec-15">跟着一次提权请求走一遍</h2>

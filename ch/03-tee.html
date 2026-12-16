@@ -228,7 +228,7 @@
 <p>ARM 的 TrustZone 把 CPU 分成两个世界：普通世界（Normal World，跑 Android）和安全世界（Secure World，跑 TEE OS）。两边有独立的内存与外设访问权限，普通世界<strong>读不到</strong>安全世界的内存。</p>
 <p>手机上常见的 TEE 实现有 Qualcomm 的 QSEE、Google 的 Trusty。密钥运算、DRM、指纹比对，都在里面完成。这就带来一个性质：<strong>只要私钥在 TEE 里生成且从不出 TEE，那么“签名”这件事本身就证明了“请求来自这台设备”。</strong></p>
 <figure>
-<img src="../assets/f03_tee.png" alt="图 3-1" width="1080">
+<img src="../assets/f03_tee.svg" alt="图 3-1" width="1080">
 <figcaption><b>图 3-1</b><span>从硬件根到 Google 服务器的信任链，以及三绿的三个独立判定</span></figcaption>
 </figure>
 <h2 id="sec-2">3.2 Key Attestation：把“设备状态”签进证书</h2>
@@ -434,34 +434,6 @@ openssl verify -CAfile google-root.pem attest.pem # 验链是否追到信任根<
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">服务器逐级验签，并核对 challenge 与设备锁定状态</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_tee">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">TEE 与 Key Attestation：证书链是怎么被签出来的</span>
-  </div>
-  <p class="anim-sub">私钥在 TEE 里生成，永不离开；证书由厂商密钥逐级签发</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_tee/f00.png" alt="TEE 与 Key Attestation：证书链是怎么被签出来的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>App 请求在 TEE 内生成一对密钥，私钥永不离开安全世界</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. App 请求在 TEE 内生成一对密钥，私钥永不离开安全世界</button>
-    <button type="button" data-i="1">2. 构造 attestation challenge，把公钥与设备状态一起编码</button>
-    <button type="button" data-i="2">3. 厂商的 Attestation Key 对请求签名，生成设备叶子证书</button>
-    <button type="button" data-i="3">4. 叶子证书与厂商证书、Google 根证书串成完整证书链</button>
-    <button type="button" data-i="4">5. 服务器逐级验签，并核对 challenge 与设备锁定状态</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_tee.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["App 请求在 TEE 内生成一对密钥，私钥永不离开安全世界", "构造 attestation challenge，把公钥与设备状态一起编码", "厂商的 Attestation Key 对请求签名，生成设备叶子证书", "叶子证书与厂商证书、Google 根证书串成完整证书链", "服务器逐级验签，并核对 challenge 与设备锁定状态"]</script>
 
 </article>
 <div class="pager"><a href="01-patch.html"><span class="dir">上一讲</span>01 APatch 的 root 原理</a><a href="03b-keybox.html" style="text-align:right"><span class="dir">下一讲</span>03B Google 认证 TEE 证书</a></div>

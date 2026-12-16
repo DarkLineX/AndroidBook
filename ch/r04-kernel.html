@@ -231,38 +231,28 @@
 
 <h2 id="sec-1">R04.1 GKI 的边界</h2>
 <figure>
-<img src="../assets/f_r03_gki.png" alt="图 R04-1" width="1080">
+<img src="../assets/f_r03_gki.svg" alt="图 R04-1" width="1080">
 <figcaption><b>图 R04-1</b><span>GKI：通用内核镜像与 vendor 模块，靠符号表与 ABI 对齐</span></figcaption>
 </figure>
 
-<figure class="anim" data-delay="860" data-n="5" data-key="a_gki">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">GKI 与 vendor 模块：内核被拆成了两部分</span>
+<figure class="flow" data-key="a_gki">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">GKI 与 vendor 模块：内核被拆成了两部分</b>
+    <span class="flow-sub">通用内核镜像 + 厂商模块，接口靠 symbol list 对齐</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">GKI 内核是通用镜像，同一版本可给多台设备使用</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">厂商把驱动编成 .ko 模块，放在 vendor 分区</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">内核通过符号列表决定哪些函数可以被模块调用</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">ABI 检查确保模块引用的符号与内核导出的接口一致</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">内核启动时按 modules.load 加载 vendor 模块</span></div>
   </div>
-  <p class="anim-sub">通用内核镜像 + 厂商模块，接口靠 symbol list 对齐</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_gki/f00.png" alt="GKI 与 vendor 模块：内核被拆成了两部分 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>GKI 内核是通用镜像，同一版本可给多台设备使用</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. GKI 内核是通用镜像，同一版本可给多台设备使用</button>
-    <button type="button" data-i="1">2. 厂商把驱动编成 .ko 模块，放在 vendor 分区</button>
-    <button type="button" data-i="2">3. 内核通过符号列表决定哪些函数可以被模块调用</button>
-    <button type="button" data-i="3">4. ABI 检查确保模块引用的符号与内核导出的接口一致</button>
-    <button type="button" data-i="4">5. 内核启动时按 modules.load 加载 vendor 模块</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_gki.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["GKI 内核是通用镜像，同一版本可给多台设备使用", "厂商把驱动编成 .ko 模块，放在 vendor 分区", "内核通过符号列表决定哪些函数可以被模块调用", "ABI 检查确保模块引用的符号与内核导出的接口一致", "内核启动时按 modules.load 加载 vendor 模块"]</script>
 
 <div class="tbl"><table>
 <thead><tr><th>部分</th><th>在哪</th><th>谁负责</th></tr></thead><tbody>
@@ -311,34 +301,6 @@ ls out/kernel/arch/arm64/boot/Image</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">用 fastboot 或 Odin 刷入，重启后看内核日志确认启动</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_bootimg_pack">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">boot.img 打包：改完内核怎么重新装回去</span>
-  </div>
-  <p class="anim-sub">vmlinux → Image → 与 ramdisk、dtb 一起按头打包 → 刷入</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_bootimg_pack/f00.png" alt="boot.img 打包：改完内核怎么重新装回去 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>编译内核得到 vmlinux，再按平台要求生成 Image</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 编译内核得到 vmlinux，再按平台要求生成 Image</button>
-    <button type="button" data-i="1">2. 准备 ramdisk：用原厂的，或自己改过的 init 与脚本</button>
-    <button type="button" data-i="2">3. 拼接 dtb 设备树，确保与目标硬件匹配</button>
-    <button type="button" data-i="3">4. 按 boot header 打包：各段大小、加载地址、命令行必须对齐</button>
-    <button type="button" data-i="4">5. 用 fastboot 或 Odin 刷入，重启后看内核日志确认启动</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_bootimg_pack.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["编译内核得到 vmlinux，再按平台要求生成 Image", "准备 ramdisk：用原厂的，或自己改过的 init 与脚本", "拼接 dtb 设备树，确保与目标硬件匹配", "按 boot header 打包：各段大小、加载地址、命令行必须对齐", "用 fastboot 或 Odin 刷入，重启后看内核日志确认启动"]</script>
 
 <div class="code">
 <div class="code-title">用 magiskboot 重打包</div>

@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>硬件断点是所有 hook 里最“干净”的一种：<strong>一个字节都不改</strong>。</p><p>它靠的是 CPU 自带的调试寄存器：你告诉 CPU“当地址 X 被访问时提醒我”，CPU 就在硬件层面帮你盯着，触发时直接陷入你的处理函数。代码原封不动，所以任何“代码完整性校验”都查不出来。</p><p>代价是：这种寄存器只有几个（通常 4~8 个），用完了就没了；而且它的生命周期很麻烦——进程 fork 了要不要继承、进程退出了怎么回收、被 ptrace 撞上了怎么办。这一章逐个讲。</p></div></aside>
 <h2 id="sec-1">5.1 五个阶段</h2>
 <figure>
-<img src="../assets/m05_hwbp.png" alt="图 M5-1" width="1080">
+<img src="../assets/m05_hwbp.svg" alt="图 M5-1" width="1080">
 <figcaption><b>图 M5-1</b><span>硬件断点的五个阶段与四个必须处理的问题</span></figcaption>
 </figure>
 <ol><li><code>register_user_hw_breakpoint</code>：注册断点（地址、类型、长度）。</li><li><strong>触发</strong>：命中后进入异常处理，拿到 <code>pt_regs</code>。</li><li><strong>回调</strong>：读寄存器、改 <code>pc</code>、或记录现场。</li><li><strong>inherit</strong>：设置是否对子线程 / 子进程继承。</li><li><strong>回收</strong>：任务退出或 perf 关闭时必须注销。</li></ol>
@@ -388,34 +388,6 @@ cat /proc/demo/hwbp_stats
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">回调处理完，恢复现场继续执行原指令</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_hwbp">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">硬件断点：一个字节都不改的 hook</span>
-  </div>
-  <p class="anim-sub">靠 CPU 的调试寄存器触发异常，再转交回调</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_hwbp/f00.png" alt="硬件断点：一个字节都不改的 hook 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>把目标地址写入 DBGBVR，并在 DBGBCR 中使能断点</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 把目标地址写入 DBGBVR，并在 DBGBCR 中使能断点</button>
-    <button type="button" data-i="1">2. CPU 执行到目标地址时命中硬件断点</button>
-    <button type="button" data-i="2">3. 触发断点异常，进入内核异常处理器</button>
-    <button type="button" data-i="3">4. 处理器识别槽位，把控制权转交给模块回调</button>
-    <button type="button" data-i="4">5. 回调处理完，恢复现场继续执行原指令</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_hwbp.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["把目标地址写入 DBGBVR，并在 DBGBCR 中使能断点", "CPU 执行到目标地址时命中硬件断点", "触发断点异常，进入内核异常处理器", "处理器识别槽位，把控制权转交给模块回调", "回调处理完，恢复现场继续执行原指令"]</script>
 
 </article>
 <div class="pager"><a href="m04-cpu.html"><span class="dir">上一讲</span>M04 ARM64 内核单步 Trace</a><a href="m06-inode.html" style="text-align:right"><span class="dir">下一讲</span>M06 SELinux 与 FD 安全扩展</a></div>

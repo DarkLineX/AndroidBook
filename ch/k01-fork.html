@@ -236,7 +236,7 @@
 <tr><td>thread_info</td><td>现代 arm64（CONFIG_THREAD_INFO_IN_TASK）内嵌在 task_struct 里，不在栈上</td><td>别再按老资料去栈底找</td></tr>
 </tbody></table></div>
 <figure>
-<img src="../assets/k01_task.png" alt="图 K1-1" width="1080">
+<img src="../assets/k01_task.svg" alt="图 K1-1" width="1080">
 <figcaption><b>图 K1-1</b><span>task_struct 关键字段与 fork/clone/exec 的分工</span></figcaption>
 </figure>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>这三个名字经常被混着说，其实是三件不同的事：</p><p><strong>fork</strong> = 复印一份自己。新进程和老的几乎一模一样，只是 pid 不同。
@@ -383,34 +383,6 @@ taskset -p $$
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">此后两个进程拥有各自独立的地址空间</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_fork">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">fork：为什么子进程是父进程的复制品</span>
-  </div>
-  <p class="anim-sub">页表复制 + 写时复制，子进程一开始和父进程共享物理页</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_fork/f00.png" alt="fork：为什么子进程是父进程的复制品 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>父进程调用 fork，请求创建一个子进程</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 父进程调用 fork，请求创建一个子进程</button>
-    <button type="button" data-i="1">2. 内核为子进程复制一份与父进程相同的页表</button>
-    <button type="button" data-i="2">3. 共享的物理页被标记为只读，并打上写时复制标记</button>
-    <button type="button" data-i="3">4. 任一方尝试写入时触发缺页，内核复制这一页</button>
-    <button type="button" data-i="4">5. 此后两个进程拥有各自独立的地址空间</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_fork.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["父进程调用 fork，请求创建一个子进程", "内核为子进程复制一份与父进程相同的页表", "共享的物理页被标记为只读，并打上写时复制标记", "任一方尝试写入时触发缺页，内核复制这一页", "此后两个进程拥有各自独立的地址空间"]</script>
 
 </article>
 <div class="pager"><a href="l10-hook.html"><span class="dir">上一讲</span>L10 验证矩阵与工程交付</a><a href="k02-vma.html" style="text-align:right"><span class="dir">下一讲</span>K02 Linux 内存管理</a></div>

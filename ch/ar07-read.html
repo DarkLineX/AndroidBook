@@ -248,63 +248,43 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">合并：把每段翻译成一句话，拼出函数语义</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_ar_read">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">读一个陌生函数的五步</span>
+<figure class="flow" data-key="a_ar_read">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">读一个陌生函数的五步</b>
+    <span class="flow-sub">签名 → 结构体 → 循环 → 调用 → 语义</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">看入口：X0–X7 哪些被读、X0 最后写了什么 → 函数签名</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">看访存：ldr/str 的偏移 → 结构体字段布局</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">看回边：往回跳的 b.cond / cbz → 循环与数组遍历</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">看 bl / blr：调用了哪些函数 → 它依赖什么</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">合并：把每段翻译成一句话，拼出函数语义</span></div>
   </div>
-  <p class="anim-sub">签名 → 结构体 → 循环 → 调用 → 语义</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_read/f00.png" alt="读一个陌生函数的五步 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>看入口：X0–X7 哪些被读、X0 最后写了什么 → 函数签名</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 看入口：X0–X7 哪些被读、X0 最后写了什么 → 函数签名</button>
-    <button type="button" data-i="1">2. 看访存：ldr/str 的偏移 → 结构体字段布局</button>
-    <button type="button" data-i="2">3. 看回边：往回跳的 b.cond / cbz → 循环与数组遍历</button>
-    <button type="button" data-i="3">4. 看 bl / blr：调用了哪些函数 → 它依赖什么</button>
-    <button type="button" data-i="4">5. 合并：把每段翻译成一句话，拼出函数语义</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_read.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["看入口：X0–X7 哪些被读、X0 最后写了什么 → 函数签名", "看访存：ldr/str 的偏移 → 结构体字段布局", "看回边：往回跳的 b.cond / cbz → 循环与数组遍历", "看 bl / blr：调用了哪些函数 → 它依赖什么", "合并：把每段翻译成一句话，拼出函数语义"]</script>
 
-<figure class="anim" data-delay="880" data-n="5" data-key="a_ar_recover">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">从汇编还原一个函数：四步拼回原意</span>
+<figure class="flow" data-key="a_ar_recover">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">从汇编还原一个函数：四步拼回原意</b>
+    <span class="flow-sub">找入口与参数 → 认栈帧 → 顺数据流 → 命名变量</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">函数入口先看 X0–X7 谁被用到，那就是入参；返回值一般在 X0</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">开头常见 SUB SP, SP, #N 与 STP X29, X30 保存帧指针和返回地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">顺着每条指令看寄存器被谁写入、又传给谁，画出数据流</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">识别循环（回跳）、分支（条件跳转）与结构体访问（基址 + 固定偏移）</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">给关键变量起名，用一句话概括函数职责，再和调用点对照验证</span></div>
   </div>
-  <p class="anim-sub">找入口与参数 → 认栈帧 → 顺数据流 → 命名变量</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_recover/f00.png" alt="从汇编还原一个函数：四步拼回原意 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>函数入口先看 X0–X7 谁被用到，那就是入参；返回值一般在 X0</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 函数入口先看 X0–X7 谁被用到，那就是入参；返回值一般在 X0</button>
-    <button type="button" data-i="1">2. 开头常见 SUB SP, SP, #N 与 STP X29, X30 保存帧指针和返回地址</button>
-    <button type="button" data-i="2">3. 顺着每条指令看寄存器被谁写入、又传给谁，画出数据流</button>
-    <button type="button" data-i="3">4. 识别循环（回跳）、分支（条件跳转）与结构体访问（基址 + 固定偏移）</button>
-    <button type="button" data-i="4">5. 给关键变量起名，用一句话概括函数职责，再和调用点对照验证</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_recover.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["函数入口先看 X0–X7 谁被用到，那就是入参；返回值一般在 X0", "开头常见 SUB SP, SP, #N 与 STP X29, X30 保存帧指针和返回地址", "顺着每条指令看寄存器被谁写入、又传给谁，画出数据流", "识别循环（回跳）、分支（条件跳转）与结构体访问（基址 + 固定偏移）", "给关键变量起名，用一句话概括函数职责，再和调用点对照验证"]</script>
 
 <h2 id="sec-2">AR07.2 函数签名与结构体</h2>
 <div class="code">
@@ -322,34 +302,24 @@
 <button class="copy" type="button">复制</button>
 </div>
 
-<figure class="anim" data-delay="880" data-n="5" data-key="a_ar_readasm">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">读一个陌生函数：五步骨架法</span>
+<figure class="flow" data-key="a_ar_readasm">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">读一个陌生函数：五步骨架法</b>
+    <span class="flow-sub">找边界 → 找调用 → 找循环 → 找分支 → 核对细节</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">函数开头通常是 stp x29, x30 压栈，结尾是 ret，范围立刻确定</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">看 BL 调用了谁：malloc/free 管内存，memcmp 做比较，strlen 处理字符串</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">往回跳的分支就是循环；循环里计数器每次加一，那就是 for</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">往前跳跳过一小段的是 if；一串相邻的 B 跳转就是 switch 跳转表</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">回到寄存器与寻址模式，逐条核对前面猜出来的意图</span></div>
   </div>
-  <p class="anim-sub">找边界 → 找调用 → 找循环 → 找分支 → 核对细节</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_readasm/f00.png" alt="读一个陌生函数：五步骨架法 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>函数开头通常是 stp x29, x30 压栈，结尾是 ret，范围立刻确定</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 函数开头通常是 stp x29, x30 压栈，结尾是 ret，范围立刻确定</button>
-    <button type="button" data-i="1">2. 看 BL 调用了谁：malloc/free 管内存，memcmp 做比较，strlen 处理字符串</button>
-    <button type="button" data-i="2">3. 往回跳的分支就是循环；循环里计数器每次加一，那就是 for</button>
-    <button type="button" data-i="3">4. 往前跳跳过一小段的是 if；一串相邻的 B 跳转就是 switch 跳转表</button>
-    <button type="button" data-i="4">5. 回到寄存器与寻址模式，逐条核对前面猜出来的意图</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_readasm.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["函数开头通常是 stp x29, x30 压栈，结尾是 ret，范围立刻确定", "看 BL 调用了谁：malloc/free 管内存，memcmp 做比较，strlen 处理字符串", "往回跳的分支就是循环；循环里计数器每次加一，那就是 for", "往前跳跳过一小段的是 if；一串相邻的 B 跳转就是 switch 跳转表", "回到寄存器与寻址模式，逐条核对前面猜出来的意图"]</script>
 
 <h2 id="sec-3">AR07.3 循环与 switch</h2>
 <div class="code">
@@ -485,7 +455,7 @@ count_if:
 <li>为什么要先看 bl 的目标？</li>
 </ul>
 <figure>
-<img src="../assets/f_ar13_readasm.png" alt="图 AR07-1" width="1080">
+<img src="../assets/f_ar13_readasm.svg" alt="图 AR07-1" width="1080">
 <figcaption><b>图 AR07-1</b><span>读一个陌生函数：先找边界与调用，再找循环与分支，最后核对细节</span></figcaption>
 </figure>
 

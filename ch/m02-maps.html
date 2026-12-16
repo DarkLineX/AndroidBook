@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>一个进程想骗外面很容易：它自己报什么，外面就看到什么。可它报的那份东西，终究是从某个地方抄出来的——抄的那份它改不了。</p><p>这就是为什么「从内核看」和「从进程里看」结论会不一样：一个看的是账本，一个看的是账本的摘要。对不上，就说明有人动过摘要。</p><p>这一章列六个高价值的观测面（内存映射、挂载信息、系统调用表、调试状态、设备与网络、Binder 记录），并解释一个原则：<strong>优先只读</strong>。只读不改，既不会被检测到，也不会把系统搞崩。</p></div></aside>
 <h2 id="sec-1">2.1 六个高价值观测面</h2>
 <figure>
-<img src="../assets/m02_observe.png" alt="图 M2-1" width="1080">
+<img src="../assets/m02_observe.svg" alt="图 M2-1" width="1080">
 <figcaption><b>图 M2-1</b><span>六类只读观测与对应的异常表现</span></figcaption>
 </figure>
 <div class="tbl"><table>
@@ -399,34 +399,6 @@ stat -Lc &#x27;%d %i&#x27; /proc/$PID/map_files/$(awk &#x27;NR==1{print $1}&#x27
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">与用户态读到的 maps 做对照</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_maps_observe">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">内核观察面：从哪里看进程</span>
-  </div>
-  <p class="anim-sub">task_struct → mm → VMA 树，一条链看全地址空间</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_maps_observe/f00.png" alt="内核观察面：从哪里看进程 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>从 task_struct 进程描述符进入</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 从 task_struct 进程描述符进入</button>
-    <button type="button" data-i="1">2. 拿到 mm_struct 内存描述符</button>
-    <button type="button" data-i="2">3. 遍历 VMA 树，得到全部虚拟内存区域</button>
-    <button type="button" data-i="3">4. 读取每个 VMA 的权限、偏移与文件映射</button>
-    <button type="button" data-i="4">5. 与用户态读到的 maps 做对照</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_maps_observe.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["从 task_struct 进程描述符进入", "拿到 mm_struct 内存描述符", "遍历 VMA 树，得到全部虚拟内存区域", "读取每个 VMA 的权限、偏移与文件映射", "与用户态读到的 maps 做对照"]</script>
 
 </article>
 <div class="pager"><a href="m01-kpm.html"><span class="dir">上一讲</span>M01 KPM 模块设计、装载与生命周期</a><a href="m03-trampoline.html" style="text-align:right"><span class="dir">下一讲</span>M03 ARM64 指令 Hook 与 Text Shadow</a></div>

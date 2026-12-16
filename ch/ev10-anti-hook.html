@@ -223,39 +223,75 @@
 <div class="ch-head"><span class="ch-no">EV10</span><h1>反 Hook 与内存完整性检测</h1><p class="ch-en">代码校验、段属性与 ART 层自检，怎么查和怎么评估</p></div>
 <p class="lead">Hook 会修改代码、GOT 或 ArtMethod，这些改动会留下痕迹。反 Hook 方案通过代码段校验、内存映射检查、ART 元数据核验等手段发现改动。理解这些检测，可以帮助开发者保护关键逻辑，也能帮助分析者判断“为什么一 Hook 就崩”。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-反 Hook 像给门窗装封条：门被开过、封条断了、锁芯换了，都能看出来。Hook 改动了代码或入口，只要检测方认真核对“原始状态”，就能发现异常。
+<p>Hook 像在一段录音里插播自己的声音：你可以把原来的声音盖掉，但录音的指纹、音轨长度、播放时长都变了。反 Hook 就是核对指纹和音轨结构，发现不一致就报警或让程序异常。</p>
+<p>检测越严格，误报和兼容风险越高（比如系统自身的 JIT、热修复也会改代码）。所以这是一门平衡活儿。</p>
 </div></aside>
+
 <h2 id="sec-1">EV10.1 检测面总览</h2>
-<p>常见层次：native 代码段与 ELF 映射完整性、GOT/PLT 指针校验、内存页权限与匿名映射、线程/模块列表、ART ArtMethod 入口与指令、DEX 内存校验、Java 层 Xposed/LSPosed 特征。不同 App 会按风险选择其中几项组合。</p>
+<div class="tbl"><table>
+<thead><tr><th>层面</th><th>检测什么</th><th>常见手段</th></tr></thead><tbody>
+<tr><td>文件/加载</td><td>注入库、模块路径、maps 异常</td><td>读取 maps、目录扫描</td></tr>
+<tr><td>代码段</td><td>函数入口/段内容被改</td><td>哈希校验、断点/跳转指令扫描</td></tr>
+<tr><td>调用表</td><td>GOT/PLT、虚表被替换</td><td>解析 ELF、检查重定位表</td></tr>
+<tr><td>内存权限</td><td>出现 rwx/匿名可执行页</td><td>读取 maps 权限位</td></tr>
+<tr><td>ART 层</td><td>ArtMethod 入口、dex 内存、类加载器异常</td><td>运行时结构比对</td></tr>
+<tr><td>行为/时序</td><td>关键函数耗时异常、返回值不符</td><td>基线对比、调用次数校验</td></tr>
+</tbody></table></div>
+<p>检测方应组合多种信号并评估误报；分析者遇到 Hook 后崩溃，可以先从代码校验、maps 扫描和 ART 入口检查三处查起。</p>
+
 <h2 id="sec-2">EV10.2 Native 代码与段校验</h2>
-<p>最常见的是对关键函数或整个 .text 段计算哈希/CRC，与内置期望值比较；也有的检查函数入口字节是否被替换为跳转、是否出现 trampoline 特征。更细的会校验 GOT 槽位是否指向预期模块、PLT 桩是否完整、<code>/proc/self/maps</code> 中代码段是否为私有可执行映射。</p>
-<p>对抗上，inline Hook 最容易触发代码段校验；PLT/GOT Hook 可能触发指针校验。硬件断点/内核态 Hook 不留用户态代码改动，但可能被调试寄存器/内核检测发现。评估时先确认 App 校验的是哪一段、何时校验、失败后做什么。</p>
+<p>常见做法：</p>
+<ul>
+<li><strong>段哈希</strong>：对 <code>.text</code> 或指定函数字节计算哈希，运行时与预存值比对；</li>
+<li><strong>入口检查</strong>：读取函数开头若干字节，判断是否被改成跳转（x86 的 E9/FF25，ARM64 的 B/BR）或断点指令；</li>
+<li><strong>重定位检查</strong>：核对 GOT/PLT 项是否指向预期模块；</li>
+<li><strong>自校验</strong>：关键函数执行前校验自身代码，防止被 patch。</li>
+</ul>
+<p>这些校验本身需要隐藏/分散，否则容易被定位后一起绕过。但过度校验会拖慢性能，且系统升级/厂商优化可能改变代码布局，需要按版本适配。</p>
+
 <h2 id="sec-3">EV10.3 内存映射与匿名可执行页</h2>
-<p>壳/安全 SDK 会扫描 maps：是否存在 rwx 页、匿名 r-x 页（JIT/注入）、可疑模块路径、Frida/Xposed 库；也会检查自身代码段是否被 mprotect 改过权限或出现额外映射。某些方案用双映射保存原始代码，执行时比对只读副本。</p>
-<p>分析时尽量减少额外映射和权限变化，把 Hook 集中在必要时段；如果 App 在启动阶段做扫描，可以等扫描完成后再注入/启用，但这要求你准确知道扫描时机。</p>
+<p><code>/proc/self/maps</code> 中可以看到各段权限。可疑信号包括：</p>
+<ul>
+<li>出现 <code>rwx</code> 权限的页；</li>
+<li>匿名可执行映射（无文件路径的 <code>r-xp</code>）；</li>
+<li>路径异常的 so 或从内存加载的模块；</li>
+<li>已知注入框架的模块名/特征。</li>
+</ul>
+<p>但要注意：ART JIT、部分图形驱动、安全库也可能产生匿名可执行页，不能见一个就判定注入。更好的方式是先建立正常基线，再做差分。分析者在写 Hook 时也要知道：改动越靠近热门检测点，越容易被这类扫描发现。</p>
+
 <h2 id="sec-4">EV10.4 ART 层检测</h2>
-<p>ART 层可校验 ArtMethod 的 entry point 是否落在合法代码范围（map/oat/JIT）、访问标志是否被改、dex 方法索引与类是否匹配；还可检测 vtable/IMT 是否被替换、方法代码是否与 oat 一致。有些检测会读取 dex 内存中的字节码与磁盘/内置哈希对比。</p>
-<p>LSPosed/LSPlant 等框架会修改 ArtMethod 或去优化，容易被入口校验发现。应对方式取决于目标：换用更接近原入口的 Hook 方式、Hook 检测函数本身、或在检测后再启用 Hook。没有通用万能方案，必须针对具体检测点验证。</p>
+<p>Java 层 Hook 通常改动 <code>ArtMethod</code> 的入口或替换 dex 方法。检测点包括：</p>
+<ol>
+<li>读取目标方法的入口指针，检查是否仍位于预期代码范围（如 boot image / oat / apk）；</li>
+<li>检查入口是否指向异常的桥接/thunk 区域；</li>
+<li>比较内存中 dex 方法代码与磁盘 dex 是否一致；</li>
+<li>检查类加载器的 <code>dexElements</code> 是否插入异常 dex；</li>
+<li>检查调用栈中出现不寻常的框架类。</li>
+</ol>
+<p>不同 Android 版本 ArtMethod 布局不同，检测代码通常需要使用版本相关偏移或借助 JVMTI/符号。实现时要有降级策略，无法判断时不要误报。</p>
+
 <h2 id="sec-5">EV10.5 绕过思路与风险</h2>
+<p>在授权评估中，面对反 Hook 检测的基本思路是：先定位检测读取了什么（代码字节、maps、入口指针），再评估是否有必要干预。常见问题是「改了一个检测，又触发另一个」：</p>
 <ul>
-<li><strong>先定位检测点</strong>：搜字符串/日志、hook 哈希函数、在失败分支下断，确认它校验的对象与时机。</li>
-<li><strong>最小改动</strong>：只影响必要的检测调用，优先返回原值而非大改控制流。</li>
-<li><strong>保持一致性</strong>：代码、GOT、maps、ART 元数据要互相对得上，避免修一处露一处。</li>
-<li><strong>时序</strong>：在检测完成后再启用 Hook，或让检测读取未修改的副本。</li>
-<li><strong>可恢复</strong>：保留原始字节/入口，异常时能快速恢复并复测。</li>
+<li>patch 代码会改变段哈希和入口字节；</li>
+<li>隐藏 maps 条目可能影响其他系统调用结果；</li>
+<li>改 ArtMethod 可能导致调用约定或栈帧异常；</li>
+<li>恢复/撤销 Hook 的时机不对会引发崩溃。</li>
 </ul>
+<p>因此每做一个改动，都要跑完整性、稳定性和业务回归测试，记录副作用。不要为了绕过检测而引入更大的不稳定。研究仅限于授权样本与设备。</p>
+
 <h2 id="sec-6">EV10.6 误报与兼容性</h2>
-<p>内存校验容易受 ART JIT、厂商 ROM、不同系统版本影响：JIT 会生成新代码页，系统库布局各版本不同，过度严格的自校验会导致正常用户崩溃。开发者应避免对整段系统库或未固定布局做硬编码哈希，改用版本化预期值、只校验自有代码，并提供降级/上报策略。</p>
-<h2 id="sec-7">EV10.7 对分析与开发的不同建议</h2>
-<p>对分析者：遇到“一 Hook 就闪退”，先判断是完整性校验、反调试还是 Hook 自身 bug；用最小 Hook 与日志定位，不要盲目禁用所有检测。对开发者：反 Hook 是提高门槛的手段，不应替代服务端校验、签名验证与业务风控；关键逻辑尽量放在受保护/服务端，而不是只靠本地防篡改。</p>
-<h2 id="sec-8">EV10.8 本章自测</h2>
+<p>反 Hook 检测最怕误伤正常环境：</p>
 <ul>
-<li>Native 层常见反 Hook 检测有哪些？分别检查什么？</li>
-<li>为什么 PLT/GOT Hook 可能触发内存完整性校验？</li>
-<li>ART 层如何发现 ArtMethod 被修改？</li>
-<li>“检测完成后再启用 Hook”为什么可能有效？有什么前提？</li>
-<li>开发者设计内存校验时要注意哪些误报风险？</li>
+<li>热修复、插件化框架会动态加载 dex；</li>
+<li>系统/厂商会改 ART 实现或生成 JIT 代码；</li>
+<li>安全软件、辅助功能也可能注入进程（合法场景）；</li>
+<li>不同设备的内存布局和性能基线差异。</li>
 </ul>
+<p>建议检测结果分级：强证据（如目标函数入口明确被改）才采取强硬措施；弱证据仅记录或上报。提供白名单/配置开关，并持续在真实设备上跑误报测试。</p>
+
+<h2 id="sec-7">EV10.7 对分析与开发的不同建议</h2>
+<p><strong>对分析者</strong>：理解检测点可以帮你选择更小侵入的 Hook 方式（如只在必要时 Hook、及时恢复、尽量用被动观测），并在崩溃时快速判断是检测还是脚本问题。<strong>对开发者</strong>：反 Hook 是纵深防御的一层，不应替代服务端校验、代码混淆和最小权限；关键算法尽量放到服务端或借助硬件密钥。双方都应遵守授权与法律边界，不把技术用于绕过他人安全控制。</p>
 <figure class="flow" data-key="ev10_antihook">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -274,7 +310,16 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">在无检测与多版本环境复测</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>反 Hook 的本质是核对运行时代码/元数据与预期是否一致。分析时先定位校验对象、时机和失败处理，再做最小一致性修改；开发时只校验可控对象并结合服务端风控，避免过度检测导致兼容性问题。</div></aside>
+<h2 id="sec-8">EV10.8 本章自测</h2>
+<ul>
+<li>反 Hook 检测通常覆盖哪些层面？</li>
+<li>Native 段校验常见手段有哪些？各有什么局限？</li>
+<li>maps 中出现匿名可执行页一定是被注入吗？为什么？</li>
+<li>ART 层检测如何判断方法被 Hook？</li>
+<li>为什么反 Hook 检测需要评估误报？哪些正常场景可能被误伤？</li>
+<li>对分析者与开发者，反 Hook 技术分别应如何使用？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>反 Hook 通过代码段哈希、入口检查、maps 权限、GOT/ART 元数据与行为基线发现篡改。检测要分层、分级并控制误报；分析者应选择低侵入观测并及时验证副作用，双方都需严守授权边界。</div></aside>
 </article>
 <div class="pager"><a href="ev09-anti-debug.html"><span class="dir">上一讲</span>EV09 反调试系统化：检测、时序与多进程</a><a href="ev11-noroot.html" style="text-align:right"><span class="dir">下一讲</span>EV11 无 Root 与云手机环境：Gadget、容器与虚拟化</a></div>
 </main>

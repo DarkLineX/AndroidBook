@@ -227,7 +227,7 @@
 <h2 id="sec-1">8.1 为什么盯着 zygote</h2>
 <p>所有 App 进程都是 zygote 的 fork 产物，并且继承它已加载的代码与已打开的 fd。只要在 zygote 里放一段代码，所有后续进程都会带着它出生——不需要逐个注入，不需要 ptrace 每个目标。</p>
 <figure>
-<img src="../assets/f08_zygisk.png" alt="图 8-1" width="1080">
+<img src="../assets/f08_zygisk.svg" alt="图 8-1" width="1080">
 <figcaption><b>图 8-1</b><span>五个阶段与 pre / post specialize 的能力边界</span></figcaption>
 </figure>
 <h2 id="sec-2">8.2 五个阶段</h2>
@@ -365,34 +365,6 @@ adb shell &#x27;cat /proc/$(pidof com.target.app)/status&#x27; | grep -E &#x27;^
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">specialize 完成，进入 Java 世界，hook 已生效</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_zygisk">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Zygisk：在 fork 之后、Java 之前插一脚</span>
-  </div>
-  <p class="anim-sub">preAppSpecialize 回调是模块唯一能安全动手的窗口</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_zygisk/f00.png" alt="Zygisk：在 fork 之后、Java 之前插一脚 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>zygote 在 socket 上收到启动 App 的请求</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. zygote 在 socket 上收到启动 App 的请求</button>
-    <button type="button" data-i="1">2. fork 出子进程，继承 zygote 预加载的全部内容</button>
-    <button type="button" data-i="2">3. 子进程进入 specialize 之前，Zygisk 回调 preAppSpecialize</button>
-    <button type="button" data-i="3">4. 模块的 so 被 dlopen 进子进程，完成 native hook 注册</button>
-    <button type="button" data-i="4">5. specialize 完成，进入 Java 世界，hook 已生效</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_zygisk.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["zygote 在 socket 上收到启动 App 的请求", "fork 出子进程，继承 zygote 预加载的全部内容", "子进程进入 specialize 之前，Zygisk 回调 preAppSpecialize", "模块的 so 被 dlopen 进子进程，完成 native hook 注册", "specialize 完成，进入 Java 世界，hook 已生效"]</script>
 
 </article>
 <div class="pager"><a href="07-ptrace.html"><span class="dir">上一讲</span>07 Android ptrace 原理</a><a href="ar01-regs.html" style="text-align:right"><span class="dir">下一讲</span>AR01 ARM64 指令集与寄存器全景</a></div>

@@ -231,7 +231,7 @@
 
 <h2 id="sec-1">KR08.1 加固对照表</h2>
 <figure>
-<img src="../assets/f_kr06_hardening.png" alt="图 KR08-1" width="1080">
+<img src="../assets/f_kr06_hardening.svg" alt="图 KR08-1" width="1080">
 <figcaption><b>图 KR08-1</b><span>内核加固：每一层拦的是哪一步，常见应对是什么</span></figcaption>
 </figure>
 
@@ -266,34 +266,6 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">绕过通常不是硬碰，而是找没被签名的指针或直接改数据</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_pac_bti">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">PAC 与 BTI：指针认证与跳转目标校验</span>
-  </div>
-  <p class="anim-sub">PAC 在指针里塞签名，BTI 限制可以跳到哪些指令</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_pac_bti/f00.png" alt="PAC 与 BTI：指针认证与跳转目标校验 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>PAC 用密钥对返回地址做签名，把签名塞进指针高位</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. PAC 用密钥对返回地址做签名，把签名塞进指针高位</button>
-    <button type="button" data-i="1">2. 函数返回前验证签名，不匹配就触发异常</button>
-    <button type="button" data-i="2">3. BTI 要求间接跳转的目标必须以 bti 指令开头</button>
-    <button type="button" data-i="3">4. 改指令做 hook 时要同时处理签名与落点，否则直接崩</button>
-    <button type="button" data-i="4">5. 绕过通常不是硬碰，而是找没被签名的指针或直接改数据</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_pac_bti.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["PAC 用密钥对返回地址做签名，把签名塞进指针高位", "函数返回前验证签名，不匹配就触发异常", "BTI 要求间接跳转的目标必须以 bti 指令开头", "改指令做 hook 时要同时处理签名与落点，否则直接崩", "绕过通常不是硬碰，而是找没被签名的指针或直接改数据"]</script>
 
 <p>对 hook 的影响很直接：改函数入口做 inline hook，如果目标是间接跳转进来的，可能直接触发 BTI 异常；改返回地址，PAC 校验不过。于是绕过思路往往从“改控制流”转向“改数据”——改 <code>cred</code> 这类数据字段不需要经过指针认证。</p>
 <h2 id="sec-3">KR08.3 seccomp 与系统调用过滤</h2>
@@ -316,34 +288,6 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">被拦的调用会返回 EPERM，表现为「功能突然不可用」</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_seccomp">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">seccomp 过滤：系统调用是怎么被拦下来的</span>
-  </div>
-  <p class="anim-sub">每个线程挂一个 BPF 程序 → 每次 syscall 先过它 → 允许/拒绝/杀死</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_seccomp/f00.png" alt="seccomp 过滤：系统调用是怎么被拦下来的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>线程用 prctl 或 seccomp() 安装一段 BPF 过滤器</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 线程用 prctl 或 seccomp() 安装一段 BPF 过滤器</button>
-    <button type="button" data-i="1">2. 每次进入系统调用，内核先执行这段 BPF</button>
-    <button type="button" data-i="2">3. BPF 按调用号与参数匹配规则</button>
-    <button type="button" data-i="3">4. 返回动作：允许、返回错误码，或直接杀死进程</button>
-    <button type="button" data-i="4">5. 被拦的调用会返回 EPERM，表现为「功能突然不可用」</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_seccomp.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["线程用 prctl 或 seccomp() 安装一段 BPF 过滤器", "每次进入系统调用，内核先执行这段 BPF", "BPF 按调用号与参数匹配规则", "返回动作：允许、返回错误码，或直接杀死进程", "被拦的调用会返回 EPERM，表现为「功能突然不可用」"]</script>
 
 <p>分析时看到 <code>EPERM</code> 先别怀疑权限，先确认是不是 seccomp 拦的：查 <code>/proc/&lt;pid&gt;/status</code> 里的 <code>Seccomp</code> 字段，以及 <code>seccomp_filters</code>。</p>
 <div class="code">

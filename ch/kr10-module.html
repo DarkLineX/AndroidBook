@@ -268,7 +268,7 @@ clean:
 </div>
 
 <figure>
-<img src="../assets/f_kr09_module.png" alt="图 KR10-1" width="1080">
+<img src="../assets/f_kr09_module.svg" alt="图 KR10-1" width="1080">
 <figcaption><b>图 KR10-1</b><span>insmod 之后的五个步骤，以及四类常见失败分别卡在哪</span></figcaption>
 </figure>
 
@@ -288,34 +288,24 @@ sudo rmmod hello</code></pre>
 </div>
 
 <p>模块加载时内核会检查：签名（如果开启了模块签名强制）、版本魔数（<code>vermagic</code>）、以及依赖符号是否能解析。任何一项不对，<code>insmod</code> 就会失败并给出具体原因。</p>
-<figure class="anim" data-delay="880" data-n="5" data-key="a_kr_ko_load">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">内核模块加载：insmod 之后发生了什么</span>
+<figure class="flow" data-key="a_kr_ko_load">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">内核模块加载：insmod 之后发生了什么</b>
+    <span class="flow-sub">校验 ELF → 解析符号 → 重定位 → 调 init → 模块进入内核</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">insmod 把 .ko 读进内核，先校验 ELF 头与 vermagic 是否匹配当前内核</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">解析未定义符号，逐个在 kallsyms 中查找内核导出的地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">对代码与数据段做重定位，把符号引用改成实际内核地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">调用模块的 init 函数，注册字符设备、钩子或其它结构</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">初始化成功后模块挂入内核模块链表，并导出自己声明的符号</span></div>
   </div>
-  <p class="anim-sub">校验 ELF → 解析符号 → 重定位 → 调 init → 模块进入内核</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_kr_ko_load/f00.png" alt="内核模块加载：insmod 之后发生了什么 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>insmod 把 .ko 读进内核，先校验 ELF 头与 vermagic 是否匹配当前内核</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. insmod 把 .ko 读进内核，先校验 ELF 头与 vermagic 是否匹配当前内核</button>
-    <button type="button" data-i="1">2. 解析未定义符号，逐个在 kallsyms 中查找内核导出的地址</button>
-    <button type="button" data-i="2">3. 对代码与数据段做重定位，把符号引用改成实际内核地址</button>
-    <button type="button" data-i="3">4. 调用模块的 init 函数，注册字符设备、钩子或其它结构</button>
-    <button type="button" data-i="4">5. 初始化成功后模块挂入内核模块链表，并导出自己声明的符号</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kr_ko_load.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["insmod 把 .ko 读进内核，先校验 ELF 头与 vermagic 是否匹配当前内核", "解析未定义符号，逐个在 kallsyms 中查找内核导出的地址", "对代码与数据段做重定位，把符号引用改成实际内核地址", "调用模块的 init 函数，注册字符设备、钩子或其它结构", "初始化成功后模块挂入内核模块链表，并导出自己声明的符号"]</script>
 <p>理解了这五步，就能看懂两类常见失败：<strong>签名不过</strong>（第一步就被拦下）和<strong>符号找不到</strong>（第二步解析未定义符号时失败）。前者看 <code>dmesg</code> 里的签名提示，后者看 <code>modinfo</code> 与 <code>/proc/kallsyms</code> 里有没有它需要的符号。</p>
 <h2 id="sec-3">KR10.3 逆向一个厂商 .ko</h2>
 <ol>

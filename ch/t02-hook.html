@@ -227,7 +227,7 @@
 <p>选一个带请求签名的 App（或自己写一个），在不阅读混淆代码的前提下，通过 hook 拿到：<strong>签名的输入是什么、输出是什么、用的是哪一类算法</strong>，并用另一种语言复现。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>面对一个陌生 App 的算法，最容易的做法是从头读汇编——几小时后就迷路了。五步法把这个过程倒过来：先在运行时抓住输入输出，再回头看哪段代码碰过它们。</p><p>这样你每一步都有「已知」当锚点。这一节讲这五步各自在回答什么问题，读完你不会再漫无目的地翻代码，而是带着一个具体问题去找答案。</p></div></aside>
 <figure>
-<img src="../assets/f_t05_hook4.png" alt="图 T02-1" width="1080">
+<img src="../assets/f_t05_hook4.svg" alt="图 T02-1" width="1080">
 <figcaption><b>图 T02-1</b><span>Hook 的四层入口：Java、Native 导出、Native 内部、系统调用</span></figcaption>
 </figure>
 
@@ -248,34 +248,24 @@
 <button class="copy" type="button">复制</button>
 </div>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>面对一个不认识的算法，最常卡住的是「它属于哪一类」。这张表把常见的几类摆在一起，每类给一两个特征，让你能快速对号。</p><p>它不保证一定对，但能让你少走弯路。读完你会先用特征粗分，再用实际数据去验证，而不是一上来就硬啃反汇编。</p></div></aside>
-<figure class="anim" data-delay="880" data-n="5" data-key="a_t_hook4">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Hook 的四层入口：从 Java 到系统调用</span>
+<figure class="flow" data-key="a_t_hook4">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">Hook 的四层入口：从 Java 到系统调用</b>
+    <span class="flow-sub">Java → Native 导出 → Native 内部 → 系统调用</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">Java 层：用 Frida Java.use 或 Xposed 替换 ArtMethod 入口</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">Native 导出：Interceptor.attach 挂 so 的导出函数，看参数与返回值</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">Native 内部：导出符号被藏起来时，用偏移加 inline hook</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">系统调用：seccomp、ptrace、Stalker 观察底层行为</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">按目标与检测强度选层：越底层能力越强，也越容易留下痕迹</span></div>
   </div>
-  <p class="anim-sub">Java → Native 导出 → Native 内部 → 系统调用</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_t_hook4/f00.png" alt="Hook 的四层入口：从 Java 到系统调用 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>Java 层：用 Frida Java.use 或 Xposed 替换 ArtMethod 入口</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. Java 层：用 Frida Java.use 或 Xposed 替换 ArtMethod 入口</button>
-    <button type="button" data-i="1">2. Native 导出：Interceptor.attach 挂 so 的导出函数，看参数与返回值</button>
-    <button type="button" data-i="2">3. Native 内部：导出符号被藏起来时，用偏移加 inline hook</button>
-    <button type="button" data-i="3">4. 系统调用：seccomp、ptrace、Stalker 观察底层行为</button>
-    <button type="button" data-i="4">5. 按目标与检测强度选层：越底层能力越强，也越容易留下痕迹</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_t_hook4.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["Java 层：用 Frida Java.use 或 Xposed 替换 ArtMethod 入口", "Native 导出：Interceptor.attach 挂 so 的导出函数，看参数与返回值", "Native 内部：导出符号被藏起来时，用偏移加 inline hook", "系统调用：seccomp、ptrace、Stalker 观察底层行为", "按目标与检测强度选层：越底层能力越强，也越容易留下痕迹"]</script>
 
 <h2 id="sec-3">2.3 判类型的速查表</h2>
 <div class="tbl"><table>
@@ -404,34 +394,6 @@ print(&#x27;ALL PASS&#x27;)</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">用新输入验证预测值与实测值一致</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_training2">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">训练营二：从陌生 App 里挖出一个算法</span>
-  </div>
-  <p class="anim-sub">定位入口 → 抓输入输出 → 还原逻辑 → 验证</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_training2/f00.png" alt="训练营二：从陌生 App 里挖出一个算法 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>定位处理输入的核心函数入口</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 定位处理输入的核心函数入口</button>
-    <button type="button" data-i="1">2. 收集多组输入与输出的对照样本</button>
-    <button type="button" data-i="2">3. 反推中间每一步的变换逻辑</button>
-    <button type="button" data-i="3">4. 用脚本实现还原出的逻辑并比对结果</button>
-    <button type="button" data-i="4">5. 用新输入验证预测值与实测值一致</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_training2.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["定位处理输入的核心函数入口", "收集多组输入与输出的对照样本", "反推中间每一步的变换逻辑", "用脚本实现还原出的逻辑并比对结果", "用新输入验证预测值与实测值一致"]</script>
 
 <h2 id="deep-2">深入：Hook 的本质是“在别人的函数前后插一句话”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>

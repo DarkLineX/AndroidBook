@@ -240,7 +240,7 @@
 </tbody></table></div>
 
 <figure>
-<img src="../assets/f_r10_soong.png" alt="图 R03-1" width="1080">
+<img src="../assets/f_r10_soong.svg" alt="图 R03-1" width="1080">
 <figcaption><b>图 R03-1</b><span>Soong：一个 Android.bp 从声明到产物的五个阶段</span></figcaption>
 </figure>
 
@@ -278,34 +278,6 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">static_libs、shared_libs、srcs 这些依赖决定链接顺序与产物</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_soong">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Soong 与 Blueprint：模块是怎么被描述的</span>
-  </div>
-  <p class="anim-sub">Android.bp 声明模块 → 生成 ninja → 产物进入镜像</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_soong/f00.png" alt="Soong 与 Blueprint：模块是怎么被描述的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>cc_binary 声明一个可执行文件，写清 srcs 与依赖</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. cc_binary 声明一个可执行文件，写清 srcs 与依赖</button>
-    <button type="button" data-i="1">2. cc_library 声明静态库或动态库，供其他模块链接</button>
-    <button type="button" data-i="2">3. android_app 声明一个 APK，指定源码与资源目录</button>
-    <button type="button" data-i="3">4. install 相关属性决定产物装进 system 还是 vendor 分区</button>
-    <button type="button" data-i="4">5. static_libs、shared_libs、srcs 这些依赖决定链接顺序与产物</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_soong.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["cc_binary 声明一个可执行文件，写清 srcs 与依赖", "cc_library 声明静态库或动态库，供其他模块链接", "android_app 声明一个 APK，指定源码与资源目录", "install 相关属性决定产物装进 system 还是 vendor 分区", "static_libs、shared_libs、srcs 这些依赖决定链接顺序与产物"]</script>
 
 <h2 id="sec-3">R03.3 装到哪里</h2>
 <div class="code">
@@ -426,7 +398,7 @@ cc_binary {
 <h2 id="sec-3b">R03.3b 一条 Android.bp 是怎么变成构建命令的</h2>
 <p><code>Android.bp</code> 是<strong>声明式</strong>的：你只写「要什么」，怎么编、装哪里由 Soong 决定。它先扫出模块声明，再按依赖排出顺序，最后拼成真正的 clang 命令行交给 Ninja。</p>
 <figure>
-<img src="../assets/f_r10_soong.png" alt="Soong 构建流水线" width="1080">
+<img src="../assets/f_r10_soong.svg" alt="Soong 构建流水线" width="1080">
 <figcaption><b>图 R03-2</b><span>Soong 五步：解析 bp、生成模块、排依赖、拼命令、装进分区</span></figcaption>
 </figure>
 
@@ -449,34 +421,6 @@ cc_binary {
   </div>
 </figure>
 
-<figure class="anim" data-delay="880" data-n="5" data-key="a_r_soong">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Soong：Android.bp 是怎么变成构建命令的</span>
-  </div>
-  <p class="anim-sub">解析 bp → 生成模块 → 依赖排序 → 调编译 → 装进镜像</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_r_soong/f00.png" alt="Soong：Android.bp 是怎么变成构建命令的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>Soong 启动时扫描所有 Android.bp，把声明解析成内存里的模块对象</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. Soong 启动时扫描所有 Android.bp，把声明解析成内存里的模块对象</button>
-    <button type="button" data-i="1">2. 每个模块类型（cc_library、android_app）对应一个工厂函数生成构建动作</button>
-    <button type="button" data-i="2">3. 按 deps 关系排出依赖顺序，被依赖的先编译</button>
-    <button type="button" data-i="3">4. 把源文件、头文件路径、宏定义拼成真实的 clang / javac 命令行</button>
-    <button type="button" data-i="4">5. 编译产物按 install 规则装进 system / vendor 等分区，最后打进镜像</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_r_soong.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["Soong 启动时扫描所有 Android.bp，把声明解析成内存里的模块对象", "每个模块类型（cc_library、android_app）对应一个工厂函数生成构建动作", "按 deps 关系排出依赖顺序，被依赖的先编译", "把源文件、头文件路径、宏定义拼成真实的 clang / javac 命令行", "编译产物按 install 规则装进 system / vendor 等分区，最后打进镜像"]</script>
 
 <div class="tbl"><table>
 <thead><tr><th>阶段</th><th>它做了什么</th><th>出问题时看哪里</th></tr></thead><tbody>

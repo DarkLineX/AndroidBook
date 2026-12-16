@@ -235,7 +235,7 @@
 <tr><td>L6 行为</td><td>时延分布、调用序列、异常路径</td><td>高</td><td>中</td></tr>
 </tbody></table></div>
 <figure>
-<img src="../assets/x_pipeline.png" alt="图 D01-1" width="1080">
+<img src="../assets/x_pipeline.svg" alt="图 D01-1" width="1080">
 <figcaption><b>图 D01-1</b><span>企业壳的检测流水线：便宜的先跑，贵的只在高风险时跑</span></figcaption>
 </figure>
 
@@ -336,33 +336,6 @@ alert = sum(v for k, v in W.items() if hit(k)) &gt;= 45</code></pre>
     <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">换维度交叉校验，把闭环再跑一轮并记录</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="4" data-key="a_detect">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">隐藏与检测：一轮完整闭环</span>
-  </div>
-  <p class="anim-sub">造 → 验 → 破 → 加固，四步循环才是真正的训练</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_detect/f00.png" alt="隐藏与检测：一轮完整闭环 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 4</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>在靶场 App 里写一道具体、可证伪的检测</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 在靶场 App 里写一道具体、可证伪的检测</button>
-    <button type="button" data-i="1">2. 干净环境与修改环境各跑一遍，确认差异可复现</button>
-    <button type="button" data-i="2">3. 找出检测依赖的事实，让事实本身恢复正常</button>
-    <button type="button" data-i="3">4. 换维度交叉校验，把闭环再跑一轮并记录</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_detect.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["在靶场 App 里写一道具体、可证伪的检测", "干净环境与修改环境各跑一遍，确认差异可复现", "找出检测依赖的事实，让事实本身恢复正常", "换维度交叉校验，把闭环再跑一轮并记录"]</script>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>检测和反检测经常最后落到“时间”上：某个操作比正常情况慢了零点几毫秒，就能被判定为被 hook 了。可时间是最难测准的东西——因为操作系统本来就在不停切换线程。</p><p>这一节讲的不是“怎么测更快”，而是“为什么你测到的数字本身就带着噪声”。先承认噪声存在，再谈怎么把它和真实差异分开，这是所有侧信道工作的第一步。</p></div></aside>
 <h2 id="sec-13">采样调度器先动了谁</h2>
 <ol><li><strong>调度器</strong> → 对 <strong>L1 静态项</strong>（包名、<code>su</code> 路径、系统属性、调试开关）→ 在 Application 初始化最开头读一批字符串和 <code>getprop</code> → 结果只是给内部计数器加一个很小的权重，既不写日志也不弹窗。</li><li><strong>调度器</strong> → 对 <strong>进程自身</strong>（<code>/proc/self/maps</code>、<code>/proc/self/task</code>、<code>/proc/self/fd</code>）→ 在启动后约 300~500 毫秒连续采三次 → 结果得到一份「结构基线」，后面每一轮周期采样都拿它当参照，而不是拿一个写死的常量。</li><li><strong>调度器</strong> → 对 <strong>自身代码段</strong> → 只在登录、支付、下发密钥这类关键操作前做一次 CRC → 结果是一次高置信度判定，命中就把计数器直接推过阈值。</li><li><strong>调度器</strong> → 对 <strong>证明链</strong> → 按需向 TEE 请求一次 attestation → 结果不落本地缓存，因为壳自己也怕缓存被改。</li><li><strong>调度器</strong> → 对 <strong>行为时序</strong> → 在后台按 5~30 秒间隔抽样 → 结果用来修正前几层的误报，而不是单独定罪。</li></ol>

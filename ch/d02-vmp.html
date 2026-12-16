@@ -232,40 +232,30 @@
 <tr><td>四代</td><td>VMP，指令翻译成自定义字节码</td><td>很高</td><td>找 handler 表，重建语义</td></tr>
 </tbody></table></div>
 <figure>
-<img src="../assets/f_d05_vmp.png" alt="图 D02-1" width="1080">
+<img src="../assets/f_d05_vmp.svg" alt="图 D02-1" width="1080">
 <figcaption><b>图 D02-1</b><span>VMP 还原四步：定位解释器、提取字节码、识别 handler、重建语义</span></figcaption>
 </figure>
 
 <h2 id="sec-2">2.2 判断档位的三个信号</h2>
 <ol><li><strong>dex 里 code_item 是否为空</strong>：空 = 抽取型（二代起）。</li><li><strong>是否有大量 dispatcher 函数</strong>：一个巨大的 switch/循环 = VMP 特征。</li><li><strong>是否有自定义解释器</strong>：读字节码、按表分派 = 四代。</li></ol>
-<figure class="anim" data-delay="900" data-n="5" data-key="a_d_vmp">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">VMP 还原：四步拆开虚拟化</span>
+<figure class="flow" data-key="a_d_vmp">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">VMP 还原：四步拆开虚拟化</b>
+    <span class="flow-sub">定位解释器 → 提取字节码 → 识别 handler → 重建语义</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">VM 入口通常是一个大循环加一张分发跳转表，找到它就知道解释器在哪</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">把加密的字节码从数据段里抠出来，确认它的解密方式</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">逐个标注每个 opcode 对应的 handler 语义：读哪个寄存器、写哪个寄存器</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">按执行顺序把 handler 串起来，还原成等价的伪代码或 IR</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">把还原结果套回原程序验证：同样的输入必须得到同样的输出</span></div>
   </div>
-  <p class="anim-sub">定位解释器 → 提取字节码 → 识别 handler → 重建语义</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_d_vmp/f00.png" alt="VMP 还原：四步拆开虚拟化 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>VM 入口通常是一个大循环加一张分发跳转表，找到它就知道解释器在哪</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. VM 入口通常是一个大循环加一张分发跳转表，找到它就知道解释器在哪</button>
-    <button type="button" data-i="1">2. 把加密的字节码从数据段里抠出来，确认它的解密方式</button>
-    <button type="button" data-i="2">3. 逐个标注每个 opcode 对应的 handler 语义：读哪个寄存器、写哪个寄存器</button>
-    <button type="button" data-i="3">4. 按执行顺序把 handler 串起来，还原成等价的伪代码或 IR</button>
-    <button type="button" data-i="4">5. 把还原结果套回原程序验证：同样的输入必须得到同样的输出</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_d_vmp.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["VM 入口通常是一个大循环加一张分发跳转表，找到它就知道解释器在哪", "把加密的字节码从数据段里抠出来，确认它的解密方式", "逐个标注每个 opcode 对应的 handler 语义：读哪个寄存器、写哪个寄存器", "按执行顺序把 handler 串起来，还原成等价的伪代码或 IR", "把还原结果套回原程序验证：同样的输入必须得到同样的输出"]</script>
 
 <h2 id="sec-3">2.3 脱壳的通用流程</h2>
 <div class="code">
@@ -357,34 +347,6 @@ handler_0x03:            IR:  if (t3) goto L1</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">选择回填完成后的窗口 dump，才能拿到完整 dex</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_dex">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">二代壳：方法抽取与运行时回填</span>
-  </div>
-  <p class="anim-sub">为什么 dump 早了是空壳，回填后才是完整 dex</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_dex/f00.png" alt="二代壳：方法抽取与运行时回填 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>加固阶段把 code_item 挖空，真指令加密存放</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 加固阶段把 code_item 挖空，真指令加密存放</button>
-    <button type="button" data-i="1">2. App 启动，壳代码先执行并准备解密环境</button>
-    <button type="button" data-i="2">3. 首次调用某方法时触发回填：解密并写回 dex 内存</button>
-    <button type="button" data-i="3">4. ART 此刻才看到完整指令，可解释或编译执行</button>
-    <button type="button" data-i="4">5. 选择回填完成后的窗口 dump，才能拿到完整 dex</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_dex.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["加固阶段把 code_item 挖空，真指令加密存放", "App 启动，壳代码先执行并准备解密环境", "首次调用某方法时触发回填：解密并写回 dex 内存", "ART 此刻才看到完整指令，可解释或编译执行", "选择回填完成后的窗口 dump，才能拿到完整 dex"]</script>
 <h2 id="sec-13">从点图标到方法体被填回去，一拍一拍看</h2>
 <ol><li><strong>Launcher</strong> → 对 <strong>AMS</strong> → 发一次 startActivity 的 Binder 请求 → 结果是 AMS 发现进程不存在，通过 socket 通知 zygote fork。</li><li><strong>壳的 Application</strong> → 对 <strong>attachBaseContext</strong> → 抢在业务 Application 之前执行，读取 assets 里的加密块、解出二级 dex 与回填表 → 结果是进程里多出一个壳自己维护的 ClassLoader。</li><li><strong>壳 ClassLoader</strong> → 对 <strong>dexElements</strong> → 把解密出来的 dex 插到查找路径前面 → 结果是后续 <code>findClass</code> 会先命中壳的类，业务类看起来「从没出现在原始 APK 里」。</li><li><strong>ART 解释器</strong> → 对 <strong>目标方法</strong> → 首次调用时触发壳注册的回填回调 → 结果是加密区里那条真指令被解密、写回该方法对应的 <code>code_item</code> 内存。</li><li><strong>ART 的 JIT</strong> → 对 <strong>已回填的方法</strong> → 按正常路径解释或编译 → 结果是这一刻内存里的 dex 才是完整的，也是唯一值得 dump 的窗口。</li><li><strong>壳的擦除逻辑</strong> → 对 <strong>长时间不用的方法</strong> → 有可能把 <code>code_item</code> 再抹一次 → 结果是「跑了一遍功能再 dump」和「启动就 dump」拿到的内容可能不一样。</li></ol>
 <h2 id="sec-14">dump 时机怎么选，三种做法逐拍对比</h2>

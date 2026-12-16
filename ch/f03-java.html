@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p><code>Java.perform</code> 这个名字让很多人以为它的作用是“执行我的代码”。其实它做的是<strong>等待</strong>：等到这个进程的 Java 运行时准备好、等到能安全地操作类和方法了，才把你的代码放进去跑。</p><p>为什么需要等？因为 frida 是在进程跑到一半时才进去的。进去的那一刻，Java 环境可能还没初始化完，这时候去 <code>Java.use</code> 一个类，拿到的可能是空。</p><p>这一章讲这五步等待具体在等什么，以及三种“hook 不生效”的典型原因——大多数都是时机问题，不是写法问题。</p></div></aside>
 <h2 id="sec-1">3.1 五步流程</h2>
 <figure>
-<img src="../assets/f_f03.png" alt="图 F3-1" width="1080">
+<img src="../assets/f_f03.svg" alt="图 F3-1" width="1080">
 <figcaption><b>图 F3-1</b><span>从判断 ART 可用到执行回调的五个步骤</span></figcaption>
 </figure>
 <ol><li>判断 ART 是否可用（枚举 <code>libart.so</code>、找 <code>JavaVM</code> 相关符号）。</li><li><code>AttachCurrentThread</code> 把当前线程挂到 JavaVM 上，拿到 <code>JNIEnv</code>。</li><li>找关键类：<code>ActivityThread</code>、<code>LoadedApk</code>、ClassLoader。</li><li>把回调排进 pending VM ops，等 ClassLoader 就绪。</li><li>执行你的代码——此时 <code>Java.use</code> / <code>Java.choose</code> 才有效。</li></ol>
@@ -411,34 +411,6 @@ Java.perform(function () {
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">在 Java 线程上执行回调，挂上 Java 层 hook</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_fridajava">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Java.perform：为什么要在类加载之后才执行</span>
-  </div>
-  <p class="anim-sub">等 ART 起来、等目标类加载，再挂 Java 层 hook</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_fridajava/f00.png" alt="Java.perform：为什么要在类加载之后才执行 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>脚本被加载，native 层的初始化先执行</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 脚本被加载，native 层的初始化先执行</button>
-    <button type="button" data-i="1">2. 此时 ART 运行时还没完全就绪，不能直接操作 Java 对象</button>
-    <button type="button" data-i="2">3. Java.perform 把回调挂到 Java 线程的待执行队列上</button>
-    <button type="button" data-i="3">4. 等待类加载器就绪，目标类已经可以被查找</button>
-    <button type="button" data-i="4">5. 在 Java 线程上执行回调，挂上 Java 层 hook</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_fridajava.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["脚本被加载，native 层的初始化先执行", "此时 ART 运行时还没完全就绪，不能直接操作 Java 对象", "Java.perform 把回调挂到 Java 线程的待执行队列上", "等待类加载器就绪，目标类已经可以被查找", "在 Java 线程上执行回调，挂上 Java 层 hook"]</script>
 
 </article>
 <div class="pager"><a href="f02-gumjs.html"><span class="dir">上一讲</span>F02 Frida 第一个脚本运行时机</a><a href="f04-webservice.html" style="text-align:right"><span class="dir">下一讲</span>F04 Frida server IPC 逻辑</a></div>

@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>Android 里所有“系统状态”——现在前台是谁、装了什么 App、电量多少——都不是某个 App 自己算出来的，而是<strong>问系统服务要的</strong>。而“问”这个动作，走的是 Binder。</p><p>Binder 是 Android 的跨进程快递：你把请求打包成一个包裹，写上收件地址（哪个服务、哪个方法），内核负责送到，再把回执带回来。App 和系统服务之间隔着进程边界，谁也直接读不到对方的内存，所有信息都得走这个快递。</p><p>这就解释了一件事：想伪造系统信息，改 App 自己的代码没用，得在半路截下包裹。这一章讲这条路径具体怎么走、最常打交道的是哪五个服务、以及为什么“服务层”是隐藏方案的必争之地。</p></div></aside>
 <h2 id="sec-1">13.1 一次跨进程调用的路径</h2>
 <figure>
-<img src="../assets/f13_binder.png" alt="图 13-1" width="1080">
+<img src="../assets/f13_binder.svg" alt="图 13-1" width="1080">
 <figcaption><b>图 13-1</b><span>App → libbinder → 驱动 → system_server 的调用路径</span></figcaption>
 </figure>
 <p>App 调 <code>getService(&quot;package&quot;)</code> 拿到一个代理对象，调用它的方法时：参数被写进 Parcel，通过 <code>ioctl(BINDER_WRITE_READ)</code> 交给驱动；驱动按 handle 找到目标进程的 Binder 节点，把事务投递到目标线程池；目标执行完后把结果写回 Parcel，驱动拷回调用方并唤醒它。</p>
@@ -313,34 +313,6 @@ u4  work_source_uid
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">结果经 BR_REPLY 回到 Proxy，调用返回</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_binder">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Binder：一次跨进程调用走完整条路</span>
-  </div>
-  <p class="anim-sub">Proxy → 驱动 → Stub → Server，再沿原路返回</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_binder/f00.png" alt="Binder：一次跨进程调用走完整条路 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>Client 调 Proxy，参数写进 Parcel</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. Client 调 Proxy，参数写进 Parcel</button>
-    <button type="button" data-i="1">2. ioctl 发 BC_TRANSACTION，数据进内核</button>
-    <button type="button" data-i="2">3. 驱动按 handle 找到目标 BBinder</button>
-    <button type="button" data-i="3">4. 目标进程线程池取事务，Stub.onTransact 解包</button>
-    <button type="button" data-i="4">5. 结果经 BR_REPLY 回到 Proxy，调用返回</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_binder.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["Client 调 Proxy，参数写进 Parcel", "ioctl 发 BC_TRANSACTION，数据进内核", "驱动按 handle 找到目标 BBinder", "目标进程线程池取事务，Stub.onTransact 解包", "结果经 BR_REPLY 回到 Proxy，调用返回"]</script>
 <p>App 里那行 <code>getPackageInfo(...)</code> 看着像一次普通函数调用，其实一次都没在本进程里执行。把这条调用按成慢动作：参数先被一格格塞进 Parcel，然后一次 <code>ioctl(BINDER_WRITE_READ)</code> 把整包数据交给内核驱动；驱动按 handle 找到 system_server 里的那个 Binder 节点，把事务丢进它的线程池，某个线程被唤醒、反序列化、真正去查包信息，再把结果沿原路写回来。<strong>一次「本地调用」，实际上是四个角色接力跑完的一次往返</strong>。</p>
 <p>这个结构决定了 Android 里一件很根本的事：<strong>所有「系统说了算」的状态，都不在你自己的进程里</strong>。文件视图可以藏，属性的显示值可以改，但只要 <code>PackageManager</code> 那边还登记着，App 一问就能问出来。隐藏方案最后崩在哪，往往就崩在这一层没对上。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>两个 App 之间要传话，不能直接读对方的内存（系统不允许）。Binder 的做法是：把要传的东西<strong>打包成一段字节</strong>（这一段叫 Parcel），交给内核转一趟，对面再拆包。</p><p>这带来两个后果：第一，传的东西必须能被拍平成字节，所以不是什么都能传；第二，每传一次都要复制，所以有大小上限、有次数成本。这一节就是把“打包 → 过内核 → 拆包”这一趟走完，标出哪一步最贵、哪一步会被检测看到。</p></div></aside>
@@ -405,34 +377,6 @@ adb shell dumpsys activity processes | grep -i target | head -10</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">目标处理完把结果写回，客户端继续执行</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_binder_ipc">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Binder 一次调用：参数怎么跨进程传过去</span>
-  </div>
-  <p class="anim-sub">ioctl 进内核 → 找到目标进程 → 拷贝数据 → 唤醒线程</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_binder_ipc/f00.png" alt="Binder 一次调用：参数怎么跨进程传过去 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>客户端通过 ioctl 发起一次 Binder transact</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 客户端通过 ioctl 发起一次 Binder transact</button>
-    <button type="button" data-i="1">2. 内核按 handle 查表，找到目标 binder_node 与进程</button>
-    <button type="button" data-i="2">3. 把参数数据拷贝进目标进程的 mmap 映射区</button>
-    <button type="button" data-i="3">4. 唤醒目标进程里等待的 Binder 线程</button>
-    <button type="button" data-i="4">5. 目标处理完把结果写回，客户端继续执行</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_binder_ipc.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["客户端通过 ioctl 发起一次 Binder transact", "内核按 handle 查表，找到目标 binder_node 与进程", "把参数数据拷贝进目标进程的 mmap 映射区", "唤醒目标进程里等待的 Binder 线程", "目标处理完把结果写回，客户端继续执行"]</script>
 
 </article>
 <div class="pager"><a href="14-dex.html"><span class="dir">上一讲</span>14 Android dex 详解</a><a href="07-ptrace.html" style="text-align:right"><span class="dir">下一讲</span>07 Android ptrace 原理</a></div>

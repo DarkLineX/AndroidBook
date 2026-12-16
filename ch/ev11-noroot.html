@@ -223,41 +223,72 @@
 <div class="ch-head"><span class="ch-no">EV11</span><h1>无 Root 与云手机环境：Gadget、容器与虚拟化</h1><p class="ch-en">没有 root 怎么做动态分析，环境差异又会带来什么</p></div>
 <p class="lead">不是所有设备都能 root，很多分析对象也要求无 Root 环境。无 Root 动态分析通常靠 Frida Gadget、重打包、可调试包、模拟器或云手机。了解这些方案的注入方式、检测特征和适用边界，能让你在没有 root 时也能推进分析。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-无 Root 像不能进机房改线路，只能从设备外部接一个转接头（Gadget/重打包）或者把整套设备搬到仿真机房（模拟器/云手机）。路能走通，但和真线路由不完全一样。
+<p>Root 像拿到大楼总钥匙，可以随便进房间装设备；无 Root 就得走正门：要么在装修时把监控装进样板间（重打包/可调试包），要么把整个房间复制到一个可控场地（模拟器/云手机）。手段不同，但都会改变环境，容易被门禁识别。</p>
+<p>选择方案前先确认目标要求：是要长期自动化、还是临时看一个函数？对检测敏感的 App 与普通教学 App，路线完全不同。</p>
 </div></aside>
+
 <h2 id="sec-1">EV11.1 无 Root 的常见路线</h2>
 <div class="tbl"><table>
-<thead><tr><th>方案</th><th>原理</th><th>优点</th><th>局限</th></tr></thead><tbody>
-<tr><td>Frida Gadget</td><td>把 gadget so 打进 APK，随 App 加载</td><td>无需 root，启动早</td><td>需重打包/签名，可能触发完整性校验</td></tr>
-<tr><td>重打包插桩</td><td>改 smali/加调试代码</td><td>可控性强</td><td>签名变化，易被检测</td></tr>
-<tr><td>可调试包</td><td>用 debuggable 构建/调试授权</td><td>可用 JDWP/JVMTI</td><td>debug 标志本身会被检测</td></tr>
-<tr><td>模拟器</td><td>在 AVD/第三方模拟器运行</td><td>快照、可调试、易恢复</td><td>模拟器特征明显，兼容性有限</td></tr>
-<tr><td>云手机</td><td>远程虚拟设备</td><td>规模化、可按需重置</td><td>网络/硬件特征、数据合规</td></tr>
+<thead><tr><th>路线</th><th>原理</th><th>适用</th><th>主要限制</th></tr></thead><tbody>
+<tr><td>Frida Gadget</td><td>把 gadget 打包进 APK 或由应用加载</td><td>自己/授权测试包，需要反复调试</td><td>修改 APK 会破坏签名，可能触发校验</td></tr>
+<tr><td>可调试包</td><td>重打包为 debuggable，用 adb/JDWP 或配合工具调试</td><td>Java 层调试、教学样本</td><td>debuggable 标志本身容易被检测</td></tr>
+<tr><td>模拟器</td><td>x86/ARM 镜像中运行</td><td>快速验证、无真机时</td><td>硬件差异大，易被检测</td></tr>
+<tr><td>云手机</td><td>远程虚拟设备</td><td>批量、隔离测试</td><td>环境特征、网络与真机不同</td></tr>
+<tr><td>容器/虚拟化</td><td>宿主进程加载目标 App（如 VirtualApp 类方案）</td><td>研究隔离与 Hook</td><td>兼容性与检测风险高</td></tr>
 </tbody></table></div>
+<p>选择前先检查应用是否校验签名、是否检测 debuggable、是否依赖硬件安全功能（如设备证明），避免一开始就走错路。</p>
+
 <h2 id="sec-2">EV11.2 Frida Gadget 的集成与加载</h2>
-<p>Gadget 是 Frida 的单库嵌入模式：把对应 ABI 的 <code>libfrida-gadget.so</code> 放进 APK 的 lib 目录，让 App 在启动时加载它（可通过 patch smali 在 Application/Activity 中 <code>System.loadLibrary("frida-gadget")</code>，或利用自动加载配置）。Gadget 会读取同目录配置文件（如 <code>libfrida-gadget.config.so</code> 或 <code>.config</code>，按版本）监听或直接加载脚本。</p>
-<p>集成后需要重新签名，注意 APK 签名校验、V1/V2 方案与 32/64 位 ABI。Gadget 的库名、配置和线程特征也可能被检测；研究时可在测试设备或自写 Demo 上使用，不要修改未授权的第三方商业包分发。</p>
+<p>Gadget 集成要点：</p>
+<ol>
+<li>确认设备/App 的 ABI（<code>arm64-v8a</code>、<code>armeabi-v7a</code> 等），放入对应 gadget 库；</li>
+<li>选择加载方式：修改 <code>Application</code>/入口代码加载，或在 <code>lib/</code> 下让系统自动加载（需注意加载顺序）；</li>
+<li>配置脚本路径、监听方式、启动等待模式，确保在业务初始化前或需要的时机加载；</li>
+<li>重打包后重新签名，并测试应用是否能启动（签名校验/完整性校验可能拦截）；</li>
+<li>保存原始 APK，测试结束恢复。</li>
+</ol>
+<p>Gadget 的加载本身会留下库名、线程、内存映射等痕迹，对强检测应用可能不适用。对于自己开发的 App，直接集成测试 SDK 更简单、也更合规。</p>
+
 <h2 id="sec-3">EV11.3 重打包与可调试包</h2>
-<p>重打包插桩适合注入一个启动时加载的 so/dex，但会改变签名和文件哈希，容易触发完整性校验；如果 App 有签名校验，需要同时处理（见 AB05）。对自有 App，可直接构建 debuggable 版本并保留原始签名环境做测试；对第三方分析，优先动态 Hook 而不是修改 APK。</p>
-<p>可调试包能用 JDWP/JVMTI，但 <code>android:debuggable</code> 是显眼特征，部分 App 启动即检测。还有些设备支持 <code>wrap.sh</code> 在启动 App 前注入环境（需要 debuggable 或特定条件），适合调试自有包。</p>
-<h2 id="sec-4">EV11.4 模拟器与云手机</h2>
-<p>模拟器（AVD、Genymotion、Android-x86 等）优点是快照、root、调试方便；缺点是硬件/传感器/GPU/系统属性与真机差异大，容易被检测为 emulator。云手机是远程虚拟化 Android 实例，适合批量与持续运行，但存在设备指纹重复、GPU/内核特征异常、网络延迟与数据合规问题。</p>
-<p>做研究时，模拟器适合早期验证，最终结论要回到真机复测；云手机适合批量采集/长时间运行，但要注意账号、样本与数据的隔离和授权。</p>
-<h2 id="sec-5">EV11.5 环境检测与差异</h2>
-<p>App 可能检测：Build.FINGERPRINT/BRAND/MODEL、传感器数量与数据、CPU 指令特征、GPU 渲染器、内核版本、系统属性、文件系统挂载、电池/网络状态、Google Play 服务、安全启动状态。虚拟环境往往在多个维度同时异常，“补一个属性”不够，需要整体一致性。</p>
-<p>如果目标是研究业务逻辑而非对抗检测，优先选择真实二手设备 + 可调试构建或 Gadget，减少环境差异；如果目标就是分析检测逻辑，可以在隔离环境里故意暴露/隐藏特征做差分，观察 App 读取了哪些接口。</p>
-<h2 id="sec-6">EV11.6 稳定性与网络</h2>
-<p>Gadget/重打包可能改变启动时序、增加崩溃；云手机网络出口可能触发风控。记录环境镜像、系统版本、ABI、Gadget 版本与注入方式；需要联网时使用隔离环境并遵守数据合规要求，避免把真实账号/隐私数据带入实验环境。</p>
-<h2 id="sec-7">EV11.7 合规边界</h2>
-<p>无 Root 分析方案仅用于自有应用、授权测试与教学研究。不要绕过应用授权、制作盗版/篡改包分发，或未经授权采集他人数据；涉及个人信息时遵循最小化与脱敏原则。</p>
-<h2 id="sec-8">EV11.8 本章自测</h2>
+<p>重打包流程包括解包、修改（加 Gadget/改 Manifest/插入代码）、重新打包、签名与安装。常见问题：</p>
 <ul>
-<li>无 Root 动态分析的常见路线有哪些？各自最大局限是什么？</li>
-<li>Frida Gadget 如何加载？为什么改 APK 后要注意签名校验？</li>
-<li>模拟器与云手机分别适合什么场景？</li>
-<li>为什么只修改一两个设备属性很难通过环境检测？</li>
-<li>在无 Root 环境分析时如何降低稳定性与合规风险？</li>
+<li>签名变化导致应用自校验失败或与第三方 SDK 绑定失败；</li>
+<li>Android 高版本对签名方案（v2/v3）和 zip 对齐有要求；</li>
+<li>debuggable 会改变应用行为，也可能被安全检测识别；</li>
+<li>资源修改可能破坏 <code>resources.arsc</code> 或 Manifest 编码。</li>
 </ul>
+<p>操作时保留原始副本，用官方构建工具链（apksigner、zipalign、aapt2）处理，记录每一步命令，方便复现。只在授权测试包上练习，不要重打包发布他人应用。</p>
+
+<h2 id="sec-4">EV11.4 模拟器与云手机</h2>
+<p>模拟器适合快速验证逻辑、查看布局与网络请求，选择时注意：</p>
+<ul>
+<li>优先使用官方模拟器/镜像，减少不明来源镜像的安全风险；</li>
+<li>需要 ARM 应用时确认系统镜像支持转译或原生 ABI；</li>
+<li>硬件加速/GPU 配置会影响渲染与性能，可能影响时序相关逻辑；</li>
+<li>云手机是远程真实/虚拟设备，适合批量与隔离测试，但数据要上传到云端，注意隐私与合规。</li>
+</ul>
+<p>两者的共同问题是「环境与真机不同」，涉及设备信息、传感器、定位、硬件密钥的功能往往无法完全模拟。测试报告里要注明运行环境。</p>
+
+<h2 id="sec-5">EV11.5 环境检测与差异</h2>
+<p>无 Root 方案也会带来新的检测信号：</p>
+<ul>
+<li>重打包后的签名/安装来源与正版不同；</li>
+<li>Gadget 模块名、线程、maps 异常；</li>
+<li>debuggable 标志、调试端口；</li>
+<li>模拟器硬件/属性特征、云手机 IP/设备一致性。</li>
+</ul>
+<p>做兼容性评估时，把这些差异列成表，判断哪些是目标应用会检查的、哪些不影响功能。如果应用依赖 Play Integrity/Key Attestation，模拟器与重打包通常无法通过，应改用真机测试。</p>
+
+<h2 id="sec-6">EV11.6 稳定性与网络</h2>
+<ul>
+<li>Gadget 版本与 Frida 客户端版本尽量匹配；</li>
+<li>注入时机不当可能导致 App 卡在启动页或崩溃；</li>
+<li>模拟器/云手机网络可能经过 NAT/代理，影响抓包与证书校验；</li>
+<li>自动化测试要设置超时、重试与清理，避免残留进程影响下一次运行。</li>
+</ul>
+
+<h2 id="sec-7">EV11.7 合规边界</h2>
+<p>无 Root 分析工具应只用于自己拥有或获得授权的应用与设备；不要重打包并分发他人付费/受版权保护的应用，不要绕过应用的付费、登录或访问控制。云手机测试要注意账号与数据隔离，不在共享设备上登录个人敏感账号。研究结果中如涉及漏洞，按负责任披露流程处理。</p>
 <figure class="flow" data-key="ev11_noroot">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -276,7 +307,16 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">在真机或目标环境回归关键结论</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>无 Root 环境靠 Gadget、重打包、模拟器/云手机获得观测能力，但都要面对签名、环境特征和稳定性问题。先明确分析目标，再选最接近真实且改动最小的路线，重要结论回到真机验证。</div></aside>
+<h2 id="sec-8">EV11.8 本章自测</h2>
+<ul>
+<li>无 Root 动态分析有哪些常见路线？各自局限是什么？</li>
+<li>集成 Frida Gadget 要注意哪些步骤与风险？</li>
+<li>重打包为什么会触发签名/完整性校验？</li>
+<li>模拟器与云手机可能有哪些环境差异？</li>
+<li>依赖硬件设备证明的应用能否在模拟器上完整测试？</li>
+<li>无 Root 分析的合规边界是什么？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>无 Root 方案包括 Gadget、重打包/可调试包、模拟器与云手机，各有注入方式与环境代价。选择前确认目标应用的签名校验、检测强度与硬件依赖；所有操作限定在授权测试包与合规环境。</div></aside>
 </article>
 <div class="pager"><a href="ev10-anti-hook.html"><span class="dir">上一讲</span>EV10 反 Hook 与内存完整性检测</a><a href="ev12-quality.html" style="text-align:right"><span class="dir">下一讲</span>EV12 隐藏工程的质量：兼容性、回归与失效分析</a></div>
 </main>

@@ -223,7 +223,7 @@
 <div class="ch-head"><span class="ch-no">K07</span><h1>内核符号、KASLR 与运行地址</h1><p class="ch-en">System.map、kallsyms、export、KMI、MODVERSIONS</p></div>
 <p class="lead">地址每次开机都变，但“相对关系”不变——这是所有定位方法的根基。</p>
 <figure>
-<img src="../assets/k07_kaslr.png" alt="图 K7-1" width="1080">
+<img src="../assets/k07_kaslr.svg" alt="图 K7-1" width="1080">
 <figcaption><b>图 K7-1</b><span>四种地址说法与符号来源的限制</span></figcaption>
 </figure>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>内核里的函数和数据，每次开机都会被搬到<strong>不同的地址</strong>——这是 KASLR，一个防攻击的设计：你不知道我在哪，就没法跳过来打我。</p><p>但“相对位置”是不变的：函数 A 在函数 B 前面 0x120 字节，这件事每次开机都一样。所以定位的办法不是“记住绝对地址”，而是“先找到任意一个已知点，再按相对距离推”。</p><p>这一章讲四种“地址”的说法有什么区别（链接地址、加载地址、运行地址、物理地址——这四个特别容易混）、符号可以从哪几个地方读、以及 GKI 带来的两道门槛（KMI 与 MODVERSIONS）。</p></div></aside>
@@ -403,34 +403,6 @@ runtime_addr(sym) = link_time_address(sym) + slide;</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">只要泄漏一个内核指针，就能反推出整个基址</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_kaslr">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">KASLR：每次开机，内核地址都不一样</span>
-  </div>
-  <p class="anim-sub">随机基址 + 重定位修正，让写死的地址全部失效</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_kaslr/f00.png" alt="KASLR：每次开机，内核地址都不一样 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>bootloader 把内核镜像加载到内存</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. bootloader 把内核镜像加载到内存</button>
-    <button type="button" data-i="1">2. 内核启动早期选择一个随机偏移作为基址</button>
-    <button type="button" data-i="2">3. 按重定位表把绝对地址逐个修正到新位置</button>
-    <button type="button" data-i="3">4. 最终每个符号的运行地址 = 随机基址 + 固定偏移</button>
-    <button type="button" data-i="4">5. 只要泄漏一个内核指针，就能反推出整个基址</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kaslr.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["bootloader 把内核镜像加载到内存", "内核启动早期选择一个随机偏移作为基址", "按重定位表把绝对地址逐个修正到新位置", "最终每个符号的运行地址 = 随机基址 + 固定偏移", "只要泄漏一个内核指针，就能反推出整个基址"]</script>
 
 </article>
 <div class="pager"><a href="k06-image.html"><span class="dir">上一讲</span>K06 BTF、vmlinux 与内核类型</a><a href="k08-domain.html" style="text-align:right"><span class="dir">下一讲</span>K08 SELinux 安全模型</a></div>

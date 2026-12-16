@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>单步的意思是：让 CPU 每执行完一条指令就停下来一次，把控制权交给你。这样你就能一条一条地看内核在干什么。</p><p>它靠一个寄存器里的开关位实现——打开那个位，CPU 就进入“走一步停一下”的模式。听起来简单，工程上却有四件麻烦事：多核怎么保证只在目标核上生效、怎么在被别人打断时不乱、怎么把记录高效地送出去、以及怎么把记录解析成人能看的东西。</p><p>这一章讲开关的组合、这四件工程问题的处理方式、以及它真实的性能代价。</p></div></aside>
 <h2 id="sec-1">4.1 开关组合</h2>
 <figure>
-<img src="../assets/m04_singlestep.png" alt="图 M4-1" width="1080">
+<img src="../assets/m04_singlestep.svg" alt="图 M4-1" width="1080">
 <figcaption><b>图 M4-1</b><span>单步的四个开关与四项工程要点</span></figcaption>
 </figure>
 <div class="tbl"><table>
@@ -386,34 +386,6 @@ cat /proc/demo/stats
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">追踪结束后清除单步标志，恢复正常执行</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_singlestep">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">内核单步：为什么一条指令要停一次</span>
-  </div>
-  <p class="anim-sub">设置单步标志后，每条指令执行完都触发一次异常</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_singlestep/f00.png" alt="内核单步：为什么一条指令要停一次 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>在目标线程的 PSTATE 中设置单步标志位</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 在目标线程的 PSTATE 中设置单步标志位</button>
-    <button type="button" data-i="1">2. CPU 正常取指并执行一条指令</button>
-    <button type="button" data-i="2">3. 每条指令执行完都会立即触发一次调试异常</button>
-    <button type="button" data-i="3">4. 异常处理器读取 PC 与寄存器，记录下这条指令的轨迹</button>
-    <button type="button" data-i="4">5. 追踪结束后清除单步标志，恢复正常执行</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_singlestep.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["在目标线程的 PSTATE 中设置单步标志位", "CPU 正常取指并执行一条指令", "每条指令执行完都会立即触发一次调试异常", "异常处理器读取 PC 与寄存器，记录下这条指令的轨迹", "追踪结束后清除单步标志，恢复正常执行"]</script>
 
 </article>
 <div class="pager"><a href="m03-trampoline.html"><span class="dir">上一讲</span>M03 ARM64 指令 Hook 与 Text Shadow</a><a href="m05-inherit.html" style="text-align:right"><span class="dir">下一讲</span>M05 硬件断点 Hook 与 Perf 生命周期</a></div>

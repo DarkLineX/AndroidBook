@@ -223,7 +223,7 @@
 <div class="ch-head"><span class="ch-no">K08</span><h1>SELinux 安全模型</h1><p class="ch-en">从 domain 到 avc：Android 的第二套权限系统</p></div>
 <p class="lead">DAC 管“你是谁”，MAC 管“你被允许做什么”——root 只赢第一场。</p>
 <figure>
-<img src="../assets/x_selinux.png" alt="图 K8-1" width="1080">
+<img src="../assets/x_selinux.svg" alt="图 K8-1" width="1080">
 <figcaption><b>图 K8-1</b><span>一次判定的四个要素：主体域 × 客体类型 × 类别 × 权限</span></figcaption>
 </figure>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>传统那套「你是 root 就什么都能干」太粗：一个程序被攻破，整台设备就没了。所以又加了一层：不看你是谁，只看你这一类程序能不能碰这一类资源。</p><p>这就是为什么「已经 root 了还是被拒」。这一节讲这第二套系统存在的理由，读完你不会再把它当成「多余的阻碍」，而会当成一套独立的规则去学。</p></div></aside>
@@ -340,34 +340,6 @@ setenforce 1          # 切回 enforcing</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">命中则放行，未命中拒绝并记 avc_denied</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_selinux">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">SELinux：一次 open 背后的五要素判定</span>
-  </div>
-  <p class="anim-sub">主体域 × 客体类型 × 类别 × 权限 → allow / deny</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_selinux/f00.png" alt="SELinux：一次 open 背后的五要素判定 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>取出进程的 SELinux 域（主体）</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 取出进程的 SELinux 域（主体）</button>
-    <button type="button" data-i="1">2. 取出目标的类型与 SID（客体）</button>
-    <button type="button" data-i="2">3. 确定操作类别与权限集合</button>
-    <button type="button" data-i="3">4. 查 AVC 缓存与 policy 规则</button>
-    <button type="button" data-i="4">5. 命中则放行，未命中拒绝并记 avc_denied</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_selinux.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["取出进程的 SELinux 域（主体）", "取出目标的类型与 SID（客体）", "确定操作类别与权限集合", "查 AVC 缓存与 policy 规则", "命中则放行，未命中拒绝并记 avc_denied"]</script>
 <h2 id="sec-10">root 已经到手，第二道门还是没开</h2>
 <p>你已经拿到 root 了。<code>id</code> 打印 <code>uid=0</code>，<code>su</code> 能起，改 <code>/system</code> 里的文件却还是一句冷冰冰的 <code>Permission denied</code>。你把权限位 <code>chmod 777</code>、把属主改成 root，再试一次——还是不行。这时候该明白：赢下第一场的是 DAC，而第二场的裁判根本不看 uid。它在旁边翻一本策略表，只问两件事：你处在哪个域，你要碰的东西是什么类型。</p>
 <p>把 SELinux 想成一个从不被收买的门卫：DAC 管你是谁，MAC 管你被允许做什么。root 能让第一道门形同虚设，却连第二道门的表格都翻不到——因为那张表在内核里，判定发生在每一次 <code>open</code>、每一次 <code>ptrace</code>、每一次 binder 调用的路径上，谁都绕不开。</p>

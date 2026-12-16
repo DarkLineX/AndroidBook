@@ -226,7 +226,7 @@
 <h2 id="sec-1">2.1 八个阶段，一条链</h2>
 <p>启动过程看起来很长，但结构非常规整：每一级都负责验证下一级，然后把控制权交出去。这种“链式信任”是所有安全启动方案的基础，也是所有攻击者要逐段攻破的目标。</p>
 <figure>
-<img src="../assets/f01_boot_chain.png" alt="图 2-1" width="1080">
+<img src="../assets/f01_boot_chain.svg" alt="图 2-1" width="1080">
 <figcaption><b>图 2-1</b><span>启动链全景：上排硬件与内核，下排用户态</span></figcaption>
 </figure>
 <h2 id="sec-2">2.2 阶段一：BootROM 与 abl</h2>
@@ -245,7 +245,7 @@
 <h2 id="sec-4">2.4 阶段三：zygote 与 system_server</h2>
 <p>init 拉起 zygote：它预加载 framework 的常用类与资源，然后进入循环，等 system_server 通过 socket 请求 fork 新进程。system_server 自己也是 zygote fork 出来的，它承载 AMS、PMS、WMS 等核心服务，从这一刻起，Android 的“系统”才算真正活过来。</p>
 <figure>
-<img src="../assets/f05_app_launch.png" alt="图 2-2" width="1080">
+<img src="../assets/f05_app_launch.svg" alt="图 2-2" width="1080">
 <figcaption><b>图 2-2</b><span>从 zygote fork 到 Activity 可见的完整时序</span></figcaption>
 </figure>
 <h2 id="sec-5">2.5 阶段四：App 进程</h2>
@@ -345,37 +345,6 @@ init.svc.&lt;service&gt;          # 服务运行状态</code></pre>
     <div class="flow-node"><span class="flow-num">8</span><span class="flow-text">Activity 完成绘制，桌面可见</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="8" data-key="a_boot">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Android 启动链：八步接力</span>
-  </div>
-  <p class="anim-sub">从按下电源键到桌面出现，每一步都是下一级的“可信起点”</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_boot/f00.png" alt="Android 启动链：八步接力 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 8</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>上电，BootROM 从 SoC 内部开始执行</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 上电，BootROM 从 SoC 内部开始执行</button>
-    <button type="button" data-i="1">2. BootROM 验签后跳到 abl</button>
-    <button type="button" data-i="2">3. abl 校验 vbmeta，加载并跳进 kernel</button>
-    <button type="button" data-i="3">4. kernel 起来后执行 /init（PID 1）</button>
-    <button type="button" data-i="4">5. init 拉起 zygote，预加载 framework</button>
-    <button type="button" data-i="5">6. zygote fork 出 system_server</button>
-    <button type="button" data-i="6">7. AMS 请求 zygote 再 fork 出 App 进程</button>
-    <button type="button" data-i="7">8. Activity 完成绘制，桌面可见</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_boot.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["上电，BootROM 从 SoC 内部开始执行", "BootROM 验签后跳到 abl", "abl 校验 vbmeta，加载并跳进 kernel", "kernel 起来后执行 /init（PID 1）", "init 拉起 zygote，预加载 framework", "zygote fork 出 system_server", "AMS 请求 zygote 再 fork 出 App 进程", "Activity 完成绘制，桌面可见"]</script>
 <p>手指按住电源键，PMIC 把各路电压依次拉起来，复位信号被拉高的那一纳秒，CPU 还不知道什么是内存——DDR 没初始化、没有栈、没有堆，连一条 <code>C</code> 函数都调不了。它只能从复位向量跳进固化在 SoC 里的几十 KB 的 BootROM。把镜头停在这里：整台手机此后所有的「信任」，都是从这几十 KB、物理上再也改不了的代码开始的。</p>
 <p>接下来的十几秒是一场接力：每一级跑起来后，先验证下一级的签名，再把控制权交出去。只要中间有一级说「对不上」，链子就断在那一拍。与其背八个阶段的名字，不如盯住每一拍里那个「谁验谁、验不过会怎样」的动作。</p>
 <h2 id="sec-15">验签这一下，到底比对了什么</h2>

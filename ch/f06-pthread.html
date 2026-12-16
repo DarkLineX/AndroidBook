@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>frida 的 agent 一加载进进程，就自动注册了一批 hook。这些 hook 不是给你用的，是它自己维持功能需要的——比如接管线程创建、接管模块加载、接管信号处理。</p><p>问题是：<strong>这些 hook 同时也是最明显的痕迹</strong>。检测方只要检查“这几个系统级接口有没有被动过”，就能知道 frida 在不在，连你的脚本内容都不用看。</p><p>这一章列这五项默认设施、解释为什么它们恰好是检测重点，以及两条出路：关掉它们（会损失功能），或者自己重新实现一套（工作量大但干净）。</p></div></aside>
 <h2 id="sec-1">6.1 五项默认设施</h2>
 <figure>
-<img src="../assets/f_f06.png" alt="图 F6-1" width="1080">
+<img src="../assets/f_f06.svg" alt="图 F6-1" width="1080">
 <figcaption><b>图 F6-1</b><span>五项默认 hook 与它们各自的痕迹</span></figcaption>
 </figure>
 <div class="tbl"><table>
@@ -375,34 +375,6 @@ adb shell &#x27;cat /proc/$(pidof com.example.app)/maps&#x27; | grep &#x27;r-xp&
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">原函数返回时执行 onLeave，可修改返回值</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_fridahook">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Frida 默认 Hook：Interceptor 是怎么改代码的</span>
-  </div>
-  <p class="anim-sub">改写入口指令跳到 trampoline，再跳回原函数</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_fridahook/f00.png" alt="Frida 默认 Hook：Interceptor 是怎么改代码的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>拿到目标函数的入口地址</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 拿到目标函数的入口地址</button>
-    <button type="button" data-i="1">2. 把入口指令改写为跳转，指向分配好的 trampoline</button>
-    <button type="button" data-i="2">3. 调用发生时先进入 JS 侧的 onEnter 回调</button>
-    <button type="button" data-i="3">4. onEnter 返回后，经 trampoline 执行原始函数代码</button>
-    <button type="button" data-i="4">5. 原函数返回时执行 onLeave，可修改返回值</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_fridahook.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["拿到目标函数的入口地址", "把入口指令改写为跳转，指向分配好的 trampoline", "调用发生时先进入 JS 侧的 onEnter 回调", "onEnter 返回后，经 trampoline 执行原始函数代码", "原函数返回时执行 onLeave，可修改返回值"]</script>
 
 </article>
 <div class="pager"><a href="f05-patch.html"><span class="dir">上一讲</span>F05 Frida server 与 Android SELinux</a><a href="f07-follow.html" style="text-align:right"><span class="dir">下一讲</span>F07 Frida Stalker 原理与修复</a></div>

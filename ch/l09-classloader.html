@@ -223,7 +223,7 @@
 <div class="ch-head"><span class="ch-no">L09</span><h1>侧信道与结构差分检测</h1><p class="ch-en">时延分布、ClassLoader 数量、DEX 映射、FD 高水位、检测器自污染</p></div>
 <p class="lead">不看“有没有特征”，看“结构是否合理”。</p>
 <figure>
-<img src="../assets/l_l09.png" alt="图 L9-1" width="1080">
+<img src="../assets/l_l09.svg" alt="图 L9-1" width="1080">
 <figcaption><b>图 L9-1</b><span>五类侧信道信号与测量方法</span></figcaption>
 </figure>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>前面讲的检测都是“找特征”：有没有某个文件、某个名字、某个标志位。这一章讲一类更狠的思路：<strong>不看有没有特征，看结构合不合理</strong>。</p><p>比如：一个正常 App 的类加载器数量大概是个位数，你突然多了两个，就“不合理”；一个正常 App 的 p95 调用耗时大概在某个区间，你的曲线整体右移了，就“不合理”；一个正常 App 的可执行内存段都有对应的磁盘文件，你有一段没有，就“不合理”。</p><p>这些指标单个看都有解释空间，但<strong>五个一起看</strong>就很难自圆其说。这一章讲这五类信号怎么量、为什么它难对付、以及一个能直接跑的差分脚本。</p></div></aside>
@@ -388,34 +388,6 @@ for k in base:
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">差异超出预期范围就触发告警</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_sidechannel">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">侧信道与结构差分检测</span>
-  </div>
-  <p class="anim-sub">不直接看“你做了什么”，而看“做了之后有什么不同”</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_sidechannel/f00.png" alt="侧信道与结构差分检测 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>在正常状态下采集一份结构快照作为基线</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 在正常状态下采集一份结构快照作为基线</button>
-    <button type="button" data-i="1">2. 执行目标动作后，再采集一次同样的结构</button>
-    <button type="button" data-i="2">3. 逐字段比较两次采样，计算差异</button>
-    <button type="button" data-i="3">4. 找出变化异常的字段与变化幅度</button>
-    <button type="button" data-i="4">5. 差异超出预期范围就触发告警</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_sidechannel.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["在正常状态下采集一份结构快照作为基线", "执行目标动作后，再采集一次同样的结构", "逐字段比较两次采样，计算差异", "找出变化异常的字段与变化幅度", "差异超出预期范围就触发告警"]</script>
 
 </article>
 <div class="pager"><a href="l08-moving.html"><span class="dir">上一讲</span>L08 Android 14 / 16 分层适配</a><a href="l10-hook.html" style="text-align:right"><span class="dir">下一讲</span>L10 验证矩阵与工程交付</a></div>

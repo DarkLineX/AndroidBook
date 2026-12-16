@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>想改内核里的一段代码，会遇到三个问题：代码页是只读的（写就崩）、代码页是多进程共享的（改了大家都受影响）、改完还要能跑得对（跳转距离有限、指令不能随便搬）。</p><p>Text Shadow 就是对付这三个问题的方案：给这段代码做一张“影子页”，改动只发生在影子上，原来的页原封不动。听起来完美，但它有个副作用——同一个地址在两处指向不同的物理页，一对比就露馅。</p><p>这一章讲朴素做法的三个问题、影子页方案的五个步骤、以及跳转距离和 BTI 这些硬件层面的约束。</p></div></aside>
 <h2 id="sec-1">3.1 朴素做法的三个问题</h2>
 <figure>
-<img src="../assets/m03_text_shadow.png" alt="图 M3-1" width="1080">
+<img src="../assets/m03_text_shadow.svg" alt="图 M3-1" width="1080">
 <figcaption><b>图 M3-1</b><span>朴素做法的问题与双 PFN 的五步方案</span></figcaption>
 </figure>
 <div class="tbl"><table>
@@ -315,34 +315,6 @@ if (should_not_inherit(child)) {
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">fork / mprotect / GUP / rmap 都必须同步维护两份映射</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_shadow">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Text Shadow：读到的和执行的，不是同一页</span>
-  </div>
-  <p class="anim-sub">双 PFN 把“校验视图”与“执行视图”分开</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_shadow/f00.png" alt="Text Shadow：读到的和执行的，不是同一页 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>初始状态：一个虚拟地址对应一张物理页</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 初始状态：一个虚拟地址对应一张物理页</button>
-    <button type="button" data-i="1">2. 建立双 PFN：A 存原指令，B 存打桩指令</button>
-    <button type="button" data-i="2">3. 普通读取走 PFN A，CRC 校验看到干净原页</button>
-    <button type="button" data-i="3">4. CPU 取指走 PFN B，hook 实际生效</button>
-    <button type="button" data-i="4">5. fork / mprotect / GUP / rmap 都必须同步维护两份映射</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_shadow.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["初始状态：一个虚拟地址对应一张物理页", "建立双 PFN：A 存原指令，B 存打桩指令", "普通读取走 PFN A，CRC 校验看到干净原页", "CPU 取指走 PFN B，hook 实际生效", "fork / mprotect / GUP / rmap 都必须同步维护两份映射"]</script>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>同一段代码，通常所有进程共用一份物理内存——因为大家看到的内容一模一样，省内存。可你要 hook 其中一个进程，又不能影响别人，怎么办？</p><p>答案是把“共用”拆开：只给你要改的那个进程换一张新的物理页，内容和原来一样，但所有权归你了；别的进程还看旧的那页。这个手法叫双 PFN：同一个虚拟地址，两个进程看到的是两块不同的物理页。这五拍就是把“换页”按顺序做完，并保证换的瞬间没有别的线程读到半成品。</p></div></aside>
 <h2 id="sec-11">双 PFN 落地的五拍</h2>
 <ol><li><strong>模块 → 对目标进程的 mm</strong>：在 <code>mmap_read_lock</code> 下用 <code>follow_page</code> 或 <code>get_user_pages</code> 拿到虚拟地址对应的 <code>struct page</code> 与 PTE，结果得到原物理页 PFN A 及当前 prot（一般是 RO + EXEC 的共享文件页）；这一步同时记下 <code>vma</code> 与 <code>address</code>，后面补账本要用。</li><li><strong>模块 → 对伙伴系统</strong>：<code>alloc_page</code> 申请 PFN B，把 A 的 4KB 内容 <code>memcpy</code> 过去，结果是两张物理页的指令完全一致；副本必须建在内核线性映射或 <code>kmap</code> 出来的可写视图上，直接写只读映射会触发 fault。</li><li><strong>模块 → 对 B 的可写视图</strong>：在副本上写跳转槽并备份被覆盖的原指令到 trampoline，<code>flush_icache_range</code> 同步 I-Cache 与 D-Cache，结果是取指能看到新字节；ARM64 的 I/D cache 不保证硬件一致，漏了这步就会“地址对了但跑的是旧指令”。</li><li><strong>模块 → 对目标 mm 的 PTE</strong>：在 <code>mmap_write_lock</code> 下 <code>set_pte_at</code> 把 PFN 从 A 换成 B，紧接着 <code>flush_tlb_range</code>，结果是只有这个进程的这个虚拟地址取指走 B，其他进程仍指向 A；TLB 不刷，旧翻译还在，改动要等一次上下文切换才随机生效。</li><li><strong>模块 → 对 rmap / RSS / GUP 三本账</strong>：为 B 补反向映射、更新 <code>mm-&gt;rss_stat</code>、把已被 <code>FOLL_PIN</code> 的页登记为需同步，结果是 fork、页面迁移与回收路径都能找到这张页；漏一本，崩的时间点会从“立刻”推迟到“几小时后 kswapd 动它”。</li></ol>

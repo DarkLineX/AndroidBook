@@ -233,34 +233,24 @@
 <tr><td>App 启动</td><td>fork → RuntimeInit → main → attach → bind → Activity</td></tr>
 <tr><td>linker</td><td>映射 → 重定位 → init_array → JNI_OnLoad</td></tr>
 </tbody></table></div>
-<figure class="anim" data-delay="880" data-n="5" data-key="a_a_triage">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">排障三层：把问题锁在某一层</span>
+<figure class="flow" data-key="a_a_triage">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">排障三层：把问题锁在某一层</b>
+    <span class="flow-sub">系统层 → 应用层 → 代码层，每层只问一个是非题</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">系统层：adb devices 看设备在不在，getprop 看系统版本对不对</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">应用层：pidof 看进程起没起，logcat 看日志报什么错</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">代码层：Frida 里看模块有没有加载、目标函数有没有被调用、返回值对不对</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">哪一层不通过就停在哪一层排查，不跳层、不猜</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">修复后回到同一层重新验证，确认通过再往上走</span></div>
   </div>
-  <p class="anim-sub">系统层 → 应用层 → 代码层，每层只问一个是非题</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_a_triage/f00.png" alt="排障三层：把问题锁在某一层 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>系统层：adb devices 看设备在不在，getprop 看系统版本对不对</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 系统层：adb devices 看设备在不在，getprop 看系统版本对不对</button>
-    <button type="button" data-i="1">2. 应用层：pidof 看进程起没起，logcat 看日志报什么错</button>
-    <button type="button" data-i="2">3. 代码层：Frida 里看模块有没有加载、目标函数有没有被调用、返回值对不对</button>
-    <button type="button" data-i="3">4. 哪一层不通过就停在哪一层排查，不跳层、不猜</button>
-    <button type="button" data-i="4">5. 修复后回到同一层重新验证，确认通过再往上走</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_a_triage.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["系统层：adb devices 看设备在不在，getprop 看系统版本对不对", "应用层：pidof 看进程起没起，logcat 看日志报什么错", "代码层：Frida 里看模块有没有加载、目标函数有没有被调用、返回值对不对", "哪一层不通过就停在哪一层排查，不跳层、不猜", "修复后回到同一层重新验证，确认通过再往上走"]</script>
 
 <h2 id="sec-2">A.2 Hook 与检测</h2>
 <div class="tbl"><table>
@@ -397,7 +387,7 @@ adb shell &#x27;dmesg | grep -i avc | tail -20&#x27;</code></pre>
 <ul><li><strong>启动链</strong>：boot.img 五段 → AVB → init → zygote → App → linker，卡住就问「断在第几棒」。</li><li><strong>Hook 三型</strong>：GOT 只拦跨 so、Inline 要顾指令边界与 BTI、Java hook 记得 deopt 内联。</li><li><strong>注入六观测面</strong>：状态 / 映射 / 账本 / 线程 / 字符串 / 时序；差分检测看的是它们之间的关系。</li><li><strong>内核三件</strong>：cred 是权限真相、所有改动落到 PTE、KASLR 只平移不改相对偏移。</li><li><strong>验证八项</strong>：基本 Hook、冷启动、full GC、时延、回归、哈希、备份、已知限制清单。</li><li><strong>三条原则</strong>：先建模型再记细节；每个结论配一个可证伪实验；改完必须用同一套用例回归。</li></ul>
 <p>这张卡和 A02 的术语表是一对：卡告诉你该敲哪条命令，术语表告诉你日志里那个缩写到底指结构、动作还是状态。真到了「命令都对、就是没输出」的时候，直接翻到 A05——那里把这张卡摊开成了五层二分的排错手册。</p>
 <figure>
-<img src="../assets/f_a06_triage3.png" alt="图 A01-1" width="1080">
+<img src="../assets/f_a06_triage3.svg" alt="图 A01-1" width="1080">
 <figcaption><b>图 A01-1</b><span>排障三层：系统层、应用层、代码层，每层只问一个是非题</span></figcaption>
 </figure>
 

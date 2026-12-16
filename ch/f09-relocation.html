@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>正常情况下，.so 是被系统 linker 装进进程的，装完会在 linker 的账本上登记一笔。自己实现一个 linker，就能<strong>不登记</strong>——账本上没有名字，检测方按名字查就查不到。</p><p>但天下没有免费的午餐：系统 linker 顺手帮你做的事（重定位、跑初始化函数、注册析构），现在都得你自己干。少做一件，程序就在某个奇怪的地方崩。</p><p>这一章讲自建加载的五个阶段、额外要承担的几项责任，以及收益与代价的实际权衡——什么时候值得自建，什么时候不值得。</p></div></aside>
 <h2 id="sec-1">9.1 五个阶段</h2>
 <figure>
-<img src="../assets/f_f09.png" alt="图 F9-1" width="1080">
+<img src="../assets/f_f09.svg" alt="图 F9-1" width="1080">
 <figcaption><b>图 F9-1</b><span>自定义加载的五个阶段与四项额外责任</span></figcaption>
 </figure>
 <ol><li>解析 ELF 头：读 <code>PT_LOAD</code>、<code>PT_DYNAMIC</code>、<code>PT_RELRO</code>。</li><li>自己 mmap 各段，控制权限与地址（不再由 linker 代劳）。</li><li>处理重定位：<code>RELATIVE</code>、<code>GLOB_DAT</code>、<code>JUMP_SLOT</code>、<code>TLSDESC</code>。</li><li>按 <code>DT_INIT_ARRAY</code> 顺序跑构造函数。</li><li>记录 <code>agent_base</code> / <code>agent_size</code>，供后续 hook 与卸载使用。</li></ol>
@@ -373,34 +373,6 @@ void* base = mmap(NULL, hi - lo, PROT_READ | PROT_WRITE,
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">把算出的地址写回 GOT 或重定位表</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_relocation">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">自定义 linker：符号重定位怎么走</span>
-  </div>
-  <p class="anim-sub">解析依赖 → 找符号 → 计算地址 → 回填 GOT</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_relocation/f00.png" alt="自定义 linker：符号重定位怎么走 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>读取 ELF 头与程序头，把模块映射进内存</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 读取 ELF 头与程序头，把模块映射进内存</button>
-    <button type="button" data-i="1">2. 递归加载它依赖的共享库</button>
-    <button type="button" data-i="2">3. 在自身与依赖的符号表里查找目标符号</button>
-    <button type="button" data-i="3">4. 用模块基址加上符号偏移，算出运行时地址</button>
-    <button type="button" data-i="4">5. 把算出的地址写回 GOT 或重定位表</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_relocation.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["读取 ELF 头与程序头，把模块映射进内存", "递归加载它依赖的共享库", "在自身与依赖的符号表里查找目标符号", "用模块基址加上符号偏移，算出运行时地址", "把算出的地址写回 GOT 或重定位表"]</script>
 
 </article>
 <div class="pager"><a href="f08-glib.html"><span class="dir">上一讲</span>F08 Frida 线程名称处理</a><a href="f10-bionic.html" style="text-align:right"><span class="dir">下一讲</span>F10 Frida 线程结构体处理</a></div>

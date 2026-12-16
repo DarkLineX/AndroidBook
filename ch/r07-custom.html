@@ -240,34 +240,24 @@
 </tbody></table></div>
 
 <h2 id="sec-2">R07.2 替换一个系统 APK</h2>
-<figure class="anim" data-delay="880" data-n="5" data-key="a_r_apk_replace">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">替换一个系统 APK：从编译到能开机</span>
+<figure class="flow" data-key="a_r_apk_replace">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">替换一个系统 APK：从编译到能开机</b>
+    <span class="flow-sub">改源码或换 APK → 签名 → 进镜像 → 刷入 → 验证</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">从源码编译出 APK，或准备好要替换的预编译 APK</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">用对应密钥重新签名，签名不匹配会被 PackageManager 拒绝</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">在 Android.bp 或 PRODUCT_PACKAGES 里声明，让产物进镜像</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">刷入对应分区；动态分区设备需要重打 super 或只刷逻辑分区</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">开机后确认包名、版本与行为符合预期，并检查 logcat 有无签名错误</span></div>
   </div>
-  <p class="anim-sub">改源码或换 APK → 签名 → 进镜像 → 刷入 → 验证</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_r_apk_replace/f00.png" alt="替换一个系统 APK：从编译到能开机 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>从源码编译出 APK，或准备好要替换的预编译 APK</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 从源码编译出 APK，或准备好要替换的预编译 APK</button>
-    <button type="button" data-i="1">2. 用对应密钥重新签名，签名不匹配会被 PackageManager 拒绝</button>
-    <button type="button" data-i="2">3. 在 Android.bp 或 PRODUCT_PACKAGES 里声明，让产物进镜像</button>
-    <button type="button" data-i="3">4. 刷入对应分区；动态分区设备需要重打 super 或只刷逻辑分区</button>
-    <button type="button" data-i="4">5. 开机后确认包名、版本与行为符合预期，并检查 logcat 有无签名错误</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_r_apk_replace.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["从源码编译出 APK，或准备好要替换的预编译 APK", "用对应密钥重新签名，签名不匹配会被 PackageManager 拒绝", "在 Android.bp 或 PRODUCT_PACKAGES 里声明，让产物进镜像", "刷入对应分区；动态分区设备需要重打 super 或只刷逻辑分区", "开机后确认包名、版本与行为符合预期，并检查 logcat 有无签名错误"]</script>
 
 <div class="code">
 <div class="code-title">用预编译 APK 替换</div>
@@ -283,34 +273,24 @@
 </div>
 
 <p>如果 APK 用了平台签名，必须保证签名一致，否则安装或运行时会因为签名校验失败而崩溃。替换 <code>framework-res.apk</code> 这类核心应用风险更高，改错了会开不了机。</p>
-<figure class="anim" data-delay="880" data-n="5" data-key="a_r_customrom">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">定制 ROM 的四类改动，各归各位</span>
+<figure class="flow" data-key="a_r_customrom">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">定制 ROM 的四类改动，各归各位</b>
+    <span class="flow-sub">加文件 → 改默认值 → 加权限 → 改行为</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">新增 APK 或模块：写进 PRODUCT_PACKAGES，编译后自动进系统镜像</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">改默认设置：用 overlay 或 PRODUCT_PROPERTY_OVERRIDES，而不是手改产物</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">加权限：sepolicy 规则与 privapp-permissions 白名单一起写</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">改行为：改源码或打补丁，重新编译，而不是解包镜像塞文件</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">编译出镜像并刷入，确认包名、版本与行为符合预期</span></div>
   </div>
-  <p class="anim-sub">加文件 → 改默认值 → 加权限 → 改行为</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_r_customrom/f00.png" alt="定制 ROM 的四类改动，各归各位 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>新增 APK 或模块：写进 PRODUCT_PACKAGES，编译后自动进系统镜像</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 新增 APK 或模块：写进 PRODUCT_PACKAGES，编译后自动进系统镜像</button>
-    <button type="button" data-i="1">2. 改默认设置：用 overlay 或 PRODUCT_PROPERTY_OVERRIDES，而不是手改产物</button>
-    <button type="button" data-i="2">3. 加权限：sepolicy 规则与 privapp-permissions 白名单一起写</button>
-    <button type="button" data-i="3">4. 改行为：改源码或打补丁，重新编译，而不是解包镜像塞文件</button>
-    <button type="button" data-i="4">5. 编译出镜像并刷入，确认包名、版本与行为符合预期</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_r_customrom.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["新增 APK 或模块：写进 PRODUCT_PACKAGES，编译后自动进系统镜像", "改默认设置：用 overlay 或 PRODUCT_PROPERTY_OVERRIDES，而不是手改产物", "加权限：sepolicy 规则与 privapp-permissions 白名单一起写", "改行为：改源码或打补丁，重新编译，而不是解包镜像塞文件", "编译出镜像并刷入，确认包名、版本与行为符合预期"]</script>
 
 <h2 id="sec-3">R07.3 加一个自己的服务</h2>
 <div class="code">
@@ -350,34 +330,6 @@ on property:sys.boot_completed=1
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">刷入后验证：能否开机、服务是否正常、日志有没有报错</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_system_custom">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">系统镜像定制：改哪些地方最安全</span>
-  </div>
-  <p class="anim-sub">分区布局 → 改文件 → 重新打包 → 刷入验证</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_system_custom/f00.png" alt="系统镜像定制：改哪些地方最安全 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>先看分区布局：system、vendor、product、odm 各管什么</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 先看分区布局：system、vendor、product、odm 各管什么</button>
-    <button type="button" data-i="1">2. 替换 APK、so、脚本或配置文件</button>
-    <button type="button" data-i="2">3. 文件改了，SELinux 标签也要跟着改，否则服务起不来</button>
-    <button type="button" data-i="3">4. 按原分区的大小与文件系统格式重新打包</button>
-    <button type="button" data-i="4">5. 刷入后验证：能否开机、服务是否正常、日志有没有报错</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_system_custom.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["先看分区布局：system、vendor、product、odm 各管什么", "替换 APK、so、脚本或配置文件", "文件改了，SELinux 标签也要跟着改，否则服务起不来", "按原分区的大小与文件系统格式重新打包", "刷入后验证：能否开机、服务是否正常、日志有没有报错"]</script>
 
 <div class="code">
 <div class="code-title">打包并刷入（示意）</div>
@@ -393,7 +345,7 @@ fastboot reboot</code></pre>
 <aside class="note"><span class="note-tag">要点</span><div>定制的黄金法则：<strong>能改配置就不改代码，能改 overlay 就不改 APK</strong>。改得越浅，越容易验证和回滚。</div></aside>
 
 <figure>
-<img src="../assets/f_r12_customrom.png" alt="图 R07-1" width="1080">
+<img src="../assets/f_r12_customrom.svg" alt="图 R07-1" width="1080">
 <figcaption><b>图 R07-1</b><span>定制 ROM 的四类改动：加文件、改默认值、加权限、改行为</span></figcaption>
 </figure>
 

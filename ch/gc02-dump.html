@@ -223,74 +223,101 @@
 <div class="ch-head"><span class="ch-no">GC02</span><h1>Il2CppDumper 与 Frida 动态 dump</h1><p class="ch-en">把元数据与 so 对上号，拿到类、方法和字段</p></div>
 <p class="lead">拿到 libil2cpp.so 与 global-metadata.dat 后，第一步是解析元数据并匹配函数地址；新版或有保护的游戏还可能需要在运行时动态 dump。Frida 的 il2cpp 桥接 API 让挂钩方法变得简单。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>静态 dump 是基础，但游戏常做加固或版本魔改，静态工具可能报错。动态 dump 在运行时读取内存里的 metadata 与类结构，再配合 Frida 的 il2cpp API 直接找方法、挂钩子。</p>
+<p>静态 dump 像「照着目录和机器码对座位表」：目录（元数据）告诉你有哪些角色和方法，机器码里有函数，但名字被抹掉了。工具要把两边对起来，产出能读的清单。对不上号时（版本新、加密、被保护），就得等游戏跑起来，问运行时「这个类的方法到底在哪个地址」。</p>
+<p>先试静态，静态不行再动态，这是最省事的顺序。</p>
 </div></aside>
-<h2 id="sec-1">GC02.1 Il2CppDumper 怎么工作</h2>
-<p>Il2CppDumper 解析 metadata 得到所有类型定义和方法名，再解析 ELF 的符号与代码段，通过方法名或初始化函数把每个方法地址对应到 RVA，最终输出 <code>dump.cs</code> 与符号脚本。</p>
-<div class="tbl"><table>
-<thead><tr><th>输出</th><th>内容</th><th>用途</th></tr></thead><tbody>
-<tr><td>dump.cs</td><td>类、字段、方法（带 RVA 注释）</td><td>搜索目标逻辑</td></tr>
-<tr><td>il2cpp-functions.h</td><td>函数名到地址的映射</td><td>IDA/脚本使用</td></tr>
-<tr><td>script.json</td><td>IDA/Ghidra 符号导入脚本</td><td>给反编译器命名</td></tr>
-<tr><td>stringliteral.json</td><td>字符串字面量与地址</td><td>定位接口/提示语</td></tr>
-</tbody></table></div>
-<h2 id="sec-2">GC02.2 常见版本与报错</h2>
-<p>不同 Unity 版本的 metadata 版本不同。Il2CppDumper 支持到较新版本，但遇到未知版本或魔改 metadata 会报解析失败。此时可以尝试更新工具、使用社区分支，或转动态 dump。</p>
-<p>常见错误还有：so 被 strip 无法匹配符号、metadata 被加密（开头不是 <code>af 1b b1 fa</code>）、split APK 缺文件。逐项确认文件完整性与来源。</p>
-<h2 id="sec-3">GC02.3 静态 dump 的目标定位</h2>
-<p>在 <code>dump.cs</code> 里直接搜业务关键词：<code>HP</code>、<code>Coin</code>、<code>Gold</code>、<code>Damage</code>、<code>Attack</code>、<code>Level</code>、<code>Player</code>、<code>Enemy</code>、<code>Login</code>、<code>Encrypt</code>。也可以按命名空间过滤 Assembly-CSharp 下的业务类。</p>
-<p>找到方法后记下 RVA、参数列表与所在类；找到字段后记下字段偏移与类型。对象字段布局可以在 <code>Il2CppClass</code> 里动态读，不必完全依赖静态计算。</p>
-<h2 id="sec-4">GC02.4 动态 dump 与运行时 API</h2>
-<p>Frida 可以加载社区的 il2cpp 辅助脚本或自己调 <code>il2cpp_*</code> 导出函数：<code>il2cpp_domain_get</code>、<code>il2cpp_domain_get_assemblies</code>、<code>il2cpp_class_from_name</code>、<code>il2cpp_class_get_method_from_name</code>、<code>il2cpp_resolve_icall</code>。这些函数能在运行时拿到类与方法的真实指针，绕过 RVA 偏移计算。</p>
-<div class="code">
-<div class="code-title">用 Frida 调 il2cpp 导出函数查找方法指针的骨架</div>
-<pre><code>function findMethod(moduleName, namespace, className, methodName, argc) {
-  var exp = Module.findExportByName(&quot;libil2cpp.so&quot;, &quot;il2cpp_class_from_name&quot;);
-  var domainGet = new NativeFunction(Module.findExportByName(&quot;libil2cpp.so&quot;, &quot;il2cpp_domain_get&quot;), &quot;pointer&quot;, []);
-  var assemblyGet = new NativeFunction(Module.findExportByName(&quot;libil2cpp.so&quot;, &quot;il2cpp_domain_get_assemblies&quot;), &quot;pointer&quot;, [&quot;pointer&quot;, &quot;pointer&quot;]);
-  // 需要结合 il2cpp_image_get_class_count / il2cpp_image_get_class 遍历
-  // 简化示例：直接按 dump.cs 的 RVA 挂钩往往更省事
-  return null;
-}</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<aside class="note"><span class="note-tag">要点</span><div>不同 Unity 版本的 il2cpp 导出函数名与签名略有差异，先 <code>Module.enumerateExports</code> 看实际符号再调用。</div></aside>
-<h2 id="sec-5">GC02.5 按 RVA 挂钩与 NativeFunction 调用</h2>
-<p>最通用的方式是按 RVA 挂钩；需要主动调用方法时用 <code>NativeFunction(address, returnType, argTypes)</code>，按 IL2CPP 的 C++ ABI 传参。</p>
-<div class="code">
-<div class="code-title">挂钩与主动调用两个方法</div>
-<pre><code>var base = Module.findBaseAddress(&quot;libil2cpp.so&quot;);
-Interceptor.attach(base.add(0x123456), {
-  onEnter(args) { console.log(&quot;this=&quot; + args[0]); },
-  onLeave(ret) { console.log(&quot;ret=&quot; + ret); }
-});
 
-var fn = new NativeFunction(base.add(0x234567), &quot;int&quot;, [&quot;pointer&quot;, &quot;int&quot;]);
-console.log(&quot;call result=&quot; + fn(objPtr, 100));</code></pre>
+<h2 id="sec-1">GC02.1 Il2CppDumper 怎么工作</h2>
+<ol>
+<li><strong>解析元数据</strong>：读取 <code>global-metadata.dat</code>，识别版本与布局，解析出类型、方法、字段、字符串等表；</li>
+<li><strong>解析 so 中的注册结构</strong>：在 <code>libil2cpp.so</code> 的符号/数据段里查找 <code>Il2CppCodeRegistration</code> 与 <code>Il2CppMetadataRegistration</code>（发布包可能无符号，需要靠特征搜索）；</li>
+<li><strong>关联方法与地址</strong>：通过注册表里的方法指针数组，把元数据中的方法索引映射到 so 中的函数地址（RVA）；</li>
+<li><strong>输出产物</strong>：<code>dump.cs</code>（类结构 + 方法 RVA + 字段偏移）、IDA/Ghidra 脚本（批量重命名函数/注释）、<code>il2cpp.h</code>（结构体定义）、<code>script.json</code> 等。</li>
+</ol>
+<p>关键前提是「元数据版本与 so 里的运行时结构匹配」。只要有一方被修改或加密，静态流程就会失败。</p>
+
+<h2 id="sec-2">GC02.2 常见版本与报错</h2>
+<div class="tbl"><table>
+<thead><tr><th>现象/报错</th><th>可能原因</th><th>处理方向</th></tr></thead><tbody>
+<tr><td>metadata 版本不匹配/unsupported</td><td>Unity 版本更新，工具版本较旧</td><td>换新版工具或对应版本分支</td></tr>
+<tr><td>metadata magic 不对</td><td>文件被加密/改魔数</td><td>运行时从内存 dump 解密后的 metadata</td></tr>
+<tr><td>找不到 registration</td><td>so 被加壳、strip 严重、混淆</td><td>检查保护方案，转动态 dump 或先脱壳</td></tr>
+<tr><td>能解析类但没有方法地址</td><td>方法指针表被加密/乱序</td><td>运行时通过 il2cpp API 查询或扫描 JNI 注册</td></tr>
+<tr><td>dump.cs 里很多方法 RVA 为 0</td><td>方法被裁剪/内联/虚化/保护</td><td>确认是否真的存在，结合运行时调用栈</td></tr>
+<tr><td>so 是 split 或多 lib</td><td>不同 ABI 文件不匹配</td><td>确认提取的 so 与 metadata 来自同一版本</td></tr>
+</tbody></table></div>
+<p>工具报错先看完整日志与版本号，不要直接换工具乱试；不同 Unity 版本可能需要不同的 Il2CppDumper 分支。</p>
+
+<h2 id="sec-3">GC02.3 静态 dump 的目标定位</h2>
+<ol>
+<li>解包 APK，确认 ABIs，选择与分析设备匹配的 <code>libil2cpp.so</code>；</li>
+<li>提取 <code>global-metadata.dat</code> 并备份原始文件；</li>
+<li>用匹配版本的 Il2CppDumper 运行，保存全部输出；</li>
+<li>在 <code>dump.cs</code> 中搜索关键类/方法名（如 GameManager、Player、加密/签名相关类）；</li>
+<li>把 IDA 脚本载入反汇编工具，函数按名称重命名，结合伪代码分析逻辑；</li>
+<li>对关键函数做调用图与数据结构分析，记录 RVA 和参数含义。</li>
+</ol>
+<p>分析目标明确时，不要一次读完整份 dump（可能几万行）。先按模块/关键词缩小范围，再验证。</p>
+
+<h2 id="sec-4">GC02.4 动态 dump 与运行时 API</h2>
+<p>静态失败或需要运行时真值时，可用 Frida 的 il2cpp 桥接能力。通用流程是：</p>
+<ol>
+<li>把 Frida 注入目标进程（授权测试环境），加载 il2cpp 桥接脚本；</li>
+<li>等待 il2cpp 初始化完成（attach 到当前线程/等待模块加载）；</li>
+<li>按类名/命名空间查找类，列出方法与字段；</li>
+<li>获取方法地址并 Hook，或构造参数直接调用；</li>
+<li>读取对象字段、修改值，验证逻辑。</li>
+</ol>
+<p>常见桥接库提供类似 <code>Il2Cpp.perform { ... }</code> 的形式，内部通过 <code>il2cpp_class_from_name</code>、<code>il2cpp_resolve_icall</code>、方法指针查找等 API 工作。不同库/版本 API 名称不同，使用前先看对应文档，不要死背代码片段。</p>
+
+<h2 id="sec-5">GC02.5 按 RVA 挂钩与 NativeFunction 调用</h2>
+<p>如果静态 dump 给了方法 RVA，也可以直接用 Frida 的 <code>Module.base + RVA</code> 得到地址并 Hook。步骤：</p>
+<div class="code">
+<div class="code-title">按 RVA Hook 的示意（伪代码）</div>
+<pre><code>const base = Module.findBaseAddress("libil2cpp.so");
+const addr = base.add(0x123456); // 替换为 dump.cs 中的 RVA
+Interceptor.attach(addr, {
+  onEnter(args) {
+    // 实例方法：args[0] 通常是 this
+    // 参数按 ABI 顺序读取
+  },
+  onLeave(retval) {
+    // 查看/修改返回值
+  }
+});</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<p>结构体返回值与浮点参数要特别小心：ARM64 下 float/double 在 <code>v0–v7</code>，大结构体可能通过 x8 返回。遇到结果不对时先打印 <code>this.context.v0</code> 与 <code>x8</code> 验证。</p>
+<p>注意 ARM64 与 ARM 的调用约定差异、结构体返回值使用隐藏指针、参数类型需要与签名一致。直接调用方法可用 <code>NativeFunction</code>，但要自己准备合法的 <code>this</code> 与参数对象，否则容易崩溃。调用前先用 Hook 观察真实调用时的参数形态，比照着签名猜更稳。</p>
+
 <h2 id="sec-6">GC02.6 找对象与读字段</h2>
-<p>想在游戏里改一个数值，通常要先拿到对象实例。可以 hook 构造函数或 getter，打印 <code>this</code> 指针；拿到指针后，再按 dump.cs 中的字段偏移读内存。</p>
-<p>字段偏移在 dump 中通常是相对对象数据区（跳过 <code>Il2CppObject</code> 头）的偏移，实际地址为 <code>this + header + offset</code>。更稳妥的方法是用 il2cpp API 的 <code>il2cpp_field_get_offset</code> 动态获取偏移。</p>
+<p>在游戏运行时操作对象，常见套路：</p>
+<ul>
+<li>通过静态字段或单例方法（如 <code>get_Instance</code>）拿到对象指针；</li>
+<li>按 <code>dump.cs</code> 中的字段偏移读取字段（注意字段偏移可能受版本/架构影响）；</li>
+<li>对字符串/数组/List 等复杂类型，按 IL2CPP 布局读长度与数据指针；</li>
+<li>遍历场景对象时可结合 Unity API（如 <code>Object.FindObjectsOfType</code>）或静态列表。</li>
+</ul>
+<p>建议把常用读取写成小工具函数，并对空指针、类型错误做保护。读字段前先用方法确认对象真实类型，避免把别的对象当目标。</p>
+
 <h2 id="sec-7">GC02.7 版本适配与排错</h2>
-<p>IL2CPP 逆向最常见的坑：</p>
-<div class="tbl"><table>
-<thead><tr><th>现象</th><th>原因</th><th>处理</th></tr></thead><tbody>
-<tr><td>dump 出来的函数地址为 0</td><td>方法被内联或泛型共享</td><td>找调用点或运行时 API</td></tr>
-<tr><td>Frida hook 不生效</td><td>模块还没加载或基址不对</td><td>等 libil2cpp 加载后再 hook</td></tr>
-<tr><td>改字段后 UI 不变</td><td>UI 读的是另一份缓存/服务器值</td><td>找 setter 或更新逻辑</td></tr>
-<tr><td>字符串搜不到</td><td>字符串在 metadata 里，不在 so 里</td><td>用 stringliteral.json</td></tr>
-</tbody></table></div>
+<ul>
+<li>确认 Unity 版本、metadata 版本、so 架构三者一致；</li>
+<li>发布包 so 被 strip 时，动态 API 往往比静态搜索稳定；</li>
+<li>桥接库要匹配游戏使用的 Unity 版本，否则类/方法查找可能失败；</li>
+<li>混淆可能改类名/方法名，但仍需按元数据里的真实名称查找；</li>
+<li>遇到加壳/加密 metadata，先按壳章节处理，拿到运行时内存后再 dump；</li>
+<li>记录每次尝试的工具版本、错误日志与解决方式，便于复现。</li>
+</ul>
 <h2 id="sec-8">GC02.8 本章自测</h2>
 <ul>
-<li>Il2CppDumper 输出的文件各有什么用？</li>
-<li>metadata 被加密时有什么表现？</li>
-<li>Frida 调 il2cpp 导出函数有哪些常用 API？</li>
-<li>按 RVA 挂钩后如何主动调用方法？</li>
-<li>改字段后 UI 不变可能是什么原因？</li>
+<li>Il2CppDumper 的输入、关键步骤与输出产物是什么？</li>
+<li><code>global-metadata.dat</code> 被加密时会出现什么现象？怎么办？</li>
+<li>静态 dump 没有方法地址可能是什么原因？</li>
+<li>动态 il2cpp 桥接的基本工作流程是什么？</li>
+<li>按 RVA Hook 时要注意哪些调用约定问题？</li>
+<li>读取对象字段前应该先确认什么？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>静态 dump 给地图，动态 API 给指针。先用 dump.cs 找到目标，再用 RVA 或 il2cpp API 挂钩与读字段，最后在游戏逻辑里验证效果。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>静态路线用 Il2CppDumper 解析 metadata 与注册表，产出 dump.cs 和重命名脚本；失败时用 Frida 的 il2cpp 桥接在运行时查类/方法并 Hook。始终保持 Unity 版本、metadata 与 so 一致，调用前先观察真实参数形态并做好空指针保护。</div></aside>
 </article>
 <div class="pager"><a href="gc01-il2cpp.html"><span class="dir">上一讲</span>GC01 Unity 与 IL2CPP 的结构</a><a href="gc03-lua.html" style="text-align:right"><span class="dir">下一讲</span>GC03 Lua 引擎与脚本 dump / hook</a></div>
 </main>

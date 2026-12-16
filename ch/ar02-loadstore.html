@@ -240,7 +240,7 @@
 </tbody></table></div>
 
 <figure>
-<img src="../assets/f_ar02_loadstore.png" alt="图 AR02-1" width="1080">
+<img src="../assets/f_ar02_loadstore.svg" alt="图 AR02-1" width="1080">
 <figcaption><b>图 AR02-1</b><span>加载与存储：寻址模式与成对指令</span></figcaption>
 </figure>
 
@@ -278,33 +278,22 @@ ldp  x29, x30, [sp], #16   ; 出栈：读出，然后 sp += 16</code></pre>
     <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">str w3, [x0, #0x18] 把结果写回原对象偏移 0x18</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="4" data-key="a_ar_struct">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">结构体访问：偏移是怎么一层层套出来的</span>
+<figure class="flow" data-key="a_ar_struct">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">结构体访问：偏移是怎么一层层套出来的</b>
+    <span class="flow-sub">对象指针 → 按偏移取字段 → 再顺着指针取下一层</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">x0 是对象指针，指向结构体的起始地址</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">ldr x1, [x0, #0x10] 取出偏移 0x10 处的指针字段</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">ldr w2, [x1, #0x8] 再取这个指针指向对象的 4 字节字段</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">str w3, [x0, #0x18] 把计算结果写回原对象偏移 0x18</span></div>
   </div>
-  <p class="anim-sub">对象指针 → 按偏移取字段 → 再顺着指针取下一层</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_struct/f00.png" alt="结构体访问：偏移是怎么一层层套出来的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 4</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>x0 是对象指针，指向结构体的起始地址</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. x0 是对象指针，指向结构体的起始地址</button>
-    <button type="button" data-i="1">2. ldr x1, [x0, #0x10] 取出偏移 0x10 处的指针字段</button>
-    <button type="button" data-i="2">3. ldr w2, [x1, #0x8] 再取这个指针指向对象的 4 字节字段</button>
-    <button type="button" data-i="3">4. str w3, [x0, #0x18] 把计算结果写回原对象偏移 0x18</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_struct.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["x0 是对象指针，指向结构体的起始地址", "ldr x1, [x0, #0x10] 取出偏移 0x10 处的指针字段", "ldr w2, [x1, #0x8] 再取这个指针指向对象的 4 字节字段", "str w3, [x0, #0x18] 把计算结果写回原对象偏移 0x18"]</script>
 
 <div class="code">
 <div class="code-title">函数序言 / 尾声</div>
@@ -326,7 +315,7 @@ ret</code></pre>
 <h2 id="sec-3b">AR02.3b 反推数据结构：从一条 ldr 读出字段类型</h2>
 <p>反汇编里没有类型，只有<strong>地址怎么算</strong>。同一句 <code>ldr</code>，偏移是常量还是寄存器、移位几位、按字节还是按字读，合起来就把字段的类型、大小和数组长度交代清楚了。</p>
 <figure>
-<img src="../assets/f_ar15_addr.png" alt="寻址模式与数据结构反推" width="1080">
+<img src="../assets/f_ar15_addr.svg" alt="寻址模式与数据结构反推" width="1080">
 <figcaption><b>图 AR02-2</b><span>寻址模式三要素：基址、变址、偏移，合起来决定访问的是数组还是字段</span></figcaption>
 </figure>
 
@@ -349,34 +338,6 @@ ret</code></pre>
   </div>
 </figure>
 
-<figure class="anim" data-delay="880" data-n="5" data-key="a_ar_loadstore">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">一条 ldr 的地址是怎么算出来的</span>
-  </div>
-  <p class="anim-sub">基址 → 变址 → 移位/扩展 → 加偏移 → 访存</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ar_loadstore/f00.png" alt="一条 ldr 的地址是怎么算出来的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>第一条操作数 x1 是基址：数组在内存里的起始地址</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 第一条操作数 x1 是基址：数组在内存里的起始地址</button>
-    <button type="button" data-i="1">2. 第二个操作数 w2 是变址：通常是循环变量 i</button>
-    <button type="button" data-i="2">3. 变址按元素大小移位：int 数组左移 2 位，等于乘 4</button>
-    <button type="button" data-i="3">4. 基址加上变址就是元素地址，这就是「寻址模式」的全部含义</button>
-    <button type="button" data-i="4">5. ldr 从算出的地址读 4 字节到 w0；str 则是把寄存器写进去</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ar_loadstore.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["第一条操作数 x1 是基址：数组在内存里的起始地址", "第二个操作数 w2 是变址：通常是循环变量 i", "变址按元素大小移位：int 数组左移 2 位，等于乘 4", "基址加上变址就是元素地址，这就是「寻址模式」的全部含义", "ldr 从算出的地址读 4 字节到 w0；str 则是把寄存器写进去"]</script>
 
 <div class="tbl"><table>
 <thead><tr><th>汇编写法</th><th>地址怎么算</th><th>对应的 C 结构</th></tr></thead><tbody>

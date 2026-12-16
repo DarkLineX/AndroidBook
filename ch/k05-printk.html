@@ -223,7 +223,7 @@
 <div class="ch-head"><span class="ch-no">K05</span><h1>Linux 内核调试与追踪</h1><p class="ch-en">printk、ftrace、tracepoint、kprobe、perf、pstore</p></div>
 <p class="lead">先能看见，再谈改；先能量化，再谈优化。</p>
 <figure>
-<img src="../assets/k05_trace.png" alt="图 K5-1" width="1080">
+<img src="../assets/k05_trace.svg" alt="图 K5-1" width="1080">
 <figcaption><b>图 K5-1</b><span>六种追踪手段的特点与适用场景</span></figcaption>
 </figure>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>内核出问题时，你看不见它、也 print 不出来。所以内核自带了一整套“观测工具”：从最土的 printk（往日志里打一行字），到 ftrace（记录函数调用），到 kprobe（在任意函数上挂个钩子），到 perf（统计性能事件）。</p><p>这一章不讲全部细节，讲<strong>怎么选</strong>：什么情况下用哪个、以及一条实用的排查顺序（先看日志，再看调用链，最后才上探针）。这些工具本身也是检测方在用的工具——你熟悉它们，才知道自己留下的痕迹会被怎么看见。</p></div></aside>
@@ -407,34 +407,6 @@ echo 0 &gt; tracing_on &amp;&amp; echo nop &gt; current_tracer
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">单步执行原指令后恢复现场，函数继续正常执行</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_ftrace">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">ftrace 与 kprobe：内核里的“断点”怎么下</span>
-  </div>
-  <p class="anim-sub">kprobe 在函数入口写一条断点指令，命中后走回调再恢复执行</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_ftrace/f00.png" alt="ftrace 与 kprobe：内核里的“断点”怎么下 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>向内核注册 kprobe，指定要探测的函数地址</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 向内核注册 kprobe，指定要探测的函数地址</button>
-    <button type="button" data-i="1">2. 在函数入口写入断点指令，并保存被替换的原指令</button>
-    <button type="button" data-i="2">3. CPU 执行到入口时命中，触发调试异常</button>
-    <button type="button" data-i="3">4. 异常处理器调用注册的 pre_handler，可读取寄存器与参数</button>
-    <button type="button" data-i="4">5. 单步执行原指令后恢复现场，函数继续正常执行</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_ftrace.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["向内核注册 kprobe，指定要探测的函数地址", "在函数入口写入断点指令，并保存被替换的原指令", "CPU 执行到入口时命中，触发调试异常", "异常处理器调用注册的 pre_handler，可读取寄存器与参数", "单步执行原指令后恢复现场，函数继续正常执行"]</script>
 
 </article>
 <div class="pager"><a href="k04-file.html"><span class="dir">上一讲</span>K04 VFS、文件系统与 procfs</a><a href="k06-image.html" style="text-align:right"><span class="dir">下一讲</span>K06 BTF、vmlinux 与内核类型</a></div>

@@ -238,7 +238,7 @@
 </tbody></table></div>
 
 <figure>
-<img src="../assets/f_r08_sepolicy.png" alt="图 R08-1" width="1080">
+<img src="../assets/f_r08_sepolicy.svg" alt="图 R08-1" width="1080">
 <figcaption><b>图 R08-1</b><span>SELinux 的一次访问判定：三个输入汇到 allow 规则表，再分出匹配与拒绝</span></figcaption>
 </figure>
 
@@ -258,34 +258,24 @@
 <li><strong>给它需要的规则</strong>：在 <code>my_daemon.te</code> 里加 <code>allow my_daemon system_file:file r_file_perms;</code>；</li>
 <li><strong>给它更合适的标签</strong>：如果这个文件本来就该属于 <code>my_daemon</code>，用 <code>file_contexts</code> 把它标成 <code>my_data_file</code>，再写对应规则。</li>
 </ol>
-<figure class="anim" data-delay="880" data-n="5" data-key="a_r_sepolicy">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">SELinux 标签与规则：avc denied 是怎么来的</span>
+<figure class="flow" data-key="a_r_sepolicy">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">SELinux 标签与规则：avc denied 是怎么来的</b>
+    <span class="flow-sub">文件有标签 → 进程有域 → 访问时查规则 → 不通过就打印 avc denied</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">file_contexts 决定每个路径被打上什么类型标签</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">init 在启动服务时通过域转换，把进程切到指定 SELinux 域</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">进程访问文件时，内核用 scontext、tcontext 与访问类型查规则表</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">规则不匹配就返回 EACCES，并在 dmesg 里打印 avc: denied</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">根据日志补 allow 规则，或者修正文件标签，重编 sepolicy 后再验证</span></div>
   </div>
-  <p class="anim-sub">文件有标签 → 进程有域 → 访问时查规则 → 不通过就打印 avc denied</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_r_sepolicy/f00.png" alt="SELinux 标签与规则：avc denied 是怎么来的 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>file_contexts 决定每个路径被打上什么类型标签</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. file_contexts 决定每个路径被打上什么类型标签</button>
-    <button type="button" data-i="1">2. init 在启动服务时通过域转换，把进程切到指定 SELinux 域</button>
-    <button type="button" data-i="2">3. 进程访问文件时，内核用 scontext、tcontext 与访问类型查规则表</button>
-    <button type="button" data-i="3">4. 规则不匹配就返回 EACCES，并在 dmesg 里打印 avc: denied</button>
-    <button type="button" data-i="4">5. 根据日志补 allow 规则，或者修正文件标签，重编 sepolicy 后再验证</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_r_sepolicy.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["file_contexts 决定每个路径被打上什么类型标签", "init 在启动服务时通过域转换，把进程切到指定 SELinux 域", "进程访问文件时，内核用 scontext、tcontext 与访问类型查规则表", "规则不匹配就返回 EACCES，并在 dmesg 里打印 avc: denied", "根据日志补 allow 规则，或者修正文件标签，重编 sepolicy 后再验证"]</script>
 <p>把这条链路记住：<strong>文件有标签、进程有域、访问查规则</strong>。所以一条 <code>avc: denied</code> 只说明“规则表里没找到这一条”，它既可能是文件没打标签，也可能是进程跑在错误的域里，还可能是规则写漏了。看日志里的 <code>scontext</code> 与 <code>tcontext</code>，就能判断该补哪一头。</p>
 <h2 id="sec-3">R08.3 给新文件打标签</h2>
 <div class="code">

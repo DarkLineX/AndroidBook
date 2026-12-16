@@ -308,7 +308,7 @@ head -30 demo_dec/AndroidManifest.xml</code></pre>
 <p>常见问题与表现：</p>
 <div class="tbl"><table>
 <thead><tr><th>现象</th><th>可能原因</th><th>排查方式</th></tr></thead><tbody>
-<tr><td>资源名变成 <code>res/a/b.png</code></td><td>资源路径混淆/压缩</td><td>正常现象；用 apktool 解码后看映射关系</td></tr>
+<tr><td>资源名变成 <code>res/a/b.svg</code></td><td>资源路径混淆/压缩</td><td>正常现象；用 apktool 解码后看映射关系</td></tr>
 <tr><td>代码里 <code>getIdentifier("app_name", "string", pkg)</code> 返回 0</td><td>字符串资源名被混淆，动态查找失效</td><td>看 arsc 里实际名字；考虑是否加固/混淆导致</td></tr>
 <tr><td>改资源后报 <code>Resources$NotFoundException</code></td><td>资源 ID 对不上、arsc 与 res 文件不一致</td><td>用 <code>aapt2 dump resources</code> 核对 ID 与文件</td></tr>
 <tr><td>运行时找不到某语言</td><td>split 语言包没装，或配置被裁剪</td><td>检查 split APK 与 <code>aapt2 dump resources</code> 的配置</td></tr>

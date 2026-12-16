@@ -257,37 +257,9 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">反查时给一个地址，找最近的符号用于栈回溯与打印</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_kallsyms_lookup">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">kallsyms 查找：内核怎么把地址翻译成名字</span>
-  </div>
-  <p class="anim-sub">按名字二分 → 命中符号表 → 返回地址；反查则按地址定位最近符号</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_kallsyms_lookup/f00.png" alt="kallsyms 查找：内核怎么把地址翻译成名字 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>names 段是一段压缩过的字符串表，按符号顺序排列</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. names 段是一段压缩过的字符串表，按符号顺序排列</button>
-    <button type="button" data-i="1">2. 按 token 表逐字节展开，得到每个符号的名字</button>
-    <button type="button" data-i="2">3. 在按地址排序的符号表里二分，定位目标符号</button>
-    <button type="button" data-i="3">4. 用 kallsyms_offsets 里的相对偏移加上基址，得到运行地址</button>
-    <button type="button" data-i="4">5. 反查时给一个地址，找最近的符号用于栈回溯与打印</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kallsyms_lookup.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["names 段是一段压缩过的字符串表，按符号顺序排列", "按 token 表逐字节展开，得到每个符号的名字", "在按地址排序的符号表里二分，定位目标符号", "用 kallsyms_offsets 里的相对偏移加上基址，得到运行地址", "反查时给一个地址，找最近的符号用于栈回溯与打印"]</script>
 
 <figure>
-<img src="../assets/f_kr10_symaddr.png" alt="图 KR02-1" width="1080">
+<img src="../assets/f_kr10_symaddr.svg" alt="图 KR02-1" width="1080">
 <figcaption><b>图 KR02-1</b><span>一个内核地址怎么对上符号：静态偏移、运行时基址、泄露指针三步换算</span></figcaption>
 </figure>
 
@@ -329,34 +301,6 @@ def runtime(sym_static):
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">基址已知后，任意内核函数的运行地址都能算出来</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_kaslr_leak">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">KASLR 与地址泄露：随机化怎么被绕开</span>
-  </div>
-  <p class="anim-sub">内核整体随机平移 → 泄露一个指针 → 算偏移 → 推出全部地址</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_kaslr_leak/f00.png" alt="KASLR 与地址泄露：随机化怎么被绕开 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>启动时内核在允许范围内随机选一个偏移，整个镜像平移</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 启动时内核在允许范围内随机选一个偏移，整个镜像平移</button>
-    <button type="button" data-i="1">2. 从 /proc、内核日志或某个驱动的返回值里拿到一个内核指针</button>
-    <button type="button" data-i="2">3. 用泄露地址减去 vmlinux 里该符号的静态地址，得到偏移</button>
-    <button type="button" data-i="3">4. 这个偏移对所有内核符号都一样，于是能推出整个基址</button>
-    <button type="button" data-i="4">5. 基址已知后，任意内核函数的运行地址都能算出来</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kaslr_leak.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["启动时内核在允许范围内随机选一个偏移，整个镜像平移", "从 /proc、内核日志或某个驱动的返回值里拿到一个内核指针", "用泄露地址减去 vmlinux 里该符号的静态地址，得到偏移", "这个偏移对所有内核符号都一样，于是能推出整个基址", "基址已知后，任意内核函数的运行地址都能算出来"]</script>
 
 <h2 id="sec-3">KR02.3 从结构里找地址</h2>
 <p>没有直接泄露时，可以顺着已知结构体指针往下找。最常见的两条链：</p>

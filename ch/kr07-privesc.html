@@ -230,7 +230,7 @@
 
 <h2 id="sec-1">KR07.1 常见落点对比</h2>
 <figure>
-<img src="../assets/f_kr05_priv.png" alt="图 KR07-1" width="1080">
+<img src="../assets/f_kr05_priv.svg" alt="图 KR07-1" width="1080">
 <figcaption><b>图 KR07-1</b><span>提权的几条常见落点：cred、modprobe_path、core_pattern、页表与函数指针</span></figcaption>
 </figure>
 
@@ -242,36 +242,26 @@
 <tr><td>页表</td><td>改 PTE 让只读页可写</td><td>能力最强</td><td>一步错就 panic</td></tr>
 <tr><td>函数指针</td><td>替换 ops 回调跳转</td><td>可直接控制流</td><td>依赖具体对象与加固状态</td></tr>
 </tbody></table></div>
-<figure class="anim" data-delay="880" data-n="5" data-key="a_kr_privesc">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">提权落点：改哪里最稳</span>
+<figure class="flow" data-key="a_kr_privesc">
+  <figcaption class="flow-head">
+    <span class="flow-badge">流程图</span>
+    <b class="flow-title">提权落点：改哪里最稳</b>
+    <span class="flow-sub">先找到 cred → 决定改哪个字段 → 改完验证 → 避免被校验打回</span>
+  </figcaption>
+  <div class="flow-body">
+    <div class="flow-node"><span class="flow-num">1</span><span class="flow-text">先用漏洞拿到一次（或多次）内核内存写能力</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">2</span><span class="flow-text">顺着 current 找到 task_struct，再读 cred 指针与 uid/euid 字段</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">3</span><span class="flow-text">选择落点：cred 字段最干净，modprobe_path 最简单，页表能力最强也最危险</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">写入目标值，立刻回读确认没有被写偏或被打回</span></div>
+    <div class="flow-arrow" aria-hidden="true"><span>→</span></div>
+    <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">在用户态执行 id 验证 uid=0，并恢复被改动的现场避免后续崩溃</span></div>
   </div>
-  <p class="anim-sub">先找到 cred → 决定改哪个字段 → 改完验证 → 避免被校验打回</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_kr_privesc/f00.png" alt="提权落点：改哪里最稳 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>先用漏洞拿到一次（或多次）内核内存写能力</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. 先用漏洞拿到一次（或多次）内核内存写能力</button>
-    <button type="button" data-i="1">2. 顺着 current 找到 task_struct，再读 cred 指针与 uid/euid 字段</button>
-    <button type="button" data-i="2">3. 选择落点：cred 字段最干净，modprobe_path 最简单，页表能力最强也最危险</button>
-    <button type="button" data-i="3">4. 写入目标值，立刻回读确认没有被写偏或被打回</button>
-    <button type="button" data-i="4">5. 在用户态执行 id 验证 uid=0，并恢复被改动的现场避免后续崩溃</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_kr_privesc.gif">GIF 自动播放版</a>。</p></noscript>
 </figure>
-<script type="application/json" class="anim-data">["先用漏洞拿到一次（或多次）内核内存写能力", "顺着 current 找到 task_struct，再读 cred 指针与 uid/euid 字段", "选择落点：cred 字段最干净，modprobe_path 最简单，页表能力最强也最危险", "写入目标值，立刻回读确认没有被写偏或被打回", "在用户态执行 id 验证 uid=0，并恢复被改动的现场避免后续崩溃"]</script>
 <figure>
-<img src="../assets/f_kr07_cred.png" alt="图 KR07-2" width="1080">
+<img src="../assets/f_kr07_cred.svg" alt="图 KR07-2" width="1080">
 <figcaption><b>图 KR07-2</b><span>从 current 到 cred 再到 uid=0：提权最短路径的四个环节</span></figcaption>
 </figure>
 

@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>隐藏做得好不好，不看“有没有藏住某一个东西”，而看<strong>“所有账本是不是在讲同一个故事”</strong>。</p><p>系统里有四本账：Binder 的引用账、文件描述符的账、linker 的加载账、以及模块自己的计数账。你从第一本账里删掉一笔，另外三本还留着，一交叉比对就露馅。</p><p>这一章讲这四本账分别记什么、三个“收口”动作（把该对齐的对齐、该延后的延后、该拆的拆）、以及怎么用三个方向互相验证。“看不见”从来不是“删掉”，而是“一致”。</p></div></aside>
 <h2 id="sec-1">6.1 四本账</h2>
 <figure>
-<img src="../assets/l_l06.png" alt="图 L6-1" width="1080">
+<img src="../assets/l_l06.svg" alt="图 L6-1" width="1080">
 <figcaption><b>图 L6-1</b><span>四本账与三个收口动作</span></figcaption>
 </figure>
 <div class="tbl"><table>
@@ -331,34 +331,6 @@ module counter : 42
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">结果经 BR_REPLY 回到 Proxy，调用返回</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="820" data-n="5" data-key="a_binder">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Binder：一次跨进程调用走完整条路</span>
-  </div>
-  <p class="anim-sub">Proxy → 驱动 → Stub → Server，再沿原路返回</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_binder/f00.png" alt="Binder：一次跨进程调用走完整条路 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>Client 调 Proxy，参数写进 Parcel</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. Client 调 Proxy，参数写进 Parcel</button>
-    <button type="button" data-i="1">2. ioctl 发 BC_TRANSACTION，数据进内核</button>
-    <button type="button" data-i="2">3. 驱动按 handle 找到目标 BBinder</button>
-    <button type="button" data-i="3">4. 目标进程线程池取事务，Stub.onTransact 解包</button>
-    <button type="button" data-i="4">5. 结果经 BR_REPLY 回到 Proxy，调用返回</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_binder.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["Client 调 Proxy，参数写进 Parcel", "ioctl 发 BC_TRANSACTION，数据进内核", "驱动按 handle 找到目标 BBinder", "目标进程线程池取事务，Stub.onTransact 解包", "结果经 BR_REPLY 回到 Proxy，调用返回"]</script>
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>“账本”在这里是比喻：系统里有好几份记录，各自记着“现在有哪些模块活着”。它们本来应该一致，但你挂一个模块进去，可能只改了其中一两份，剩下的对不上。</p><p>为什么要拆成四本？因为四份记录由不同的代码维护、更新时机也不同。你只堵住最显眼的那一本，另外三本照样能被人拿去对账。这一节先把四本账各自的主人认清楚，后面才知道该按什么顺序去对。</p></div></aside>
 <h2 id="sec-13">四本账各自归谁管</h2>
 <ol><li><strong>框架 → ServiceManager</strong>：初始化时可能注册一个内部服务或持有代理；收口时要 <code>unlinkToDeath</code> 并丢弃 BpBinder 引用；结果是服务注册表与进程内代理计数同时归零。</li><li><strong>框架 → Binder 驱动的 death recipient</strong>：如果只丢代理不注销死亡通知，对端销毁时回调会打到一个已释放的对象；结果是必须把通知从驱动的 <code>death recipients</code> 链表里一并摘掉。</li><li><strong>框架 → mmap / FD 表</strong>：每块匿名映射配一个 fd（或 <code>memfd</code>），<code>close(fd)</code> 与 <code>munmap</code> 必须成对；结果是 <code>/proc/self/fd</code> 里既不留孤儿 fd，也不留没有 back-file 的匿名段。</li><li><strong>linker → solist / sonext / link_map</strong>：<code>dlclose</code> 会走 <code>soinfo</code> 的卸载流程，手工摘节点要同时修 <code>prev-&gt;next</code> 与 <code>next-&gt;prev</code>；结果是正向遍历、反向遍历都能走通。</li><li><strong>框架 → module counter</strong>：每次加载增减计数，收口后应与正向遍历结果一致；结果是三向核对能互相印证，不留&#x27;只有内部状态知道&#x27;的差额。</li><li><strong>校验器 → 全部账本</strong>：正向计数、反向计数、内部计数三者相等，且 fd 数与映射数之差符合预期；结果是一次可重复的收口断言，而不是靠肉眼看日志。</li></ol>

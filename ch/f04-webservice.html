@@ -225,7 +225,7 @@
 <aside class="plain"><span class="plain-tag">说人话</span><div><p>你在脚本里调一次 <code>send()</code>，想的是「发给电脑」，实际是「先交给自己所在进程的一层，再往上递三次」。中间任何一层卡住，你在电脑那头就是「什么都没收到」。</p><p>所以排查「消息丢了」时，问题不是「网络通不通」，而是「断在第几层」。反过来，如果你知道每一条都要走完这四层，也就明白为什么高频 send 会把目标进程拖慢。</p><p>这一章不要求背类名，只要求记住“每条消息都过 server”这一个事实，以及四层分别负责什么。</p></div></aside>
 <h2 id="sec-1">4.1 四层对象</h2>
 <figure>
-<img src="../assets/f_f04.png" alt="图 F4-1" width="1080">
+<img src="../assets/f_f04.svg" alt="图 F4-1" width="1080">
 <figcaption><b>图 F4-1</b><span>一次脚本调用经过的四层对象</span></figcaption>
 </figure>
 <div class="tbl"><table>
@@ -386,34 +386,6 @@ frida -U -p $(pidof com.example.app) -l ping.js</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">会话结束时 detach，释放注入的资源与线程</span></div>
   </div>
 </figure>
-<figure class="anim" data-delay="860" data-n="5" data-key="a_fridaipc">
-  <div class="anim-head">
-    <span class="anim-badge">动图演示</span>
-    <span class="anim-title">Frida server IPC：脚本和注入器怎么对话</span>
-  </div>
-  <p class="anim-sub">控制通道 + 会话 + 消息，组成一条双向管道</p>
-  <div class="anim-stage">
-    <img class="anim-frame" src="../assets/anim/a_fridaipc/f00.png" alt="Frida server IPC：脚本和注入器怎么对话 第 1 帧" width="1000">
-    <button class="anim-big" type="button" aria-label="播放">▶</button>
-  </div>
-  <div class="anim-bar">
-    <button class="anim-play" type="button">▶ 播放</button>
-    <button class="anim-prev" type="button" title="上一帧">‹</button>
-    <div class="anim-track"><div class="anim-fill"></div></div>
-    <button class="anim-next" type="button" title="下一帧">›</button>
-    <span class="anim-count">1 / 5</span>
-  </div>
-  <div class="anim-caption"><b>第 1 步</b><span>host 通过 adb 端口连接到设备上的 frida-server</span></div>
-  <div class="anim-steps">
-    <button type="button" data-i="0">1. host 通过 adb 端口连接到设备上的 frida-server</button>
-    <button type="button" data-i="1">2. attach 到目标进程，创建一个会话</button>
-    <button type="button" data-i="2">3. 把脚本源码下发给目标进程，在 JS 线程上编译执行</button>
-    <button type="button" data-i="3">4. 脚本与 host 之间通过消息通道双向通信</button>
-    <button type="button" data-i="4">5. 会话结束时 detach，释放注入的资源与线程</button>
-  </div>
-  <noscript><p>动图需要 JavaScript；也可查看 <a href="../assets/anim/a_fridaipc.gif">GIF 自动播放版</a>。</p></noscript>
-</figure>
-<script type="application/json" class="anim-data">["host 通过 adb 端口连接到设备上的 frida-server", "attach 到目标进程，创建一个会话", "把脚本源码下发给目标进程，在 JS 线程上编译执行", "脚本与 host 之间通过消息通道双向通信", "会话结束时 detach，释放注入的资源与线程"]</script>
 
 </article>
 <div class="pager"><a href="f03-java.html"><span class="dir">上一讲</span>F03 Frida Java.perform 原理</a><a href="f05-patch.html" style="text-align:right"><span class="dir">下一讲</span>F05 Frida server 与 Android SELinux</a></div>

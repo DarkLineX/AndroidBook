@@ -223,41 +223,58 @@
 <div class="ch-head"><span class="ch-no">EV08</span><h1>Play Integrity、Key Attestation 与设备完整性</h1><p class="ch-en">从 Basic 到 Strong：设备证明到底在证明什么</p></div>
 <p class="lead">Root 隐藏能骗过文件检查，却很难骗过硬件支持的设备证明。Play Integrity API、Android Key Attestation、硬件密钥证明共同构成“设备是否可信”的判定链。理解它们证明什么、失败原因和测试方法，有助于评估 App 的检测强度。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-设备证明像海关的防伪护照：不是看你自己说“我是好手机”，而是让受信任的硬件（TEE/SE）签一张只能由这台设备生成的证明，验证方再核对签名链和状态。
+<p>普通检测像保安看你穿得像不像工作人员；设备证明像查验带防伪芯片的身份证：芯片里的话由厂商在出厂时写死，还能证明「这段话是刚刚、针对这次请求说的」（防重放）。Root 可以改软件，但改不了安全硬件里烧好的密钥。</p>
+<p>它也不能证明一切：不能证明用户是好人，也不能证明 App 没被分析，只是说明设备环境是否符合某些完整性条件。理解边界才能正确使用和评估。</p>
 </div></aside>
+
 <h2 id="sec-1">EV08.1 设备完整性体系</h2>
-<p>常见组件：Play Integrity API（替代旧 SafetyNet Device Check）、Android Key Attestation（应用生成硬件支持的密钥并获取证书链）、Verified Boot / AVB 状态、bootloader 锁状态。它们由系统、Google Play 服务/服务器和硬件密钥共同构成，验证结果通常分 Basic/Device/Strong 等完整性等级（具体等级与政策以官方文档为准）。</p>
-<p>关键区别：Java/native 层的文件/属性检测可以被 Hook；硬件证明的签名在 TEE/SE 内生成，用户态无法伪造私钥，检测方还能核查证书链、撤销列表和密钥属性。因此它常被金融、支付、游戏和风控类 App 使用。</p>
+<div class="tbl"><table>
+<thead><tr><th>机制</th><th>回答的问题</th><th>信任根</th></tr></thead><tbody>
+<tr><td>Play Integrity API</td><td>应用/账号/设备组合是否像正版、设备是否通过完整性检查</td><td>Google 服务与设备证明</td></tr>
+<tr><td>Android Key Attestation</td><td>设备是否支持硬件密钥、启动状态是否被改、是否锁定</td><td>TEE/安全芯片 + Google 根证书</td></tr>
+<tr><td>Verified Boot / AVB</td><td>启动镜像是否被篡改</td><td>设备厂商公钥链</td></tr>
+<tr><td>硬件密钥（StrongBox/TEE）</td><td>密钥是否受硬件保护、不可导出</td><td>安全硬件</td></tr>
+</tbody></table></div>
+<p>这些机制证明的是「设备/密钥状态」，不直接等同于「用户可信」。应用要结合服务端风控、行为与业务规则综合判断。</p>
+
 <h2 id="sec-2">EV08.2 Play Integrity API 的判定</h2>
-<p>客户端向 Play Integrity API 请求 integrity token，服务端向 Google 验证并拿到 verdict。Basic integrity 大致判断应用/设备未被明显篡改；Device integrity 进一步要求设备通过 Play Protect 认证、系统镜像未被修改等；Strong integrity 要求更强的硬件/系统完整性（通常与受认证设备、bootloader 锁定、无 root/自定义 ROM 等相关）。</p>
-<p>常见失败原因：bootloader 解锁、自定义 ROM/内核、root/Magisk、Xposed/LSPosed、修改系统分区、Play 服务异常、模拟器/云手机、设备未通过认证、keybox 被撤销或不符合要求。不同等级要求不同，不能只看“有没有 root”。</p>
-<h2 id="sec-3">EV08.3 Key Attestation 与证书链</h2>
-<p>应用在 Android Keystore 中生成密钥（设置 attestation challenge），获取证书链；链中每个证书包含扩展属性（attestation extension），描述密钥是否硬件支持、bootloader 状态、设备锁定状态、系统版本/补丁级别等。服务端校验证书链到根证书、签名和扩展字段。</p>
-<p>第 03/03B 讲已拆解 TEE 与 Keybox。需要强调的是：使用泄露/非授权 keybox 属于违规且会被撤销，不能作为合规方案；Key Attestation 的强校验还会结合设备指纹、证书撤销列表、硬件密钥版本等，单点伪造很难长期有效。</p>
-<h2 id="sec-4">EV08.4 常见的“完整性失败”排查</h2>
-<ol>
-<li>先用官方/自写验证工具确认具体失败的是 Basic、Device 还是 Strong。</li>
-<li>检查 bootloader 锁定状态、AVB/verified boot 状态、系统补丁级别。</li>
-<li>检查 root/隐藏方案、Zygisk/LSPosed、内核修改与挂载痕迹。</li>
-<li>确认 Play 服务、设备认证状态与网络环境（模拟器/云手机常直接失败）。</li>
-<li>核对 App 自身签名、包名和 Play Integrity 配置（应用被重打包也会失败）。</li>
-</ol>
-<h2 id="sec-5">EV08.5 测试与研究环境</h2>
-<p>做兼容性测试时，准备多台设备：未解锁的认证真机、解锁但未 root 的真机、root + 隐藏的真机、模拟器。分别记录各等级结果与系统状态，形成矩阵。对自有 App，可以在服务端决定各等级对应策略（如只做风险提示而非一刀切拒绝）。</p>
-<p>分析第三方 App 的完整性检测时，优先观察它请求了什么、服务端返回什么（在授权范围内），不要盲目 hook 大量系统接口；很多结果由服务端决定，客户端 patch 只能改本地分支，可能触发二次校验。</p>
-<h2 id="sec-6">EV08.6 对抗的边界与风险</h2>
-<p>试图伪造硬件证明、滥用 keybox 或篡改系统完整性状态，可能违反服务条款、法律或设备安全模型，且会导致账号/设备封禁。本章建议把重点放在“理解检测强度、验证自有应用、做兼容性评估”，而不是提供绕过生产系统的方法。</p>
-<p>对开发者而言，设备完整性只是风控信号之一，应结合行为、账号、业务风险做分级决策，避免误伤解锁 bootloader 的开发者/测试用户。</p>
-<h2 id="sec-7">EV08.7 与 Root 隐藏章节的关系</h2>
-<p>EV07 的 Root 隐藏主要影响用户态可见痕迹；EV08 的设备证明则更多依赖系统/硬件状态。理解两者差异，能避免“我隐藏了 root 为什么还是过不了”的困惑：如果失败点是 Strong integrity 或 Key Attestation，通常不是改几个文件能解决的。</p>
-<h2 id="sec-8">EV08.8 本章自测</h2>
+<p>应用通过 Play Integrity 获取完整性令牌，服务端解密后得到一组 verdict。常见结果字段（名称随 API 版本变化）包括：</p>
 <ul>
-<li>Play Integrity 的 Basic/Device/Strong 大致区别是什么？</li>
-<li>Key Attestation 的证明为什么用户态难以伪造？</li>
-<li>导致完整性校验失败的常见原因有哪些？</li>
-<li>为什么说“隐藏了 root 仍可能过不了 Strong integrity”？</li>
-<li>对自有 App 接入完整性校验，应该如何设计分级策略？</li>
+<li><strong>应用完整性</strong>：应用包名、签名、是否为 Play 分发/安装版本；</li>
+<li><strong>账号完整性</strong>：请求账号是否获得许可；</li>
+<li><strong>设备完整性</strong>：设备是否通过 Google Play 的完整性判定，常见等级为 <code>MEETS_BASIC_INTEGRITY</code>、<code>MEETS_DEVICE_INTEGRITY</code>、<code>MEETS_STRONG_INTEGRITY</code>（随版本调整）；</li>
+<li><strong>请求详情</strong>：随机数/nonce、时间戳、请求包名，用于防重放和绑定请求。</li>
 </ul>
+<p>强度等级越高，对设备的要求越严格（例如强完整性通常要求较新的设备与安全启动状态）。评估时注意：模拟器、解锁设备、无 GMS 设备可能只能拿到低等级或失败，这是设计预期而非「Bug」。</p>
+
+<h2 id="sec-3">EV08.3 Key Attestation 与证书链</h2>
+<p>Android 8.0+ 支持 Key Attestation：应用在 AndroidKeyStore 中生成密钥时，可以请求生成包含设备信息的证明证书链。验证要点：</p>
+<ol>
+<li><strong>证书链</strong>：从叶子证书逐级验证到 Google Hardware Attestation Root（或厂商根），检查签名与有效期；</li>
+<li><strong>挑战绑定</strong>：证书扩展中包含应用提供的 challenge，必须与本次请求一致，防止拿旧证书重放；</li>
+<li><strong>属性检查</strong>：解析 attestation extension，确认 <code>verifiedBootState</code>（Verified等）、<code>deviceLocked</code>、<code>osVersion</code>、<code>securityLevel</code>（TEE/StrongBox）等字段；</li>
+<li><strong>包名/签名摘要</strong>：确认证明属于目标应用，防止跨应用复用。</li>
+</ol>
+<p>常见误区：只检查「证书存在」不验证链与 challenge；或不检查安全级别，把软件级证明当硬件级。正确验证必须在服务端或可信环境中完成，公钥固定/根证书要随系统更新维护。</p>
+
+<h2 id="sec-4">EV08.4 常见的“完整性失败”排查</h2>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>可能原因</th><th>排查方向</th></tr></thead><tbody>
+<tr><td>Basic 都拿不到</td><td>无 GMS、网络问题、包名/签名不匹配、API 配置错误</td><td>检查 Google Play 服务、签名、项目配置</td></tr>
+<tr><td>只有 Basic</td><td>Bootloader 解锁、系统被修改、未通过 Play 认证设备</td><td>检查设备认证状态与构建指纹</td></tr>
+<tr><td>Key Attestation 链验证失败</td><td>根证书不匹配、challenge 未绑定、扩展解析错误</td><td>打印完整链与 extension，对照官方文档</td></tr>
+<tr><td>模拟器上始终失败</td><td>缺少硬件密钥/TEE 与完整启动链</td><td>属预期行为，测试需用真机</td></tr>
+<tr><td>偶发失败/超时</td><td>网络、Google 服务版本、缓存</td><td>记录时间与日志，重试并区分网络错误</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-5">EV08.5 测试与研究环境</h2>
+<p>研究和测试建议准备：未解锁的干净真机（主流厂商各一台更好）、已解锁/可 root 设备、官方模拟器，以及稳定网络和 Google 服务环境。记录每台设备的 Android 版本、安全补丁、GMS 版本与完整性结果。测试时使用自己签名的测试应用与自己的服务器，不要把测试令牌或密钥发到公开渠道。自动化测试中注意 nonce 每次不同，服务端验证逻辑要能处理重试与时钟偏差。</p>
+
+<h2 id="sec-6">EV08.6 对抗的边界与风险</h2>
+<p>硬件设备证明的设计目标就是抵抗软件篡改，尝试伪造或转发证明令牌通常涉及绕过平台安全机制，风险高且可能违反服务条款。学习阶段应把重点放在「理解证明链与验证逻辑」「评估应用是否正确校验」「发现误报与兼容问题」，而不是提供伪造方案。应用侧也要避免把完整性结果当成唯一门槛，给正常用户（无 GMS、老设备）留合理降级或反馈通道。</p>
+
+<h2 id="sec-7">EV08.7 与 Root 隐藏章节的关系</h2>
+<p>Root 隐藏主要减少文件/挂载/属性等痕迹，让部分检测看不到；但设备证明依赖硬件密钥与启动链，用户态隐藏很难改变硬件给出的结论。因此评估一个 App 的防护强度，可以看它是否使用服务端验证的设备证明、证明等级要求以及是否绑定 challenge。反过来，如果 App 只检查文件特征，隐藏方案可能有效；如果强制 Strong Integrity，兼容性测试就必须在合规真机上做。</p>
 <figure class="flow" data-key="ev08_integrity">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -276,7 +293,16 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">按等级制定测试矩阵与业务策略</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>设备完整性体系把信任根放在硬件与系统验证链上，而不是本地几行检测代码。先分清失败等级与原因是环境、系统还是应用签名，再决定测试/兼容性策略；不要把伪造证明当作可行方案。</div></aside>
+<h2 id="sec-8">EV08.8 本章自测</h2>
+<ul>
+<li>设备完整性体系包含哪些机制？各自证明什么？</li>
+<li>Play Integrity 的设备完整性等级有哪些？为什么模拟器可能拿不到？</li>
+<li>验证 Key Attestation 证书链的关键步骤有哪些？challenge 起什么作用？</li>
+<li>「只有 Basic 完整性」可能是什么原因？</li>
+<li>为什么硬件证明很难被 Root 隐藏改变？</li>
+<li>做完整性研究时，为什么要把重点放在验证逻辑和误报上？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>设备完整性由 Play Integrity、Key Attestation、Verified Boot 与硬件密钥共同支撑，证明的是设备/密钥状态。验证要检查证书链、challenge、启动状态与安全级别；应用应结合服务端规则综合判断，并注意兼容性与合规边界。</div></aside>
 </article>
 <div class="pager"><a href="ev07-root-hide.html"><span class="dir">上一讲</span>EV07 Root 隐藏：Magisk、Zygisk、KernelSU 与 SUSFS</a><a href="ev09-anti-debug.html" style="text-align:right"><span class="dir">下一讲</span>EV09 反调试系统化：检测、时序与多进程</a></div>
 </main>
