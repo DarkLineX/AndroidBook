@@ -235,6 +235,86 @@ cat trace_pipe</code></pre>
 </figure>
 <script type="application/json" class="anim-data">["非法内存访问、BUG_ON 或显式 panic 触发内核异常", "内核打印当前 PC、LR、各寄存器与调用栈回溯", "用带符号的 vmlinux 把打印出的地址翻译成函数名与偏移", "对照反汇编确认是哪条指令出错，回看对应源码逻辑", "修改后重跑同一复现用例，确认崩溃点消失"]</script>
 <p>崩溃定位是一条固定路线：<strong>打印现场 → 翻译地址 → 对照反汇编 → 回看源码 → 复现验证</strong>。没有带符号的 <code>vmlinux</code>，打印出来的地址只是一串数字；没有可复现的用例，改完也不知道是不是真的修好了。</p>
+<h2 id="sec-5">KR09.5 ftrace 进阶：function_graph、按进程过滤与 trace-cmd</h2>
+<p><code>function</code> 只能告诉你“进了哪个函数”，<code>function_graph</code> 还能画出调用层级和耗时。但它开销也大，只适合短时间、窄范围的追踪。</p>
+<div class="code">
+<div class="code-title">画一张函数调用图</div>
+<pre><code>cd /sys/kernel/debug/tracing
+echo 0 &gt; tracing_on
+echo function_graph &gt; current_tracer
+echo &lt;pid&gt; &gt; set_ftrace_pid        # 只追这个进程
+echo 1 &gt; tracing_on
+# 触发一次操作后
+echo 0 &gt; tracing_on
+cat trace | head -60
+# 或者用 trace-cmd 录一段
+trace-cmd record -p function_graph -P &lt;pid&gt; -- sleep 2
+trace-cmd report | head -50</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>接口（tracing 目录下）</th><th>作用</th></tr></thead><tbody>
+<tr><td><code>current_tracer</code></td><td>选择追踪器：<code>function</code> / <code>function_graph</code> / <code>nop</code></td></tr>
+<tr><td><code>set_ftrace_filter</code></td><td>只追踪指定函数（名字列表）</td></tr>
+<tr><td><code>set_ftrace_pid</code></td><td>只追踪指定进程，避免全系统噪音</td></tr>
+<tr><td><code>set_graph_function</code></td><td>只画某个函数往下的调用图</td></tr>
+<tr><td><code>trace_pipe</code></td><td>实时流式读取，适合边触发边看</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>开 <code>function_graph</code> 前后记得 <code>echo 0 &gt; tracing_on</code>，否则 ring buffer 很快被刷满、旧记录被覆盖。追踪完把 <code>current_tracer</code> 切回 <code>nop</code>，别让调试开销留在设备上。</div></aside>
+
+<h2 id="sec-6">KR09.6 kprobe 与 eBPF：打印参数、返回值与调用栈</h2>
+<p>kprobe 的写法有固定语法：<code>p:事件名 函数 字段=%寄存器 ...</code>，返回点用 <code>r:</code>。ARM64 上参数寄存器是 <code>x0–x7</code>，别照抄 x86 的 <code>di/si</code>。</p>
+<div class="code">
+<div class="code-title">ARM64 下的 kprobe：入口 + 返回</div>
+<pre><code>cd /sys/kernel/debug/tracing
+# 入口：打印 dfd、filename 字符串、flags
+echo 'p:myopen do_sys_openat2 dfd=%x0 filename=+0(%x1):string flags=%x2' &gt; kprobe_events
+# 返回：打印返回值
+echo 'r:myopen_ret do_sys_openat2 ret=$retval' &gt;&gt; kprobe_events
+echo 1 &gt; events/kprobes/myopen/enable
+echo 1 &gt; events/kprobes/myopen_ret/enable
+cat trace_pipe</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>写法</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>%x0</code> / <code>%di</code></td><td>取寄存器值（ARM64 用 x0–x7，x86 用 di/si）</td></tr>
+<tr><td><code>+0(%x1):string</code></td><td>把 x1 当指针解引用，按字符串打印</td></tr>
+<tr><td><code>$retval</code></td><td>kretprobe 里的返回值</td></tr>
+<tr><td><code>p:name func ...</code></td><td>函数入口打点</td></tr>
+<tr><td><code>r:name func ...</code></td><td>函数返回打点</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">bpftrace 一行看参数与调用栈</div>
+<pre><code>bpftrace -e 'kprobe:do_sys_openat2 { printf("%s %s\n", comm, str(reg("x1"))); }'
+bpftrace -e 'kretprobe:do_sys_openat2 { @ret[comm] = count(); }'</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>设备上不一定有 bpftrace 或 eBPF 支持，先确认内核配置（<code>CONFIG_BPF</code>、<code>CONFIG_BPF_SYSCALL</code>、是否开了 <code>kernel.unprivileged_bpf_disabled</code>）。没有的话退回 kprobe_events，同样能看参数与返回值。</div></aside>
+
+<h2 id="sec-7">KR09.7 从崩溃打印到源码行：一整条流水线</h2>
+<p>panic 时内核会打印 PC、LR、各寄存器和调用栈。把这些地址变成“函数名 + 行号”，是调试的最后一步，也是最有成就感的一步。</p>
+<div class="code">
+<div class="code-title">把运行时地址翻译回源码</div>
+<pre><code># 1) 从 dmesg 或串口抓崩溃现场
+adb shell "dmesg | tail -80"
+# 2) 若有 KASLR：用 KR02 的方法算出 slide，runtime - slide = static
+# 3) 翻译 PC 到函数与行号
+addr2line -e vmlinux -f -i 0x&lt;static_pc&gt;
+# 4) 反汇编出错指令附近，对照源码
+llvm-objdump -d --start-address=0x... --stop-address=0x... vmlinux</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>打印里的字段</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>PC</code></td><td>出错指令的地址</td></tr>
+<tr><td><code>LR</code></td><td>返回地址，即调用者的下一条指令</td></tr>
+<tr><td><code>SP</code> / <code>X29</code></td><td>栈指针与帧指针，可以沿链回溯调用栈</td></tr>
+<tr><td><code>Call trace</code></td><td>内核打印的调用栈列表</td></tr>
+<tr><td><code>Code:</code></td><td>出错指令附近的机器码字节</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>调试时用 <code>nokaslr</code> 启动，打印出来的地址直接就是静态地址，省掉算 slide 的步骤；真机上开了 KASLR，就先按 KR02 算 slide 再翻译。没有带符号的 vmlinux，addr2line 只能给出 <code>??</code>。</div></aside>
+
 <h2 id="deep-1">深入：内核调试的三种“看”法</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p><b>打印</b>是最朴素的办法（<code>printk</code> / <code>dmesg</code>），像在代码里插路牌；<b>追踪</b>是不改代码就能看（<code>ftrace</code>、<code>kprobe</code>、eBPF），像在路口装摄像头；<b>断点</b>是让程序停下来慢慢看（kgdb、QEMU + gdb），像把车拦下来检查。</p>
@@ -253,7 +333,7 @@ cat /proc/kallsyms | grep -m5 " T "</code></pre>
 </div>
 <aside class="note"><span class="note-tag">踩坑</span><div>调试开关本身会改变时序，竞态类问题一开调试就“消失”；这时需要保留原始时序，用低开销的追踪手段，或者改成压测放大窗口。</div></aside>
 
-<h2 id="sec-5">KR09.5 本章自测</h2>
+<h2 id="sec-8">KR09.8 本章自测</h2>
 <ul>
 <li><code>nokaslr</code> 在调试时有什么作用？</li>
 <li>ftrace 和 kprobe 各能看什么？</li>

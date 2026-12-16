@@ -219,6 +219,70 @@
 </ul>
 <aside class="note"><span class="note-tag">要点</span><div>稳定化的核心是<strong>可回滚、可验证、最小改动</strong>。一次只改一个字段，改完立刻验证。</div></aside>
 
+<h2 id="sec-4">KR07.4 modprobe_path 与 core_pattern：改一个全局字符串就能触发</h2>
+<p>有些提权不需要动 cred，而是改内核里的一个<b>全局字符串</b>，然后主动触发内核以 root 身份去执行它。最常见的两个落点是 <code>modprobe_path</code> 和 <code>core_pattern</code>。</p>
+<div class="code">
+<div class="code-title">modprobe_path 的触发方式</div>
+<pre><code># 1) 准备一个未知格式的可执行文件并运行它
+printf '\xff\xff\xff\xff' &gt; /data/local/tmp/trigger
+chmod +x /data/local/tmp/trigger
+/data/local/tmp/trigger
+# 内核发现无法识别的可执行格式，会以 root 身份调用 modprobe_path 指向的程序
+# 把它改成你的脚本路径，脚本就会以 root 执行</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>落点</th><th>改什么</th><th>怎么触发</th></tr></thead><tbody>
+<tr><td><code>modprobe_path</code></td><td>全局字符数组（默认 <code>/sbin/modprobe</code>）</td><td>执行一个未知格式的文件</td></tr>
+<tr><td><code>core_pattern</code></td><td>崩溃处理程序路径</td><td>让某个进程崩溃产生 coredump</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>改完记得把原值写回去，不然下次正常加载模块也会跑到你的脚本上。另外 SELinux 可能限制 usermodehelper 执行脚本的 domain，脚本的位置和权限都要留意。</div></aside>
+
+<h2 id="sec-5">KR07.5 改 cred 的具体步骤与验证：从 task_struct 到 uid=0</h2>
+<p>改 cred 是最“干净”的提权落点，因为它只影响当前进程。步骤固定为：找到当前 task → 找到 cred → 逐字段改成 0 → 补齐能力位 → 在用户态验证。</p>
+<div class="code">
+<div class="code-title">改 cred 的字段清单（伪代码）</div>
+<pre><code>task = get_current();                    // 或从 per-cpu 的 current_task 读
+cred = arb_read64(task + OFF_CRED);      // 偏移用 BTF 查
+arb_write32(cred + OFF_UID,   0);
+arb_write32(cred + OFF_EUID,  0);
+arb_write32(cred + OFF_SUID,  0);
+arb_write32(cred + OFF_FSUID, 0);
+arb_write32(cred + OFF_GID,   0);
+arb_write32(cred + OFF_EGID,  0);
+// 省事做法：直接把 cred 指针整个指向 init_cred（需要 8 字节写）</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>字段</th><th>作用</th><th>改完怎么验证</th></tr></thead><tbody>
+<tr><td><code>uid</code> / <code>euid</code> / <code>suid</code> / <code>fsuid</code></td><td>用户身份（四个都要改）</td><td>执行 <code>id</code> 看 uid=0</td></tr>
+<tr><td><code>gid</code> / <code>egid</code> / <code>sgid</code> / <code>fsgid</code></td><td>组身份</td><td>执行 <code>id</code> 看 gid=0</td></tr>
+<tr><td><code>cap_effective</code> / <code>cap_permitted</code></td><td>能力位</td><td>能否读受保护目录、执行需要特权的操作</td></tr>
+<tr><td><code>security</code>（SELinux blob）</td><td>进程的安全标签</td><td><code>cat /proc/self/attr/current</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>只改 uid 不改能力位，有些 root 操作仍然会返回 EPERM（比如需要 <code>CAP_DAC_OVERRIDE</code> 的目录访问）。SELinux 还在 enforcing 时，domain 没变，读某些文件照样被拒——这正是“uid=0 不等于什么都能干”。</div></aside>
+
+<h2 id="sec-6">KR07.6 稳定化与可检测性：怎么改得“像个正常进程”</h2>
+<div class="tbl"><table>
+<thead><tr><th>风险</th><th>表现</th><th>对策</th></tr></thead><tbody>
+<tr><td>改到共享对象</td><td>其他进程行为异常或崩溃</td><td>只改当前进程独有的 cred；共享结构要谨慎</td></tr>
+<tr><td>改全局变量（modprobe_path 等）</td><td>系统级副作用</td><td>用完立刻恢复原值</td></tr>
+<tr><td>改了只读页没刷新 TLB</td><td>行为不一致、时好时坏</td><td>改完执行对应的 TLB 失效操作</td></tr>
+<tr><td>线程被调度到别的 CPU</td><td>拿到的是别的任务的 current</td><td>绑核，并在同一线程里完成所有写入</td></tr>
+<tr><td>写坏引用计数</td><td>对象释放时报错或 use-after-free</td><td>改前读出 <code>usage</code> 字节，确认没被破坏</td></tr>
+<tr><td>改动被后续路径覆盖</td><td>一会儿又没权限了</td><td>确认改的是持久生效的字段，并在用户态验证</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">提权后的最小自检</div>
+<pre><code>id
+cat /proc/self/attr/current
+getenforce
+ls -ld /data/adb
+dmesg | tail -10</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>稳定化就是三句话：<b>可回滚</b>（改前存原值）、<b>可验证</b>（改完立刻测）、<b>最小改动</b>（一次只动一个字段/一个对象）。做完这三步再谈“提权成功”，否则只是碰运气。</div></aside>
+
 <h2 id="deep-1">深入：init_cred 是内核里“现成的 root 身份证”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>内核启动时给自己准备了一张<b>永远有效的 root 身份证</b>，叫 <code>init_cred</code>。与其自己造一张（要填一堆字段、还要骗过各种检查），不如直接把自己的 cred 指针指过去——省事又不容易出错。</p>
@@ -234,7 +298,7 @@
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>提权不是终点：SELinux 的 domain 与 <code>cred</code> 是两套东西，uid=0 只解决前者的一半问题。</div></aside>
 
-<h2 id="sec-4">KR07.4 本章自测</h2>
+<h2 id="sec-7">KR07.7 本章自测</h2>
 <ul>
 <li>改 <code>cred</code> 和改 <code>modprobe_path</code> 各有什么代价？</li>
 <li>怎么确认自己真的提权了，而不是只改了内存？</li>

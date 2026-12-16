@@ -293,6 +293,70 @@ grep -n -E &quot;memory|chosen|serial|interrupt&quot; board.dts | head -40</code
 
 <aside class="note"><span class="note-tag">要点</span><div>镜像拆解的顺序是固定的：<strong>头部 → kernel → ramdisk → dtb → cmdline</strong>。任何一步的格式判断错了，后面都会连锁出错。</div></aside>
 
+<h2 id="sec-5">KR01.5 看头部：boot header 各字段与 unpack_bootimg 的输出</h2>
+<p>拆包前先看头。不同版本（v0–v4）的头部字段布局不同：老版本里带 <code>recovery_dtbo</code>、<code>dtb</code> 等字段，新版本把页大小固定成 4096，还把 dtb 挪到了 <code>vendor_boot</code>。版本认错，切出来的“内核”可能是一堆乱码。</p>
+<div class="code">
+<div class="code-title">先读头部再动手</div>
+<pre><code>magiskboot unpack -h boot.img
+# 会打印 HEADER_VER、KERNEL_SZ、RAMDISK_SZ、CMDLINE 等字段
+
+unpack_bootimg --boot_img boot.img --out boot_out/
+# 输出目录里有 kernel、ramdisk、dtb 等，具体取决于 header 版本</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>字段</th><th>含义</th><th>拆包时怎么用</th></tr></thead><tbody>
+<tr><td>magic</td><td><code>ANDROID!</code> / <code>VNDRBOOT</code> / <code>AVB0</code></td><td>判断这是什么镜像</td></tr>
+<tr><td><code>kernel_size</code> / <code>ramdisk_size</code></td><td>各段字节数</td><td>按页对齐往后切</td></tr>
+<tr><td><code>header_version</code></td><td>0–4</td><td>决定后续字段布局</td></tr>
+<tr><td><code>cmdline</code></td><td>内核命令行</td><td>看 <code>console=</code>、<code>androidboot.*</code> 等参数</td></tr>
+<tr><td><code>os_version</code> / patch level</td><td>系统版本</td><td>用于对齐对应的 AOSP 与内核源码</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>老格式页大小可能是 2048，新格式固定 4096，各段都要按页向上取整。手工算偏移时这一步最容易错：<b>大小不是按实际字节紧挨着的</b>，中间按页对齐的空隙要算进去。</div></aside>
+
+<h2 id="sec-6">KR01.6 bootconfig 与 cmdline：启动参数的后半段</h2>
+<p>较新的 Android 把一部分启动参数从 cmdline 挪进了 <code>bootconfig</code>（一段 key=value 文本，常附在镜像末尾）。看启动参数时，<code>cmdline</code> 和 <code>bootconfig</code> 要一起看，设备上可以直接读运行时版本。</p>
+<div class="code">
+<div class="code-title">查看启动参数</div>
+<pre><code># 设备上：运行时真实生效的参数
+adb shell "cat /proc/cmdline"
+adb shell "cat /proc/bootconfig"
+# 镜像里：magiskboot 解包会产出 bootconfig 文件
+bootconfig -d bootconfig   # 需要 bootconfig 工具</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>参数形式</th><th>例子</th><th>作用</th></tr></thead><tbody>
+<tr><td><code>androidboot.*</code></td><td><code>androidboot.hardware=qcom</code></td><td>映射成系统属性 <code>ro.boot.*</code></td></tr>
+<tr><td><code>console=</code></td><td><code>console=ttyMSM0,115200n8</code></td><td>串口日志输出到哪</td></tr>
+<tr><td><code>nokaslr</code></td><td>—</td><td>关闭内核地址随机化（调试友好）</td></tr>
+<tr><td><code>androidboot.selinux=</code></td><td><code>permissive</code></td><td>临时切 SELinux 模式（调试用）</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>改 cmdline 后如果不生效，先确认参数是不是已经挪到了 bootconfig 里——两边各看一遍，别只改一边。</div></aside>
+
+<h2 id="sec-7">KR01.7 boot.img 之外：vendor_boot、dtbo 与 super</h2>
+<p>现代设备上，一个“能开机”的包往往不止 boot.img：内核之外的厂商 ramdisk 和设备树在 <code>vendor_boot.img</code>，设备树叠加层在 <code>dtbo.img</code>，而 system/vendor 这些逻辑分区则被打包进 <code>super.img</code>（动态分区）。</p>
+<div class="code">
+<div class="code-title">拆这几个盒子</div>
+<pre><code># vendor_boot：magic 是 VNDRBOOT
+magiskboot unpack vendor_boot.img
+# dtbo：设备树叠加层，反编译看节点
+dtc -I dtb -O dts dtbo.img &gt; dtbo.dts 2&gt;/dev/null || true
+# super：动态分区容器
+lpdump super.img
+lpunpack super.img out/
+ls out/          # system_a.img vendor_a.img product_a.img ...</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>镜像</th><th>标识</th><th>里面有什么</th><th>常用工具</th></tr></thead><tbody>
+<tr><td><code>boot.img</code></td><td>魔数 <code>ANDROID!</code></td><td>kernel（部分设备还带通用 ramdisk）</td><td><code>magiskboot</code> / <code>unpack_bootimg</code></td></tr>
+<tr><td><code>vendor_boot.img</code></td><td>魔数 <code>VNDRBOOT</code></td><td>vendor ramdisk + dtb</td><td><code>magiskboot</code> / <code>unpack_bootimg</code></td></tr>
+<tr><td><code>dtbo.img</code></td><td>—</td><td>设备树叠加层</td><td><code>dtc</code></td></tr>
+<tr><td><code>super.img</code></td><td>—</td><td>动态分区容器（system / vendor / product / odm）</td><td><code>lpdump</code> / <code>lpunpack</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>“内核在哪个镜像里”不同设备不一样：老设备只在 <code>boot.img</code>，新设备的内核在 <code>boot</code>、dtb 在 <code>vendor_boot</code>。动手之前先 <code>fastboot getvar all</code> 看一眼分区清单，再决定拆哪个、刷哪个。</div></aside>
+
 <h2 id="deep-1">深入：把 boot.img 当成一个快递包裹来拆</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>boot.img 就是快递箱：箱盖上的<b>面单</b>（header）写着里面装了什么、各多大；箱子里塞了四样东西——<b>内核</b>（kernel）、<b>内存盘</b>（ramdisk）、<b>设备树</b>（dtb/dtbo）、以及少量<b>附加数据</b>。bootloader 拆箱时先看面单，再按面单上的尺寸和偏移把东西一个个取出来。</p>
@@ -321,7 +385,7 @@ ramdisk = data[off:off+ramdisk_size]</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">踩坑</span><div>同一台手机，<code>boot.img</code> 和 <code>vendor_boot.img</code> 都可能带 dtb/dtbo；只看 boot.img 找不到设备树，不代表它不存在，只是被搬到了 vendor_boot。反过来，把 <code>Image</code> 当 ELF 用 <code>readelf</code> 去读，只会得到“不是 ELF 文件”。</div></aside>
 
-<h2 id="sec-5">KR01.5 本章自测</h2>
+<h2 id="sec-8">KR01.8 本章自测</h2>
 <ul>
 <li>怎么判断 <code>kernel</code> 段是 gzip 还是 lz4？</li>
 <li><code>vmlinux-to-elf</code> 还原的符号从哪来？为什么没有符号表也能还原？</li>

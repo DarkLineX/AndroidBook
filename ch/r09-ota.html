@@ -238,6 +238,71 @@ adb reboot
 </ul>
 <aside class="note"><span class="note-tag">要点</span><div>OTA 的核心是<strong>可回滚</strong>：写之前确认旧镜像在手，或确认设备支持 A/B 回退。没有回退能力的升级，风险极高。</div></aside>
 
+<h2 id="sec-5">R09.5 payload.bin 里面长什么样</h2>
+<p>A/B OTA 的核心是一个 <code>payload.bin</code>：它由一段清单（manifest）加一串操作组成，每个操作告诉设备“把这块数据写到哪个分区的哪个位置”。用 <code>payload_dumper</code> 可以把它拆回一个个分区镜像。</p>
+<div class="code">
+<div class="code-title">拆包与看清单</div>
+<pre><code># 解出各分区镜像
+python payload_dumper.py payload.bin --out images/
+ls images/            # boot.img system.img vendor.img ...
+# 看包属性（大小、哈希、版本）
+cat payload_properties.txt</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>操作类型</th><th>含义</th><th>出现在</th></tr></thead><tbody>
+<tr><td><code>REPLACE</code> / <code>REPLACE_BZ</code> / <code>REPLACE_XZ</code></td><td>整段写入（未压缩 / bzip2 / xz）</td><td>全量包为主</td></tr>
+<tr><td><code>ZERO</code></td><td>把一段区域填零</td><td>全量、增量都有</td></tr>
+<tr><td><code>SOURCE_COPY</code></td><td>从旧分区的某个偏移拷数据到新位置</td><td>增量包</td></tr>
+<tr><td><code>SOURCE_BSDIFF</code></td><td>用旧数据做 bsdiff 补丁</td><td>增量包</td></tr>
+<tr><td><code>BROTLI_BSDIFF</code></td><td>Brotli 压缩的 bsdiff 补丁</td><td>增量包</td></tr>
+<tr><td><code>DISCARD</code></td><td>丢弃一段（对应 TRIM）</td><td>视情况</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>增量包里的 <code>SOURCE_*</code> 操作强依赖旧分区内容的哈希。旧镜像哪怕只差一个字节，apply 也会失败——这也解释了为什么“改过系统之后再刷增量 OTA”经常报错。</div></aside>
+
+<h2 id="sec-6">R09.6 签名与信任链：密钥在哪、谁在验</h2>
+<p>设备只认“自己信任的钥匙”。OTA 包里带着签名，设备侧用内置的公钥去验；自己编 ROM 时换了自己的密钥，就必须让设备里的公钥也跟着换，否则官方包刷不进、你的包也过不了验签。</p>
+<div class="code">
+<div class="code-title">调试用的自签流程</div>
+<pre><code># 1) 生成一对测试密钥（正式发布不要用 testkey）
+openssl genrsa -out ota_key.pem 2048
+openssl rsa -in ota_key.pem -pubout -out ota_key.pub.pem
+# 2) 用私钥签 OTA 包
+ota_from_target_files -k ota_key.pem target_files.zip ota_update.zip
+# 3) 看设备信任的公钥来源（AOSP 常见路径）
+adb shell "ls -l /system/etc/security/otacerts.zip"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>密钥</th><th>管什么</th><th>放在哪</th></tr></thead><tbody>
+<tr><td>OTA 包签名密钥</td><td>payload / 整包签名</td><td>私钥在构建机；公钥在设备 <code>otacerts</code></td></tr>
+<tr><td>AVB vbmeta 密钥</td><td>分区哈希与 vbmeta 签名</td><td>公钥签进 vbmeta / 由 bootloader 校验</td></tr>
+<tr><td>platform / releasekey</td><td>系统 APK、镜像签名</td><td>构建目录 <code>certs/</code> 或 <code>build/target/product/security/</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>换了 OTA 公钥的自制系统，官方 OTA 会因为“公钥不匹配”被拒绝——这不是包坏了，是信任链换了。留一份原厂签名密钥对应的完整镜像，方便回滚。</div></aside>
+
+<h2 id="sec-7">R09.7 OTA 失败怎么查：update_engine 日志与槽位状态</h2>
+<div class="code">
+<div class="code-title">常用排查命令</div>
+<pre><code># 1) 看 update_engine 的完整日志
+adb logcat -b all | grep -iE "update_engine|payload_consumer"
+# 2) 看当前槽位与更新状态
+adb shell "update_engine_client --status"
+adb shell "getprop ro.boot.slot_suffix"
+# 3) 看启动计数与槽位相关属性
+adb shell "getprop | grep -iE 'slot|ota'"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>可能原因</th><th>怎么查</th></tr></thead><tbody>
+<tr><td>装到一半报错退出</td><td>增量包与当前系统内容对不上</td><td>换全量包对比；核对版本与指纹</td></tr>
+<tr><td><code>signature verification failed</code></td><td>公钥不匹配或包未签名</td><td>核对 <code>otacerts</code> 与签名私钥</td></tr>
+<tr><td><code>not enough space</code></td><td>分区比 payload 清单里的尺寸小</td><td>检查分区大小、动态分区 super 配置</td></tr>
+<tr><td>重启后还是老系统</td><td>槽位没切过去，或启动失败自动回滚</td><td>看 <code>slot_suffix</code> 与 update_engine 日志</td></tr>
+<tr><td>“什么都没发生”</td><td>增量失败后停在旧槽位</td><td><code>logcat -b all</code> 里搜 update_engine</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>排查时先分清是“包的问题”还是“设备状态的问题”：包的问题看签名、清单、版本；设备状态的问题看槽位、剩余空间、<code>ro.boot.slot_suffix</code>。用全量包把变量减少一半，是最快的分诊法。</div></aside>
+
 <h2 id="deep-1">深入：OTA 包是一个“带着说明书的压缩包”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>OTA 包（<code>payload.bin</code>）里装的不是完整镜像，而是一串<b>操作指令</b>：把某块数据放到某分区的某个偏移。全量包就是“把整个分区重写一遍”，增量包则只写“差异部分”。</p>
@@ -253,7 +318,7 @@ adb reboot
 </tbody></table></div>
 <aside class="note"><span class="note-tag">踩坑</span><div>增量 OTA 失败后设备可能停在旧槽位，看起来“什么都没发生”；先查 <code>logcat -b all | grep update_engine</code> 找失败原因。</div></aside>
 
-<h2 id="sec-5">R09.5 本章自测</h2>
+<h2 id="sec-8">R09.8 本章自测</h2>
 <ul>
 <li>full 包和 incremental 包有什么区别？</li>
 <li>A/B 设备启动失败时怎么回滚？</li>

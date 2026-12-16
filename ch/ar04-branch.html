@@ -291,7 +291,78 @@ while frame:
 
 <aside class="note"><span class="note-tag">要点</span><div>看到 <code>br xN</code> 前面紧跟一次 <code>ldr</code> 和 <code>add</code>，基本就是 switch 跳转表。静态分析时要把表里的偏移读出来，才能恢复每个 case 的去向。</div></aside>
 
-<h2 id="sec-4">AR04.4 本章自测</h2>
+<h2 id="sec-4">AR04.4 尾调用与叶子函数：没有 bl 的“调用”</h2>
+<p>不是所有函数调用都用 <code>bl</code>。编译器会把“调用之后直接返回”的代码优化成一条 <code>b</code>（尾调用），还会把不调用其他函数的“叶子函数”写得极短，甚至连栈帧都不建。认出这两种形态，才不会把函数边界读错。</p>
+<div class="code">
+<div class="code-title">两种省略帧的形态</div>
+<pre><code>; int caller(int x) { return foo(x + 1); }
+add  w0, w0, #1
+b    foo              ; 尾调用：直接跳，不保存返回地址
+
+; 叶子函数：不调别人，自己也不建栈帧
+add  w0, w0, #1
+ret</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>看到的形状</th><th>是什么</th><th>怎么判断</th></tr></thead><tbody>
+<tr><td>函数末尾的 <code>b foo</code></td><td>尾调用</td><td>没有对应的 <code>bl</code>，也不会再 <code>ret</code></td></tr>
+<tr><td>函数末尾的 <code>br xN</code></td><td>通过函数指针尾调用</td><td>前面通常刚从一个对象里读出 xN</td></tr>
+<tr><td>没有 <code>stp x29, x30</code>、也没有 <code>bl</code></td><td>叶子函数</td><td>只用了 x0–x18 这类调用者保存寄存器</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>尾调用不会在调用栈上留下当前函数的帧，所以 backtrace 时可能“少一层”——不代表这个函数没被调用过。看调用关系时以 <code>b</code> 的目标为准，而不是只看栈回溯。</div></aside>
+
+<h2 id="sec-5">AR04.5 间接调用：blr 的目标从哪来，函数指针怎么读</h2>
+<p><code>blr xN</code> 跳到哪里，完全取决于 xN 里装了什么。这个值往往来自结构体里的一个函数指针字段——读懂了“取指针的那几条指令”，也就看懂了 C++ 虚函数、驱动的 file_operations 回调是怎么被调起来的。</p>
+<div class="code">
+<div class="code-title">典型虚函数调用：this->ops->func(this, arg)</div>
+<pre><code>ldr  x8, [x0]            ; x8 = *x0（对象头里存的 ops 指针）
+ldr  x8, [x8, #0x18]     ; x8 = ops->func（偏移 0x18）
+blr  x8                  ; 调用它</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>指令</th><th>含义</th><th>备注</th></tr></thead><tbody>
+<tr><td><code>blr xN</code></td><td>间接调用，把返回地址写进 X30</td><td>普通函数指针调用</td></tr>
+<tr><td><code>br xN</code></td><td>间接跳转，不写 X30</td><td>跳转表、尾调用</td></tr>
+<tr><td><code>blraa</code> / <code>blrab</code></td><td>带 PAC 认证的间接调用</td><td>ARMv8.3+，认证失败直接崩</td></tr>
+<tr><td><code>braa</code> / <code>brab</code></td><td>带 PAC 认证的间接跳转</td><td>同上，常见于回调分发</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>反汇编器遇到 <code>blr x8</code> 通常认不出目标，只会显示“indirect call”。要手工往前翻几条指令，看 x8 是从哪个对象、哪个偏移读出来的——这个偏移，就是“函数指针表在第几项”的答案。</div></aside>
+
+<h2 id="sec-6">AR04.6 条件分支与循环：回跳、比较与 cbz / tbz</h2>
+<p>循环的本质就是“往回跳的分支”。把比较指令和跳转条件配对读，再看循环变量每次怎么变，循环在做什么就清楚了。</p>
+<div class="code">
+<div class="code-title">一个完整的 for 循环与一个 while 写法</div>
+<pre><code>; for (int i = 0; i &lt; n; i++) sum += a[i];
+mov  w2, wzr
+mov  w3, wzr
+loop:
+cmp  w3, w1
+b.ge done
+ldr  w4, [x0, w3, uxtw #2]
+add  w2, w2, w4
+add  w3, w3, #1
+b    loop
+done:
+mov  w0, w2
+ret
+
+; while (--n) 的写法：subs 一边减一边设标志
+subs w1, w1, #1
+b.ne loop</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>指令</th><th>看什么</th><th>典型场景</th></tr></thead><tbody>
+<tr><td><code>cbz</code> / <code>cbnz</code></td><td>寄存器是否为 0</td><td>判空、判结束</td></tr>
+<tr><td><code>tbz</code> / <code>tbnz</code></td><td>某一位是 0 还是 1</td><td>检查标志位</td></tr>
+<tr><td><code>b.lt</code> / <code>b.ge</code></td><td>有符号比较结果</td><td>for 循环计数</td></tr>
+<tr><td><code>b.lo</code> / <code>b.hs</code></td><td>无符号比较结果</td><td>长度、边界检查</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>读循环时别只看 <code>b.lt</code> 就下结论：先找到计数器是哪个寄存器、初始值是多少、每次加几、和谁比较。这四样凑齐，才能说出循环跑多少次——这是判断“越界能不能被触发”的前提。</div></aside>
+
+<h2 id="sec-7">AR04.7 本章自测</h2>
 <ul>
 <li><code>bl</code> 和 <code>br</code> 的关键区别是什么？</li>
 <li>x29 链断了还能怎么恢复调用栈？</li>

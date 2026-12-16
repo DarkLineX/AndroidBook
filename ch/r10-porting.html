@@ -224,6 +224,61 @@ adb logcat | grep -i &quot;dlopen failed&quot;</code></pre>
 </figure>
 <script type="application/json" class="anim-data">["先写对设备树，让内核能识别内存、中断与外设节点", "从原厂固件包里提取 vendor blobs，补齐闭源库与固件", "编译内核或匹配 GKI 版本，确认符号列表与模块 ABI 对齐", "重新签名 vbmeta，并按需调整 super 分区尺寸", "补全 SELinux 标签与规则，反复开机验证直到系统正常启动"]</script>
 <p>把六个阶段排成一条线，就能看出为什么“整包编完再试”是最慢的做法：每一步都有自己的验收点，设备树认不认板子、vendor 库缺不缺、内核符号对不对、vbmeta 签没签、SELinux 拦不拦——任何一步没过，后面都白做。</p>
+<h2 id="sec-5">R10.5 找一台“模板机”：参考设备怎么选、配置怎么抄</h2>
+<p>没人从空白写设备树。移植的第一步是找一台同 SoC、同代机型的参考设备，把它的 device / vendor 配置当模板，再对着自己设备的原件一项项核对。</p>
+<div class="tbl"><table>
+<thead><tr><th>来源</th><th>能拿到什么</th><th>要注意</th></tr></thead><tbody>
+<tr><td>LineageOS 等社区项目的 GitHub</td><td>device / vendor / kernel 完整树</td><td>分支要和你用的 AOSP 版本对得上</td></tr>
+<tr><td>厂商开源包（GPL 要求）</td><td>内核源码、部分 HAL 源码</td><td>常只放内核，不提供 device 树</td></tr>
+<tr><td>原厂固件包</td><td>boot / vendor / system / dtbo 镜像</td><td>用来提取 blobs 和 dtb，不能直接当源码用</td></tr>
+<tr><td>社区机型树（相近机型）</td><td>BoardConfig、init、sepolicy 参考</td><td>分区大小、外设、HAL 可能有差异</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">先摆好目录，再逐个 clone</div>
+<pre><code>mkdir -p device/&lt;vendor&gt;/&lt;codename&gt;
+mkdir -p vendor/&lt;vendor&gt;/&lt;codename&gt;
+mkdir -p kernel/&lt;vendor&gt;/&lt;codename&gt;
+# 然后放入（或 clone）对应仓库，确认 BoardConfig 里的内核路径指向它
+grep -rn "TARGET_KERNEL_SOURCE\|BOARD_KERNEL_BINARIES" device/&lt;vendor&gt;/&lt;codename&gt;/BoardConfig.mk</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>抄配置不是抄一行就完事：<code>BoardConfig.mk</code> 里的分区大小、内核路径、dtb 列表、<code>PRODUCT_DEVICE</code> 都要能和你设备上的原件对上。建议把“参考设备配置”和“我的设备实际值”并排记一页差异表，后面每次卡住都回来对一遍。</div></aside>
+
+<h2 id="sec-6">R10.6 首启调试：串口、pstore 与“连 adb 都进不去”的最后一公里</h2>
+<p>移植时最常见的卡关是“刷完不开机、adb 也连不上”。这时能救你的只有两样：串口控制台，和上一次启动留下的内核日志（pstore / ramoops）。</p>
+<div class="code">
+<div class="code-title">拿到上次崩溃的内核日志</div>
+<pre><code># 1) pstore：内核 panic 后会把日志留在 /sys/fs/pstore
+adb shell "ls /sys/fs/pstore/"
+adb shell "cat /sys/fs/pstore/console-ramoops-0 | tail -100"
+# 2) 有串口的设备：直接看从 bootloader 到内核的打印
+minicom -D /dev/ttyUSB0 -b 115200
+# 3) 能看到 adb 之后，确认 init 跑到哪
+adb shell "getprop | grep -E 'init.svc|sys.boot_completed'"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>手段</th><th>能看到什么</th><th>前提</th></tr></thead><tbody>
+<tr><td>串口 UART</td><td>bootloader、内核、init 的全部打印</td><td>设备引出串口或测试点</td></tr>
+<tr><td>pstore / ramoops</td><td>上次 panic / oops 的内核日志</td><td>内核开了 pstore，且能拿到 root 或 userdebug</td></tr>
+<tr><td><code>adb logcat</code> / <code>dmesg</code></td><td>init 之后的服务与框架日志</td><td>系统能起 adbd</td></tr>
+<tr><td>旧内核的 <code>last_kmsg</code></td><td>上次启动的内核日志</td><td>老设备、老内核</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>无限重启时，先看 pstore 里 panic 的<b>最后一行</b>：是空指针解引用、是 AVB 校验失败、还是挂载根文件系统失败——这三种对应的修法完全不同。没有日志的情况下乱改配置，只会把问题越改越多。</div></aside>
+
+<h2 id="sec-7">R10.7 从“能开机”到“能日常用”：功能验收的顺序</h2>
+<p>能开机之后，按依赖关系逐个点亮功能：先屏幕和触控（不然没法操作），再网络（不然没法抓日志、装工具），然后音频、相机、传感器，最后才是电源和温控这类长期稳定性。</p>
+<div class="tbl"><table>
+<thead><tr><th>功能</th><th>先看什么</th><th>常见卡点</th></tr></thead><tbody>
+<tr><td>显示与触控</td><td><code>/proc/bus/input/devices</code>、surfaceflinger 日志</td><td>设备树里触控节点没使能、中断脚或 GPIO 写错</td></tr>
+<tr><td>WiFi</td><td><code>wpa_supplicant</code> 日志、<code>/vendor/firmware</code></td><td>缺固件文件、MAC 地址没写、HAL 不匹配</td></tr>
+<tr><td>移动网络</td><td>RIL 服务日志</td><td>基带固件缺失、RIL 库版本不对</td></tr>
+<tr><td>音频</td><td>audio HAL 日志、<code>mixer_paths.xml</code></td><td>缺配置文件或权限</td></tr>
+<tr><td>相机</td><td>camera provider 日志</td><td>HAL 与 vendor 库版本不匹配</td></tr>
+<tr><td>传感器</td><td>sensors HAL 日志</td><td>校准文件缺失、权限不对</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>每修好一个功能，就把它提交成一个 commit 并打一个能开机的基线包。后面某个改动把系统弄崩时，<code>git bisect</code> 或直接回退到上一个基线，比从零再调一遍省得多。</div></aside>
+
 <h2 id="deep-1">深入：移植一台新设备，本质是“凑齐三份说明书”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>要把 AOSP 跑在一台新手机上，需要三份东西：<b>内核与设备树</b>（告诉系统硬件怎么驱动）、<b>厂商二进制与 HAL</b>（厂商闭源驱动，给硬件“翻译”）、<b>设备配置</b>（告诉构建系统这台机器叫什么、怎么装）。</p>
@@ -240,7 +295,7 @@ adb logcat | grep -i &quot;dlopen failed&quot;</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>移植过程中“能启动”和“能用”差得很远；每加一个组件都要能回退，保持一个可启动的最小版本作为基线。</div></aside>
 
-<h2 id="sec-5">R10.5 本章自测</h2>
+<h2 id="sec-8">R10.8 本章自测</h2>
 <ul>
 <li>移植 ROM 的六个阶段分别验收什么？</li>
 <li>卡在开机动画，第一步看什么日志？</li>

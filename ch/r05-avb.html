@@ -263,6 +263,75 @@ fastboot flash boot boot.img</code></pre>
 
 <aside class="note"><span class="note-tag">要点</span><div>AVB 不是“签名就完事”：<strong>签名、公钥、设备状态</strong>三者要一致。解锁设备是前提，user 版本上不能随意改。</div></aside>
 
+<h2 id="sec-5">R05.5 看懂 vbmeta：avbtool info_image 与描述符</h2>
+<p>vbmeta 里不是“一个哈希”，而是一张<b>描述符清单</b>：每个被保护的分区各有一条记录，外加签名与算法信息。用 <code>avbtool info_image</code> 能把它整张读出来。</p>
+<div class="code">
+<div class="code-title">读 vbmeta 与带 footer 的镜像</div>
+<pre><code># 看 vbmeta 里有什么
+avbtool info_image --image vbmeta.img
+#   Algorithm: SHA256_RSA4096
+#   Descriptor: Hash descriptor (partition_name='boot', image_size=..., salt=..., digest=...)
+#   Descriptor: Chain partition descriptor (vbmeta_system)
+#   Descriptor: Hash descriptor (partition_name='system', ... )
+# 看某个镜像尾部的 footer 信息
+avbtool info_image --image boot.img | head -30</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>字段 / 描述符</th><th>说明</th></tr></thead><tbody>
+<tr><td>Hash descriptor</td><td>单个分区的整段哈希、大小、盐值</td></tr>
+<tr><td>Hashtree descriptor</td><td>dm-verity 哈希树的参数（块大小、盐、根哈希）</td></tr>
+<tr><td>Chain partition descriptor</td><td>指向另一个 vbmeta 分区，例如 <code>vbmeta_system</code></td></tr>
+<tr><td>Algorithm / Public key</td><td>签名算法与签发者</td></tr>
+<tr><td>Flags</td><td>例如关闭校验的 <code>disable-verity</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>“改了 boot 之后 vbmeta 要不要重签”不用猜：用 <code>avbtool info_image --image vbmeta.img</code> 看里面有没有 <code>partition_name='boot'</code> 的 Hash descriptor。有，就必须把新 boot 的哈希更新进 vbmeta 并重新签名。</div></aside>
+
+<h2 id="sec-6">R05.6 两种签名方式：hash footer 与 hashtree footer</h2>
+<p>不同大小的分区用不同的保护方式：<code>boot</code> 这类小分区整段算哈希（hash footer）；<code>system</code> 这类大分区用一棵哈希树支持运行时按块校验（hashtree footer）。</p>
+<div class="code">
+<div class="code-title">给两类分区加 footer，再汇总签 vbmeta</div>
+<pre><code># 小分区：整段哈希
+avbtool add_hash_footer --image boot.img --partition_size 67108864 \
+  --partition_name boot --key testkey.pem --algorithm SHA256_RSA4096
+# 大分区：dm-verity 哈希树
+avbtool add_hashtree_footer --image system.img --partition_size 2147483648 \
+  --partition_name system --key testkey.pem --algorithm SHA256_RSA4096
+# 汇总生成 vbmeta
+avbtool make_vbmeta_image --output vbmeta.img --key testkey.pem \
+  --algorithm SHA256_RSA4096 \
+  --include_descriptors_from_image boot.img \
+  --include_descriptors_from_image system.img</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>类型</th><th>常用在</th><th>校验时机</th></tr></thead><tbody>
+<tr><td><code>add_hash_footer</code></td><td>boot、vendor_boot、dtbo 等小分区</td><td>启动时整段算一次哈希</td></tr>
+<tr><td><code>add_hashtree_footer</code></td><td>system、vendor 等大分区</td><td>启动时验根哈希，运行时按块校验</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>footer 会占用分区尾部空间：<code>--partition_size</code> 必须 ≤ 分区实际大小，镜像加 footer 后也不能超过它。报 “image size exceeds partition size” 时，先看是不是 <code>partition_size</code> 填大了，或者镜像本身已经接近分区上限。</div></aside>
+
+<h2 id="sec-7">R05.7 解锁与设备状态：green / yellow / orange 分别意味着什么</h2>
+<p>设备到底认不认你的系统，先看它的 verified boot 状态。不同状态决定了你能刷什么、能关什么校验。</p>
+<div class="code">
+<div class="code-title">查状态与解锁流程（会清数据）</div>
+<pre><code>adb reboot bootloader
+fastboot getvar unlocked
+fastboot flashing unlock        # 注意：解锁通常会清空 userdata
+fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img
+fastboot flash boot boot.img
+fastboot reboot
+adb shell "getprop ro.boot.verifiedbootstate"   # green / yellow / orange</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>状态</th><th>什么条件</th><th>能跑什么系统</th></tr></thead><tbody>
+<tr><td><code>green</code></td><td>未解锁，官方密钥签名</td><td>官方签名镜像</td></tr>
+<tr><td><code>yellow</code></td><td>已解锁，装入了用户自定义公钥签名的系统</td><td>自签但验证通过的系统</td></tr>
+<tr><td><code>orange</code></td><td>已解锁，校验被关闭</td><td>调试用系统，任何镜像都能跑</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>解锁后有些设备会限制支付、银行类 App 或触发完整性检测——这是设备状态带来的副作用，和 ROM 本身无关。调试阶段常用 <code>orange</code> 状态；要发布给别人用，就得把 vbmeta 用自己密钥签好，并告诉对方需要解锁到 <code>yellow</code> 或 <code>orange</code>。</div></aside>
+
 <h2 id="deep-1">深入：AVB 是一串“哈希的哈希”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>系统分区很大，不可能每读一次就整体校验一次。AVB 的做法是：把分区按块做哈希，再把哈希再哈希，最后形成一棵<b>哈希树</b>，树根写进 <code>vbmeta</code> 并签名。</p>
@@ -278,7 +347,7 @@ fastboot flash boot boot.img</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">踩坑</span><div><code>fastboot --disable-verity</code> 只是改了 vbmeta 里的标志位，不代表签名问题解决了；签名不匹配时，仍然需要正确的 vbmeta 或解锁状态。</div></aside>
 
-<h2 id="sec-5">R05.5 本章自测</h2>
+<h2 id="sec-8">R05.8 本章自测</h2>
 <ul>
 <li>AVB 和 dm-verity 分别在哪两个阶段校验？</li>
 <li>重新签名 vbmeta 之后，设备为什么还是拒绝启动？</li>

@@ -268,6 +268,66 @@ magiskboot repack boot.img new_boot.img</code></pre>
 </ul>
 <aside class="note"><span class="note-tag">要点</span><div>内核与 ROM 的版本必须成对：<strong>内核版本、符号列表、vendor 模块、设备树</strong>四者对齐，缺一个都开不了机。</div></aside>
 
+<h2 id="sec-5">R04.5 模块符号与 KMI：怎么确认内核和 vendor 模块对得上</h2>
+<p>GKI 时代，内核和 vendor 模块是分开编译、分开发布的，靠一份<b>导出的符号列表</b>对接。凡是模块里用到的函数，内核必须导出；符号对不上，模块就加载不了。</p>
+<div class="code">
+<div class="code-title">查符号与模块信息</div>
+<pre><code># 1) 看模块自己的版本信息与依赖
+modinfo vendor/lib/modules/foo.ko | grep -E "vermagic|depends"
+# 2) 看内核导出里有没有某个符号
+adb shell "grep -E ' commit_creds$| vfs_open$' /proc/kallsyms"
+# 3) GKI 符号列表在源码里的位置（名称随版本略有变化）
+ls kernel/common/android/abi_gki_aarch64*</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>检查项</th><th>在哪看</th><th>对不上时的现象</th></tr></thead><tbody>
+<tr><td><code>vermagic</code></td><td><code>modinfo</code></td><td><code>version magic ... should be ...</code></td></tr>
+<tr><td>导出符号（ksym）</td><td><code>/proc/kallsyms</code>、<code>Module.symvers</code></td><td><code>Unknown symbol in module</code></td></tr>
+<tr><td>ABI 定义</td><td><code>abi_gki_aarch64.xml</code></td><td>内核与模块 ABI 校验失败</td></tr>
+<tr><td>模块加载清单</td><td><code>vendor/lib/modules/modules.load</code></td><td>某个模块开机时根本没被加载</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>自己编内核时，<code>defconfig</code> 里关掉的选项可能让某些导出符号消失。判断“是不是符号问题”最快的方法：在 dmesg 里搜 <code>Unknown symbol</code>，后面会列出缺的符号名，再回源码里查它是被哪个 <code>EXPORT_SYMBOL</code> 导出的、依赖哪个配置项。</div></aside>
+
+<h2 id="sec-6">R04.6 内核和 ramdisk 分家了：boot / vendor_boot / init_boot / dtbo</h2>
+<p>新架构下 boot.img 不再是一个大包：通用内核在 <code>boot</code>，厂商 ramdisk 和 dtb 在 <code>vendor_boot</code>，Android 13 之后通用 ramdisk 又单独放进了 <code>init_boot</code>，设备树叠加层放在 <code>dtbo</code>。刷之前先搞清楚自己设备有哪些分区。</p>
+<div class="tbl"><table>
+<thead><tr><th>分区</th><th>装什么</th><th>什么时候要动它</th></tr></thead><tbody>
+<tr><td><code>boot</code></td><td>内核（部分设备还带通用 ramdisk）</td><td>换内核</td></tr>
+<tr><td><code>vendor_boot</code></td><td>vendor ramdisk + dtb</td><td>改 dtb、fstab、vendor 侧 init 脚本</td></tr>
+<tr><td><code>init_boot</code></td><td>通用 ramdisk（Android 13+）</td><td>改 init、改挂载逻辑</td></tr>
+<tr><td><code>dtbo</code></td><td>设备树叠加层</td><td>改硬件描述、外设节点</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">先看设备有什么，再决定刷哪个</div>
+<pre><code>fastboot getvar all 2&gt;&amp;1 | grep -E "partition-size|slot"
+unpack_bootimg --boot_img boot.img --out boot_out
+ls boot_out/         # kernel ramdisk dtb bootconfig ...
+# 刷入（按设备实际存在的分区来）
+fastboot flash boot boot.img
+fastboot flash vendor_boot vendor_boot.img
+fastboot reboot</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">踩坑</span><div>改了 dtb 却只刷了 <code>boot</code>，设备当然不会用你的新设备树——它可能在 <code>vendor_boot</code> 或 <code>dtbo</code> 里。反过来也一样：刷了不属于自己机型的分区镜像，轻则不开机，重则变砖。刷之前 <code>fastboot getvar all</code> 把分区清单看一遍。</div></aside>
+
+<h2 id="sec-7">R04.7 内核排错现场：dmesg 关键字对照表</h2>
+<div class="tbl"><table>
+<thead><tr><th>dmesg / 串口关键字</th><th>含义</th><th>处理方向</th></tr></thead><tbody>
+<tr><td><code>Unknown symbol</code></td><td>模块引用了内核没导出的符号</td><td>换对应 GKI 版本、检查 defconfig、核对符号列表</td></tr>
+<tr><td><code>version magic ... should be</code></td><td>模块与运行内核版本不一致</td><td>用同一份内核源码重新编译模块</td></tr>
+<tr><td><code>No matching DTB</code> / <code>Failed to locate DT</code></td><td>设备树不匹配</td><td>换 dtb、检查 vendor_boot / dtbo 是否刷对</td></tr>
+<tr><td><code>avb_slot_verify</code> / <code>vbmeta</code></td><td>AVB 校验失败</td><td>重签 vbmeta 或按解锁流程处理</td></tr>
+<tr><td><code>Kernel panic - not syncing</code></td><td>内核崩溃</td><td>看栈回溯与最后一条打印，比对配置</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">在能进 adb 的情况下快速定位</div>
+<pre><code>adb shell "dmesg | grep -iE 'unknown symbol|version magic|avb|dtb|panic'"
+# 进不了系统：优先用 pstore（/sys/fs/pstore）或串口看上次启动日志</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">踩坑</span><div>改内核之前，把能正常开机的 <code>boot.img</code>（以及 <code>vendor_boot.img</code>）都备份一份。内核一崩就是黑屏或重启循环，没有“进程内退回上一版”这种机制——手上有原厂能启动的镜像，才有底气折腾。</div></aside>
+
 <h2 id="deep-1">深入：GKI 与 KMI——内核和厂商代码的“接口合同”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>Google 把内核分成两半：<b>GKI</b>（通用内核镜像，Google 维护）和<b>厂商模块</b>（驱动等，厂商维护）。两者之间靠一份<b>符号与结构体布局的合同</b>——KMI（Kernel Module Interface）来对接。</p>
@@ -283,7 +343,7 @@ magiskboot repack boot.img new_boot.img</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>改内核前先备份能启动的 <code>boot.img</code>；内核一崩就是黑屏/重启循环，没有“退回上一版进程”的说法。</div></aside>
 
-<h2 id="sec-5">R04.5 本章自测</h2>
+<h2 id="sec-8">R04.8 本章自测</h2>
 <ul>
 <li>GKI 和传统内核构建的区别是什么？</li>
 <li>vendor 模块加载失败时，<code>dmesg</code> 里会看到什么？</li>

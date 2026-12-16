@@ -251,6 +251,78 @@ sudo rmmod hello</code></pre>
 </ul>
 <aside class="note"><span class="note-tag">要点</span><div>写模块是理解内核最快的方式；读厂商模块是理解“设备到底在做什么”最快的方式。两者用的是同一套规则。</div></aside>
 
+<h2 id="sec-5">KR10.5 模块参数与符号导出：让模块“可配置、可被调用”</h2>
+<p>模块不是只能写死行为：用 <code>module_param</code> 可以把参数暴露到 <code>/sys/module/&lt;name&gt;/parameters/</code>，用 <code>EXPORT_SYMBOL</code> 可以把函数导出给别的模块用。</p>
+<div class="code">
+<div class="code-title">参数与导出符号</div>
+<pre><code>static int target_pid = 0;
+module_param(target_pid, int, 0444);
+MODULE_PARM_DESC(target_pid, "pid to inspect");
+
+static int __init foo_init(void)
+{
+    pr_info("foo: target_pid=%d\n", target_pid);
+    return 0;
+}
+
+int foo_do(int x) { return x + 1; }
+EXPORT_SYMBOL_GPL(foo_do);      // 只给 GPL 模块用
+
+MODULE_LICENSE("GPL");
+MODULE_VERSION("1.0");</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>宏</th><th>作用</th></tr></thead><tbody>
+<tr><td><code>module_param(name, type, perm)</code></td><td>把变量暴露为模块参数，<code>perm</code> 控制 sysfs 读写权限</td></tr>
+<tr><td><code>MODULE_PARM_DESC</code></td><td>参数说明，<code>modinfo</code> 里能看到</td></tr>
+<tr><td><code>EXPORT_SYMBOL</code> / <code>EXPORT_SYMBOL_GPL</code></td><td>导出符号供其他模块解析（GPL 版只对 GPL 模块开放）</td></tr>
+<tr><td><code>MODULE_LICENSE</code></td><td>许可证；不是 GPL 的模块用不了 GPL-only 符号</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>GKI 上，自己的模块只能使用内核<b>已经导出</b>的符号；新加的 <code>EXPORT_SYMBOL</code> 如果不在 KMI 符号列表里，ABI 校验会报错。想给模块加接口，要在符号列表允许的范围内做。</div></aside>
+
+<h2 id="sec-6">KR10.6 模块签名：从 sign-file 到加载失败的四类报错</h2>
+<p>内核开了模块签名校验后，只有用信任密钥签过的模块才能加载。签名不对时，<code>insmod</code> 会失败并在 dmesg 里留下具体原因。</p>
+<div class="code">
+<div class="code-title">签名与检查</div>
+<pre><code># 用内核构建里的签名工具给模块签名
+scripts/sign-file sha256 certs/signing_key.pem certs/signing_key.x509 hello.ko
+# 看模块有没有签名信息
+modinfo hello.ko | grep -iE "sig|signer"
+# 加载失败时先看 dmesg
+dmesg | tail -5</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>报错关键字</th><th>原因</th><th>处理</th></tr></thead><tbody>
+<tr><td><code>Invalid module format</code></td><td>vermagic 与内核不匹配</td><td>用同版本内核源码重新编译</td></tr>
+<tr><td><code>Key was rejected by service</code> / <code>PKCS#7 signature not signed with a trusted key</code></td><td>签名密钥不被信任</td><td>用正确密钥重签，或换允许未签名模块的调试内核</td></tr>
+<tr><td><code>Operation not permitted</code></td><td>SELinux 拒绝加载</td><td>看 dmesg 里的 avc denied，确认域权限</td></tr>
+<tr><td><code>Unknown symbol</code></td><td>符号内核没导出</td><td>查 <code>/proc/kallsyms</code> 与 <code>Module.symvers</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div><code>insmod</code> 背后用的是 <code>finit_module</code> 系统调用。某些设备上 SELinux 会直接拦在系统调用入口，表现为“Operation not permitted”，但 dmesg 里不一定有签名提示——先分清是签名、版本、符号还是 SELinux 哪一类，别一上来就以为是签名问题。</div></aside>
+
+<h2 id="sec-7">KR10.7 逆向厂商 .ko 的实战路线：从导入符号猜它在干什么</h2>
+<p>拿到一个陌生的 <code>vendor.ko</code>，不用一上来就逐行读汇编：先看它<b>导入了哪些内核符号</b>、<b>注册了什么东西</b>，功能的轮廓就出来了。</p>
+<div class="code">
+<div class="code-title">先看三样</div>
+<pre><code>readelf -hW vendor.ko | grep -E "Machine|Type"
+readelf -sW vendor.ko | grep -E "UND|FUNC" | head -40
+modinfo vendor.ko
+strings -a vendor.ko | grep -iE "ioctl|proc|debug|magic|cmd"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>导入符号 / 字符串</th><th>说明它在干什么</th></tr></thead><tbody>
+<tr><td><code>register_chrdev</code> / file_operations 结构</td><td>注册字符设备，用户态通过 ioctl / read / write 进入</td></tr>
+<tr><td><code>misc_register</code></td><td>注册杂项设备（<code>/dev/xxx</code>）</td></tr>
+<tr><td><code>proc_create</code> / <code>proc_create_data</code></td><td>创建 /proc 节点，常见于调试或隐藏接口</td></tr>
+<tr><td><code>register_kprobe</code></td><td>挂钩内核函数</td></tr>
+<tr><td><code>kallsyms_lookup_name</code></td><td>动态查找内核符号（hook 或 rootkit 常见）</td></tr>
+<tr><td><code>filp_open</code> / <code>kernel_read</code></td><td>在内核里直接读写文件</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>看导入符号能猜出大概 80% 的功能，剩下 20% 再从 <code>init_module</code> 往下看它注册了什么、往哪个结构里写了什么。别忘了对照 <code>file_operations</code> 里的函数指针，逐个看 ioctl 的 <code>cmd</code> 分支。</div></aside>
+
 <h2 id="deep-1">深入：内核模块是一段“插进内核里的代码”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>普通程序是独立运行的进程；内核模块没有自己的地址空间，它加载后<b>直接成为内核的一部分</b>，能调用内核函数、读写内核数据。所以它的编译产物要和内核“严丝合缝”：版本号、符号、编译选项都得对得上。</p>
@@ -266,7 +338,7 @@ sudo rmmod hello</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>内核模块里的任何崩溃都是整机崩溃，没有“进程级容错”。改动前先想好怎么恢复（重启、备用启动槽、可回滚的镜像）。</div></aside>
 
-<h2 id="sec-5">KR10.5 本章自测</h2>
+<h2 id="sec-8">KR10.8 本章自测</h2>
 <ul>
 <li><code>module_init</code> 和 <code>module_exit</code> 分别什么时候被调用？</li>
 <li>模块加载失败时，怎么知道是签名问题还是符号问题？</li>

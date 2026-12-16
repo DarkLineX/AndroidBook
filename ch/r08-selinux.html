@@ -222,6 +222,71 @@ adb shell ps -Z | grep my_daemon</code></pre>
 
 <aside class="note"><span class="note-tag">要点</span><div>看到 <code>avc: denied</code>，先判断是<strong>“缺规则”还是“标签错了”</strong>：给错标签的文件写规则，越写越乱。</div></aside>
 
+<h2 id="sec-5">R08.5 域转换：服务怎么跑进自己的域</h2>
+<p>光有文件标签还不够。新服务启动时要“换身份”——从 init 的域切换到它自己的域，这一步叫<b>域转换</b>（domain transition）。没配转换时，服务进程会继承 init 的域，行为完全不是你想要的样子。</p>
+<div class="code">
+<div class="code-title">一个最小服务的策略三件套</div>
+<pre><code># my_daemon.te：声明域、可执行文件类型，并声明从 init 转换过来
+type my_daemon, domain;
+type my_daemon_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(my_daemon)
+
+# file_contexts：给可执行文件打上 exec 类型（名字必须对上）
+/(vendor|system/vendor)/bin/my_daemon u:object_r:my_daemon_exec:s0
+
+# init.rc：常规 service 定义即可，seclabel 可由宏自动推导
+service my_daemon /vendor/bin/my_daemon
+    class main
+    user system
+    group system</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>要素</th><th>写在哪</th><th>作用</th></tr></thead><tbody>
+<tr><td>域类型 <code>my_daemon</code></td><td><code>my_daemon.te</code></td><td>进程的身份标签</td></tr>
+<tr><td><code>my_daemon_exec</code></td><td><code>file_contexts</code></td><td>标记“这个可执行文件可以触发转换”</td></tr>
+<tr><td><code>init_daemon_domain(my_daemon)</code></td><td><code>my_daemon.te</code></td><td>展开成转换规则与允许 init 拉起它的规则</td></tr>
+<tr><td>服务里的 <code>seclabel</code></td><td><code>init.rc</code></td><td>手工指定域（一般由宏推导，不用手写）</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>服务起不来、<code>ps -Z</code> 里看到的域却是 <code>u:r:init:s0</code>，说明域转换没配成功——可执行文件的标签不是 <code>xxx_exec</code>，或者没写 <code>init_daemon_domain</code>。这时的 <code>avc denied</code> 里 <code>scontext</code> 会是 init，别照着它去给 init 加权限。</div></aside>
+
+<h2 id="sec-6">R08.6 给新服务补规则：从拒绝日志到最小 allow</h2>
+<p>补规则的顺序是固定的：<b>复现 → 抓日志 → 生成草稿 → 收紧权限 → 编过 neverallow → 验证</b>。跳过“收紧”这一步，最后会得到一个能跑但谁都能进的门。</p>
+<div class="code">
+<div class="code-title">从 avc 日志到一条最小规则</div>
+<pre><code># 1) 复现问题后抓日志
+adb shell "dmesg | grep avc: denied"
+# 2) 生成草稿（仅作参考）
+adb shell "dmesg | grep avc" | audit2allow
+#    allow my_daemon my_data_file:file { getattr open read };
+# 3) 用权限宏收紧，写进 my_daemon.te
+allow my_daemon my_data_file:file r_file_perms;
+# 4) 重编 sepolicy（或整包），刷入再验证</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>需求</th><th>推荐写法</th><th>说明</th></tr></thead><tbody>
+<tr><td>只读文件</td><td><code>r_file_perms</code></td><td>只包含读、打开、查属性等</td></tr>
+<tr><td>读写文件</td><td><code>rw_file_perms</code></td><td>再加写与截断</td></tr>
+<tr><td>创建并读写自己的文件</td><td><code>create_file_perms</code></td><td>还包含创建、删除、改名等</td></tr>
+<tr><td>目录遍历</td><td><code>r_dir_perms</code></td><td>单独给 <code>dir</code> 类</td></tr>
+<tr><td>套接字通信</td><td><code>unix_socket_connect(...)</code> 等宏</td><td>别手写原始权限集合</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>不要写 <code>allow my_daemon domain:file *;</code> 这种通配，也不要往 <code>unconfined</code> 靠。<code>neverallow</code> 规则会在编译期拦住越界授权——被它拦下是好事，说明你的规则开得太宽了。</div></aside>
+
+<h2 id="sec-7">R08.7 排查清单：标签、域、规则、挂载</h2>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>先查什么</th><th>命令</th></tr></thead><tbody>
+<tr><td>服务反复重启</td><td>进程实际在哪个域、有没有 avc</td><td><code>ps -Z | grep my_daemon</code>、<code>dmesg | grep avc</code></td></tr>
+<tr><td>报 Permission denied 但没有 avc</td><td>是不是普通 DAC 权限或挂载问题</td><td><code>ls -lZ</code>、<code>mount | grep vendor</code></td></tr>
+<tr><td>文件放进去了却找不到</td><td>是不是放错分区、没进镜像</td><td><code>adb shell ls -Z /vendor/etc/</code></td></tr>
+<tr><td>Permissive 下正常，Enforcing 下失败</td><td>就是缺规则</td><td>看 permissive 期间的 avc 日志</td></tr>
+<tr><td>改了策略却不生效</td><td>目录没被 <code>BOARD_SEPOLICY_DIRS</code> 引入，或改的是另一份</td><td>全局 grep 该 <code>.te</code> 文件名</td></tr>
+</tbody></table></div>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>SELinux 像写字楼的<b>门禁卡系统</b>：uid 是你的“员工级别”，而 SELinux 是“你这张卡能进哪些房间、能开哪个柜子”。就算你是总经理（root），没在系统里登记“可以进机房”，闸机照样不放行。遇到刷卡失败，先看闸机记录（avc 日志）里<b>哪张卡、刷哪扇门、要做什么动作</b>，再去补登记或换卡。</p>
+</div></aside>
+
 <h2 id="deep-1">深入：SELinux 管的是“谁对什么做什么”，不是“你是几号用户”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>传统权限看 uid：root 什么都能干。SELinux 换了个思路：给<b>进程</b>贴标签（domain），给<b>文件</b>贴标签（type），然后规定“哪个 domain 对哪个 type 能做哪种操作”。规则没写，就默认拒绝。</p>
@@ -247,7 +312,7 @@ adb shell dmesg | audit2allow
 </tbody></table></div>
 <aside class="note"><span class="note-tag">踩坑</span><div><code>setenforce 0</code> 只是临时关闭，重启即恢复；而且 Android 上不少设备不允许直接从 shell 改这个值。</div></aside>
 
-<h2 id="sec-5">R08.5 本章自测</h2>
+<h2 id="sec-8">R08.8 本章自测</h2>
 <ul>
 <li>域和类型分别描述什么？</li>
 <li>一条 <code>avc: denied</code> 里 <code>scontext</code> 和 <code>tcontext</code> 各是什么？</li>

@@ -301,7 +301,76 @@ ret</code></pre>
 <p>把「基址 + 偏移」想成「哪栋楼 + 第几层」。偏移是写死的数字，说明楼层固定——那就是结构体字段；偏移是别人算出来的，说明每层都要走一遍——那就是数组。</p>
 </div></aside>
 
-<h2 id="sec-4">AR02.4 本章自测</h2>
+<h2 id="sec-4">AR02.4 符号扩展与位宽：ldrb / ldrsh / ldrsw 什么时候用</h2>
+<p>同一个地址，用 <code>ldrb</code> 读出来是 0–255，用 <code>ldrsb</code> 读出来是 -128–127。指令选错（或者你读错了指令），算出来的值就完全不是 C 代码里的那个数。</p>
+<div class="code">
+<div class="code-title">同地址不同读法</div>
+<pre><code>ldrb  w0, [x1]        ; unsigned char → 零扩展到 32 位
+ldrsb w0, [x1]        ; signed char   → 符号扩展到 32 位
+ldrsh w0, [x1]        ; int16_t       → 符号扩展到 32 位
+ldrsw x0, [x1]        ; int32_t       → 符号扩展到 64 位
+ldr   x0, [x1]        ; 指针 / int64_t</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>指令</th><th>读多少</th><th>扩展方式</th><th>对应 C 类型</th></tr></thead><tbody>
+<tr><td><code>ldrb</code> / <code>ldrh</code> / <code>ldr wN</code></td><td>1 / 2 / 4 字节</td><td>零扩展</td><td><code>uint8_t</code> / <code>uint16_t</code> / <code>uint32_t</code></td></tr>
+<tr><td><code>ldrsb</code> / <code>ldrsh</code> / <code>ldrsw</code></td><td>1 / 2 / 4 字节</td><td>符号扩展</td><td><code>int8_t</code> / <code>int16_t</code> / <code>int32_t</code></td></tr>
+<tr><td><code>ldr xN</code></td><td>8 字节</td><td>—</td><td>指针 / <code>int64_t</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>看到 <code>ldrsw</code> 把 32 位读成 64 位，说明这个值在 C 里是有符号的 <code>int</code>，后面多半要参与地址计算或长度比较。如果长度校验用的也是有符号比较，就要警惕负数绕过的可能。</div></aside>
+
+<h2 id="sec-5">AR02.5 成对访存与原子操作：ldp / stp、ldxr / stxr、cas</h2>
+<p>反汇编里常见一次读写两个寄存器的 <code>ldp/stp</code>，也常见“读出—改—写回”的原子序列。前者让代码更紧凑，后者是锁和引用计数的实现方式。</p>
+<div class="code">
+<div class="code-title">成对访存与三类原子序列</div>
+<pre><code>; 拷贝 16 字节
+ldp  x0, x1, [x2]
+stp  x0, x1, [x3]
+
+; LL/SC：独占读-写，失败要重试
+ldxr x0, [x1]
+add  x0, x0, #1
+stxr w2, x0, [x1]     ; w2 != 0 表示期间被别人改过，重试
+
+; ARMv8.1 LSE：一条指令完成的原子操作
+ldadd x0, x1, [x2]    ; *x2 += x1，旧值返回到 x0
+cas   w0, w1, [x2]    ; compare-and-swap</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>指令</th><th>作用</th><th>典型场景</th></tr></thead><tbody>
+<tr><td><code>ldp</code> / <code>stp</code></td><td>一次读写两个寄存器</td><td>函数首尾、结构体拷贝</td></tr>
+<tr><td><code>ldxr</code> / <code>stxr</code></td><td>独占读 / 独占写（LL/SC）</td><td>自旋锁、引用计数</td></tr>
+<tr><td><code>ldadd</code> / <code>ldclr</code> / <code>swp</code></td><td>原子读改写（LSE）</td><td>计数器、标志位</td></tr>
+<tr><td><code>cas</code> / <code>casal</code></td><td>比较并交换</td><td>无锁结构、refcount</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>看到 <code>stxr</code> 后面跟着一条 <code>cbnz</code> 跳回去重试，就是一个完整的“CAS 循环”。这是并发代码的典型形状——分析竞态漏洞时，这类循环里的窗口期就是重点关注对象。</div></aside>
+
+<h2 id="sec-6">AR02.6 偏移、对齐与位宽：读出来的数不对，先查这三样</h2>
+<p>反汇编读出来的值跟预期对不上，多半不是指令读错，而是<b>字段偏移算错</b>、<b>位宽不对</b>或<b>结构体填充</b>没算进去。结构体为了对齐会插入空洞，字段在源码里的顺序不等于它在内存里的偏移。</p>
+<div class="code">
+<div class="code-title">结构体填充导致的“偏移 4 而不是 1”</div>
+<pre><code>struct s {
+    char  flag;    // 偏移 0
+    // 3 字节填充：让 int 对齐到 4
+    int   value;   // 偏移 4
+};
+
+ldrb  w0, [x1]       ; flag
+ldr   w1, [x1, #4]   ; value（不是 #1）</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>坑</th><th>现象</th><th>怎么查</th></tr></thead><tbody>
+<tr><td>字段偏移算错</td><td>读到的值不对或像指针</td><td>用 BTF / DWARF 看真实偏移（<code>pahole -C</code>）</td></tr>
+<tr><td>位宽不对</td><td>只读到一半，或带进垃圾高位</td><td>看 <code>ldrb</code> / <code>ldr w</code> / <code>ldr x</code></td></tr>
+<tr><td>字节序</td><td>魔数、协议字段的值对不上</td><td>注意 ARM64 通常小端；必要时用 <code>rev</code> 系列</td></tr>
+<tr><td>对齐</td><td>独占/原子指令直接崩</td><td>检查地址是不是 4/8 的倍数</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>别背偏移。同一个结构体在不同内核版本、不同配置下字段顺序都可能变；写脚本前一定先用 BTF 或带调试信息的 vmlinux 核对当前版本的偏移。</div></aside>
+
+<h2 id="sec-7">AR02.7 本章自测</h2>
 <ul>
 <li><code>ldr</code> 和 <code>ldrb</code> 读同一个地址，结果差在哪？</li>
 <li>后变址和前变址的先后顺序分别是什么？</li>

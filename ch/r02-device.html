@@ -281,6 +281,82 @@ PRODUCT_COPY_FILES += \
 </ul>
 <aside class="note"><span class="note-tag">要点</span><div>移植的第一步目标是<strong>“能编过、能开机”</strong>，不是“功能全好”。先让系统跑起来，再逐个修功能。</div></aside>
 
+<h2 id="sec-5">R02.5 产品定义怎么被 lunch 选中：AndroidProducts.mk 到 product.mk</h2>
+<p>构建系统找到一台设备靠一条固定的路：<code>AndroidProducts.mk</code> 列出产品 makefile，产品 makefile 用 <code>inherit-product</code> 把 device.mk 和 vendor.mk 串起来，最后 <code>lunch</code> 用“产品名-变体”把你选中。</p>
+<div class="code">
+<div class="code-title">三份文件的写法</div>
+<pre><code># AndroidProducts.mk
+PRODUCT_MAKEFILES := $(LOCAL_DIR)/codename.mk
+
+# codename.mk（产品定义）
+$(call inherit-product, device/&lt;vendor&gt;/&lt;codename&gt;/device.mk)
+$(call inherit-product, vendor/&lt;vendor&gt;/&lt;codename&gt;/codename-vendor.mk)
+PRODUCT_NAME := aosp_codename
+PRODUCT_DEVICE := codename
+PRODUCT_BRAND := &lt;vendor&gt;
+PRODUCT_MODEL := Codename
+
+# 之后 lunch 时用的名字
+# lunch aosp_codename-userdebug</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>变量</th><th>作用</th><th>示例</th></tr></thead><tbody>
+<tr><td><code>PRODUCT_NAME</code></td><td>lunch 菜单里的产品名（变体由后缀指定）</td><td><code>aosp_codename</code></td></tr>
+<tr><td><code>PRODUCT_DEVICE</code></td><td>机型代号，决定输出目录 <code>out/target/product/&lt;device&gt;</code></td><td><code>codename</code></td></tr>
+<tr><td><code>PRODUCT_BRAND</code> / <code>MODEL</code> / <code>MANUFACTURER</code></td><td>写进系统属性的 ro.product.*</td><td>品牌 / 型号名</td></tr>
+<tr><td><code>PRODUCT_PACKAGES</code></td><td>装进镜像的模块列表</td><td>APK、服务、库</td></tr>
+<tr><td><code>PRODUCT_COPY_FILES</code></td><td>直接拷贝到镜像的文件</td><td>配置文件、权限文件</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div><code>lunch aosp_codename-userdebug</code> 里的 <code>userdebug</code> 是构建变体，不是 PRODUCT_NAME 的一部分。同一个产品名可以配 <code>user</code> / <code>userdebug</code> / <code>eng</code> 三种变体，选哪种取决于你要调试还是发布。</div></aside>
+
+<h2 id="sec-6">R02.6 分区表与 fstab：大小、槽位、挂载</h2>
+<p>分区相关的配置有两处：<code>BoardConfig.mk</code> 决定“镜像打多大、动态分区怎么分”，<code>fstab</code> 决定“开机时这些分区怎么挂”。两边写的分区名必须完全一致。</p>
+<div class="code">
+<div class="code-title">BoardConfig.mk 里的动态分区配置（示意）</div>
+<pre><code>BOARD_SUPER_PARTITION_SIZE := 9126805504
+BOARD_SUPER_PARTITION_GROUPS := main
+BOARD_MAIN_SIZE := 9122611200
+BOARD_MAIN_PARTITION_LIST := system system_ext product vendor odm
+BOARD_USES_METADATA_PARTITION := true</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="code">
+<div class="code-title">fstab 里的挂载项（示意）</div>
+<pre><code>system   /system   ext4  ro,barrier=1,discard   wait,slotselect,avb=vbmeta
+vendor   /vendor   ext4  ro,barrier=1,discard   wait,slotselect,avb
+product  /product  ext4  ro,barrier=1,discard   wait,slotselect,avb=vbmeta_system</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>配置</th><th>写在哪</th><th>作用</th></tr></thead><tbody>
+<tr><td>分区大小 <code>BOARD_&lt;group&gt;_SIZE</code></td><td>BoardConfig.mk</td><td>打包时检查镜像是否超限</td></tr>
+<tr><td>分区列表 <code>BOARD_&lt;group&gt;_PARTITION_LIST</code></td><td>BoardConfig.mk</td><td>哪些分区放进 super</td></tr>
+<tr><td><code>slotselect</code></td><td>fstab</td><td>A/B 设备自动加 <code>_a</code> / <code>_b</code> 后缀</td></tr>
+<tr><td><code>avb</code> / <code>avb=vbmeta_system</code></td><td>fstab</td><td>挂载时触发 AVB 校验，并指定用哪份 vbmeta</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>分区的 GPT 名、fstab 里的名、fastboot 命令里的名必须完全一致。写了 <code>slotselect</code> 就别在 fstab 里写死 <code>vendor_a</code>，否则非活动槽的挂载会出错。</div></aside>
+
+<h2 id="sec-7">R02.7 一次完整构建：从 lunch 到 out/ 里都有什么</h2>
+<div class="code">
+<div class="code-title">从选中设备到产物</div>
+<pre><code>source build/envsetup.sh
+lunch aosp_codename-userdebug
+m -j$(nproc) systemimage vendorimage bootimage vbmeta_image
+ls out/target/product/codename/
+# system.img vendor.img boot.img vbmeta.img super.img android-info.txt</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>产物</th><th>对应分区</th><th>内容从哪来</th></tr></thead><tbody>
+<tr><td><code>boot.img</code></td><td>boot</td><td>内核 + ramdisk</td></tr>
+<tr><td><code>vendor.img</code></td><td>vendor</td><td>vendor blobs + HAL</td></tr>
+<tr><td><code>system.img</code></td><td>system</td><td>AOSP + product 配置</td></tr>
+<tr><td><code>vbmeta.img</code></td><td>vbmeta</td><td>AVB 对分区哈希的签名</td></tr>
+<tr><td><code>super.img</code></td><td>super</td><td>动态分区打包结果</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>报 <code>partition size exceeded</code> 时，要么回头调大 BoardConfig 的分区大小，要么从 <code>PRODUCT_PACKAGES</code> 里精简几个不需要的模块。先看构建日志里是哪个分区超了，再决定动哪边。</div></aside>
+
 <h2 id="deep-1">深入：设备配置就是“告诉构建系统这台机器长什么样”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>同一套 AOSP 能跑在不同手机上，靠的是 <code>device/&lt;厂商&gt;/&lt;机型&gt;/</code> 这一目录：里面写着<b>用什么芯片、有哪些分区、装哪些包、内核怎么编</b>。可以把它想成一张“装机单”。</p>
@@ -296,7 +372,7 @@ PRODUCT_COPY_FILES += \
 </tbody></table></div>
 <aside class="note"><span class="note-tag">踩坑</span><div>分区名在 fstab、分区表和 fastboot 命令里必须完全一致；大小写或 <code>_a</code> 后缀写错，表现往往是“刷机成功但开机卡在 logo”。</div></aside>
 
-<h2 id="sec-5">R02.5 本章自测</h2>
+<h2 id="sec-8">R02.8 本章自测</h2>
 <ul>
 <li><code>BoardConfig.mk</code> 和 <code>device.mk</code> 分别管什么？</li>
 <li>vendor blobs 从哪来？缺一个 so 会怎样？</li>

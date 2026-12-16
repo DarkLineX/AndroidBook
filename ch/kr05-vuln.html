@@ -228,6 +228,72 @@
 
 <aside class="note"><span class="note-tag">要点</span><div>看补丁时先问三个问题：<strong>谁触发、触发条件是什么、修复前会越界到哪里</strong>。三个都答上来，才算真看懂了。</div></aside>
 
+<h2 id="sec-5">KR05.5 整数溢出与越界：长度字段的七种坑</h2>
+<p>越界漏洞里，一大半都出在“长度计算”上：先校验、后计算，中间溢出；或者校验用的和实际用到的不是同一个数。审代码时看到长度相关的乘法和加法，就得多停一下。</p>
+<div class="code">
+<div class="code-title">经典模式：校验通过，乘法却溢出了</div>
+<pre><code>// 检查了 count 的上限，却没检查 count * size 会不会回绕
+if (count &gt; MAX_COUNT)
+    return -EINVAL;
+buf = kmalloc(count * size, GFP_KERNEL);   // 32 位乘法溢出后变小
+copy_from_user(buf, user, count * size);   // 实际写了很多</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>坑</th><th>典型写法</th><th>看点</th></tr></thead><tbody>
+<tr><td>乘法溢出</td><td><code>kmalloc(count * size)</code></td><td>用 <code>check_mul_overflow</code> 或先做除法校验</td></tr>
+<tr><td>加法溢出</td><td><code>alloc(len + sizeof(hdr))</code></td><td>用 <code>check_add_overflow</code></td></tr>
+<tr><td>有符号比较</td><td><code>int len</code> 与 <code>sizeof(buf)</code> 比较</td><td>负数会被当成通过</td></tr>
+<tr><td>截断</td><td><code>u64</code> 转 <code>u32</code> 后再用</td><td>强制类型转换的位置</td></tr>
+<tr><td>先查后用</td><td>两次 <code>copy_from_user</code> 读同一个字段</td><td>中间用户内存被改（TOCTOU）</td></tr>
+<tr><td>边界差一</td><td><code>if (len &lt;= sizeof(buf))</code></td><td>正好多写一字节</td></tr>
+<tr><td>对齐溢出</td><td><code>round_up(len, 8)</code></td><td>接近上限时回绕成 0</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>看到 <code>kmalloc(x * y)</code> 前面没有溢出检查，基本就是嫌疑点。对照修复补丁，通常就是往里加了一个 <code>check_mul_overflow</code> 或者把乘法改成先除后判。</div></aside>
+
+<h2 id="sec-6">KR05.6 竞态与 TOCTOU：窗口怎么找、怎么放大</h2>
+<p>“双取”（double fetch）是竞态里最常见的形态：内核从用户内存读同一个字段两次，校验用第一次的值，使用第二次的值；两个线程在中间把内存改掉，校验就形同虚设。</p>
+<div class="code">
+<div class="code-title">双取模式</div>
+<pre><code>copy_from_user(&amp;req, arg, sizeof(req));
+if (req.size &gt; MAX)            // 第一次读：通过校验
+    return -EINVAL;
+// ……窗口：另一个线程把用户内存里的 req.size 改成更大的值……
+copy_from_user(kbuf, req.ptr, req.size);   // 第二次读：用的是被改后的值</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>放大手段</th><th>原理</th><th>注意</th></tr></thead><tbody>
+<tr><td><code>userfaultfd</code></td><td>缺页时让内核线程停在拷贝上</td><td>很多设备与 Android 已限制非特权使用</td></tr>
+<tr><td>FUSE</td><td>用户态文件系统让拷贝变慢</td><td>挂载 FUSE 通常需要 root</td></tr>
+<tr><td>多线程循环</td><td>反复切换内存内容，撞窗口</td><td>概率型，需要大量重试</td></tr>
+<tr><td>信号/定时</td><td>在窗口里反复修改</td><td>同样概率型，注意线程调度</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>竞态类问题一开调试或加打印就“消失”——时序被改变了。复现时要尽量保持原始时序，用轻量级的手段（比如只改用户侧线程的循环频率）去放大窗口，而不是往内核里加 <code>printk</code>。</div></aside>
+
+<h2 id="sec-7">KR05.7 从崩溃到可利用：给一个 bug 分级</h2>
+<p>不是每个 bug 都值得做利用。先问四个问题：<b>输入可不可控、能不能稳定复现、影响是什么、加固拦不拦</b>。答完再决定要不要继续。</p>
+<div class="tbl"><table>
+<thead><tr><th>观察到的现象</th><th>初步判断</th><th>下一步</th></tr></thead><tbody>
+<tr><td>空指针解引用</td><td>多半只能拒绝服务，除非能把 0 页映射出来</td><td>看指针是否真的不可控</td></tr>
+<tr><td>写地址可控</td><td>任意写候选</td><td>找落点（cred / 页表 / 全局变量）</td></tr>
+<tr><td>越界读到相邻对象</td><td>信息泄露候选</td><td>做堆布局测试，看能不能读到指针</td></tr>
+<tr><td>只有多线程才能复现</td><td>竞态</td><td>先写稳定复现脚本，再谈利用</td></tr>
+<tr><td>KASAN 报 <code>slab-out-of-bounds in kmalloc-cg-*</code></td><td>越界写，且对象走 cg 缓存</td><td>核对喷的对象是不是 cg 缓存</td></tr>
+<tr><td>只崩当前进程、系统不崩</td><td>影响面小</td><td>评估是不是只能 DoS</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">一个最小的复现记录模板</div>
+<pre><code># bug 名：
+# 触发步骤： 1) ... 2) ... 3) ...
+# 观察到的现象：KASAN / panic / 返回码
+# 复现率： N / 100
+# 版本与内核： uname -r / 配置
+# 用到的原始输入： 附件或脚本路径</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>别急着做利用。先把<b>稳定复现</b>和<b>最小化触发</b>做出来：能稳定复现，才有资格谈“可控”；能最小化触发，才看得清到底是哪一行出的问题。</div></aside>
+
 <h2 id="deep-1">深入：漏洞不是“猜”出来的，是“比”出来的</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>找内核漏洞最实在的办法是<b>拿修补后的代码和修补前的代码对着看</b>：安全补丁通常只改了几行——加一个边界检查、加一个引用计数、把一个 <code>kfree</code> 挪到后面。这几行“差异”就是漏洞的<b>坐标</b>。</p>
@@ -243,7 +309,7 @@
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>补丁差分时注意版本：同一个 CVE 在不同内核版本里修复形式可能不同，先确认目标设备的内核版本和厂商补丁状态。</div></aside>
 
-<h2 id="sec-5">KR05.5 本章自测</h2>
+<h2 id="sec-8">KR05.8 本章自测</h2>
 <ul>
 <li>UAF 和“悬空指针”是同一个东西吗？</li>
 <li>类型混淆为什么能绕过类型检查？</li>

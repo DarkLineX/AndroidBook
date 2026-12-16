@@ -307,6 +307,77 @@ fastboot reboot</code></pre>
 <figcaption><b>图 R07-1</b><span>定制 ROM 的四类改动：加文件、改默认值、加权限、改行为</span></figcaption>
 </figure>
 
+<h2 id="sec-5">R07.5 RRO overlay：不改 APK，改资源与默认配置</h2>
+<p>改默认开关、换字符串、改某个配置值，最省事的做法不是反编译 APK，而是用 <b>overlay</b> 在编译或运行时把资源盖上去。层次越浅，越好验证、好迁移。</p>
+<div class="code">
+<div class="code-title">两种 overlay 的写法</div>
+<pre><code># 方式一：编译期资源覆盖（PRODUCT_PACKAGE_OVERLAYS）
+# 在 device.mk 里：
+PRODUCT_PACKAGE_OVERLAYS += device/&lt;vendor&gt;/&lt;codename&gt;/overlay
+# 目录结构要和目标包对应：
+# overlay/frameworks/base/core/res/res/values/config.xml
+
+# 方式二：运行时 RRO 模块（Android.bp）
+runtime_resource_overlay {
+    name: "MyOverlay",
+    theme: "MyOverlay",
+    certificate: "platform",
+    product_specific: true,
+    source: ["res"],
+}
+# 再在 device.mk 里 PRODUCT_PACKAGES += MyOverlay</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>方式</th><th>生效时机</th><th>适合改什么</th></tr></thead><tbody>
+<tr><td><code>PRODUCT_PACKAGE_OVERLAYS</code></td><td>编译期合并进目标 APK</td><td>框架默认值、字符串、开关</td></tr>
+<tr><td><code>runtime_resource_overlay</code></td><td>运行时动态叠加</td><td>独立模块、可开关的定制</td></tr>
+<tr><td><code>PRODUCT_PROPERTY_OVERRIDES</code></td><td>属性默认值</td><td>默认 prop，如 <code>persist.xxx</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>加自定义属性时，别忘了 <code>property_contexts</code> 里的 SELinux 标签，否则服务读不到或读到的不是你以为的属性。改资源也只对“同名资源”有效——名字写错了不会报错，只是不生效，改完一定检查实际界面或 <code>dumpsys</code> 输出。</div></aside>
+
+<h2 id="sec-6">R07.6 去掉预装应用：先查依赖，再删包</h2>
+<p>删预装应用不是删一行那么简单：别的模块可能依赖它、默认角色可能指向它、权限白名单里可能还留着它。先查清楚是谁把它加进来的，再动手。</p>
+<div class="code">
+<div class="code-title">查来源与移除</div>
+<pre><code># 1) 看某个模块是被谁加进 PRODUCT_PACKAGES 的
+grep -rn "Music" device/ vendor/ build/ 2&gt;/dev/null | grep -i packages
+# 2) 在自己的 device.mk 里（inherit 之后）过滤掉
+PRODUCT_PACKAGES := $(filter-out Music,$(PRODUCT_PACKAGES))
+# 3) 编译后确认产物里没有它
+find out/target/product/&lt;codename&gt;/system -name "*Music*"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>风险</th><th>怎么查</th><th>症状</th></tr></thead><tbody>
+<tr><td>被别的模块 <code>required</code></td><td>全局 grep 模块名</td><td>编译报缺依赖</td></tr>
+<tr><td>默认角色 / 默认应用配置引用</td><td>看 <code>roles</code>、<code>default-permissions</code> 配置</td><td>开机报错或功能异常</td></tr>
+<tr><td>privapp 权限白名单还留着</td><td><code>etc/permissions/</code></td><td>一般无害，可一并清掉</td></tr>
+<tr><td>系统服务依赖</td><td>logcat</td><td><code>Failed to start</code> / <code>not found</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>删完先清一遍 logcat 再开机，搜 <code>Package</code> 与 <code>not found</code> 相关的错误。删得干净不干净，日志说了算。</div></aside>
+
+<h2 id="sec-7">R07.7 改完怎么验收：一页检查清单</h2>
+<div class="tbl"><table>
+<thead><tr><th>检查项</th><th>命令</th><th>期望结果</th></tr></thead><tbody>
+<tr><td>系统正常启动</td><td><code>adb shell getprop sys.boot_completed</code></td><td><code>1</code></td></tr>
+<tr><td>目标包已安装</td><td><code>adb shell pm list packages | grep xxx</code></td><td>能看到包名</td></tr>
+<tr><td>特权权限已授予</td><td><code>adb shell dumpsys package xxx | grep -i permission</code></td><td>无 denied</td></tr>
+<tr><td>新服务在跑</td><td><code>adb shell getprop | grep init.svc.my_daemon</code></td><td><code>running</code></td></tr>
+<tr><td>没有新的 SELinux 拒绝</td><td><code>adb shell "dmesg | grep avc"</code></td><td>无新增 avc denied</td></tr>
+<tr><td>属性生效</td><td><code>adb shell getprop persist.xxx</code></td><td>你的值</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">刷机前清日志、刷机后按项核对</div>
+<pre><code>adb logcat -c
+# 刷入并重启后
+adb shell getprop sys.boot_completed
+adb shell "dmesg | grep avc: denied | tail -20"
+adb logcat -d | grep -iE "FATAL|died|avc|not found" | tail -30</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>验收不用多，把上面这几项做成一条命令或一个脚本，每次刷完先跑它。出问题时第一时间就知道是“没起来、包没装、权限被拒、还是服务没跑”，能省掉大量翻日志的时间。</div></aside>
+
 <h2 id="deep-1">深入：定制 ROM 的改动应该“长在树上”，而不是手改产物</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>直接解包 <code>system.img</code>、塞进去一个 APK、再重新打包，是“改成品”；在源码里加一个模块、写一条产品配置、重新编译，是“改配方”。前者快但不可重复，后者慢但可复现。</p>
@@ -322,7 +393,7 @@ fastboot reboot</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>定制改动要能“一键复现”：把补丁和配置都留在源码树里，而不是只留一份改过的镜像。</div></aside>
 
-<h2 id="sec-5">R07.5 本章自测</h2>
+<h2 id="sec-8">R07.8 本章自测</h2>
 <ul>
 <li>为什么优先用 RRO overlay 而不是直接改 APK？</li>
 <li>替换系统 APK 时，签名不一致会怎样？</li>
