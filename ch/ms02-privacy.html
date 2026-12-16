@@ -223,51 +223,67 @@
 <div class="ch-head"><span class="ch-no">MS02</span><h1>隐私合规与 SDK 行为分析</h1><p class="ch-en">它到底采了什么、什么时候采、上报给了谁</p></div>
 <p class="lead">隐私合规检查的不是“有没有隐私政策”，而是 App 与内嵌 SDK 的真实行为：收集了哪些个人信息、是否最小必要、是否在用户同意前收集、是否与第三方共享、是否超范围索取权限。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>合规检查需要“证据链”：从代码里找到采集点，从动态行为里看它何时触发，从流量里看数据去了哪里。只靠隐私政策文本是发现不了偷偷采集的。</p>
+<p>隐私合规不是看 App 首页有没有弹一个「同意协议」的按钮，而是看它在后台实际做了什么：刚打开还没点同意，就偷偷读了设备号？申请了通讯录权限却只是为了做个计算器？把数据发给了哪家 SDK？</p>
+<p>分析方法像「记账 + 追踪」：先列清它调用了哪些敏感 API、拿到什么值，再顺着网络请求看数据发给了谁、什么时候发的。</p>
 </div></aside>
+
 <h2 id="sec-1">MS02.1 合规关注的核心问题</h2>
-<div class="tbl"><table>
-<thead><tr><th>维度</th><th>问题</th><th>证据</th></tr></thead><tbody>
-<tr><td>最小必要</td><td>索取的权限/采集的字段是否与功能相关</td><td>权限清单、API 调用、上报字段</td></tr>
-<tr><td>告知同意</td><td>是否在同意前就开始收集</td><td>首次启动时序、SDK 初始化时机</td></tr>
-<tr><td>第三方共享</td><td>SDK 收集了什么、是否共享给第三方</td><td>网络域名、SDK 特征、上报格式</td></tr>
-<tr><td>敏感个人信息</td><td>位置、通讯录、剪贴板、生物识别、设备标识</td><td>hook 记录、权限使用</td></tr>
-<tr><td>透明可控</td><td>能否注销、撤回同意、删除数据</td><td>接口与流程测试</td></tr>
-</tbody></table></div>
-<h2 id="sec-2">MS02.2 常见采集行为与 API</h2>
-<p>动态 hook 时重点覆盖：</p>
-<ul>
-<li>**设备标识**：Android ID、IMEI/MEID、OAID、序列号、MAC、SIM 信息。</li>
-<li>**位置**：定位 API、基站、Wi-Fi 扫描、传感器推算。</li>
-<li>**联系人/短信/通话记录/日历/相册**：ContentResolver、Telephony、MediaStore。</li>
-<li>**剪贴板**：ClipboardManager 读取（Android 10+ 限制后台访问）。</li>
-<li>**应用列表**：getInstalledPackages、getInstalledApplications、PackageManager 查询。</li>
-<li>**传感器与硬件**：传感器列表与读数、电池、存储、CPU。</li>
-<li>**账号与设备关联**：账号列表、登录 token、广告 ID。</li>
-</ul>
-<p>记录调用时间、线程、调用栈与参数，区分“功能必需”与“后台静默采集”。</p>
-<h2 id="sec-3">MS02.3 SDK 识别与行为归属</h2>
-<p>很多采集来自第三方 SDK。识别方式：</p>
 <ol>
-<li>静态看包名、类名前缀、assets 配置、so 名称、AndroidManifest 中的 provider/service。</li>
-<li>看网络请求的域名与路径，反查 SDK 厂商。</li>
-<li>动态 hook 时打印调用栈，看采集 API 是由哪个包/类触发的。</li>
-<li>结合 SDK 的隐私清单与版本，核对它申报的采集范围是否与实际一致。</li>
+<li><strong>收集什么</strong>：设备标识、位置、通讯录、相册、应用列表、剪贴板、传感器等；</li>
+<li><strong>何时收集</strong>：是否在用户同意隐私政策前、是否在无关场景（如后台）收集；</li>
+<li><strong>为何收集</strong>：是否与服务功能直接相关、是否符合最小必要；</li>
+<li><strong>给谁</strong>：哪些 SDK、第三方服务器、境外接收方；</li>
+<li><strong>是否告知与同意</strong>：隐私政策、弹窗、撤回同意、权限说明是否匹配。</li>
 </ol>
-<p>对于嵌入多个 SDK 的 App，按 SDK 汇总行为，才能判断谁在超范围收集。</p>
-<h2 id="sec-4">MS02.4 首次启动与同意前采集</h2>
-<p>检查同意前行为是合规重点：在用户点击“同意隐私政策”之前，App 与 SDK 是否已经初始化并采集设备信息、是否已请求权限、是否已发起上报。方法是从冷启动开始就 hook 与抓包，记录时间线。</p>
+<p>合规评估既看代码与配置，也看运行时实际网络流量和权限申请时机。</p>
+
+<h2 id="sec-2">MS02.2 常见采集行为与 API</h2>
 <div class="tbl"><table>
-<thead><tr><th>时点</th><th>正常预期</th><th>风险信号</th></tr></thead><tbody>
-<tr><td>启动画面</td><td>仅展示，不初始化采集 SDK</td><td>已有设备信息上报</td></tr>
-<tr><td>隐私弹窗出现前</td><td>不拉起权限、不读标识</td><td>getDeviceId/getInstalledPackages 调用</td></tr>
-<tr><td>用户拒绝后</td><td>不重复弹窗、不采集</td><td>仍初始化 SDK 或上报</td></tr>
+<thead><tr><th>类别</th><th>常见 API/来源</th></tr></thead><tbody>
+<tr><td>设备标识</td><td>IMEI/IMSI、OAID、Android ID、序列号、MAC、广告 ID</td></tr>
+<tr><td>网络与位置</td><td>IP、Wi-Fi/基站、定位 API、粗略/精确位置权限</td></tr>
+<tr><td>应用与文件</td><td>PackageManager 应用列表、存储读写、相册/媒体查询</td></tr>
+<tr><td>联系人/短信/通话</td><td>ContactsProvider、Telephony、权限组</td></tr>
+<tr><td>行为与设备状态</td><td>传感器、剪贴板、无障碍服务、屏幕状态、安装/卸载广播</td></tr>
 </tbody></table></div>
+<p>检测时不要只搜 API 名（可能被封装或反射），还要 Hook 实际系统调用/Provider 查询与网络上报，确认数据真的被读取和发送。</p>
+
+<h2 id="sec-3">MS02.3 SDK 识别与行为归属</h2>
+<ul>
+<li>从包名、类前缀、so、assets 配置、Manifest 声明识别常见 SDK；</li>
+<li>用调用栈把一次敏感调用归属到具体 SDK 或业务模块；</li>
+<li>注意 SDK 可能聚合或通过服务端下发动态配置，静态特征不完整；</li>
+<li>记录 SDK 版本与隐私政策链接，判断是否有单独告知。</li>
+</ul>
+<p>行为归属建议做一张「SDK—采集项—网络域名」映射表，便于判断是否存在未告知共享。</p>
+
+<h2 id="sec-4">MS02.4 首次启动与同意前采集</h2>
+<p>这是监管重点，也是测试最容易复现的场景：</p>
+<ol>
+<li>清除应用数据，记录首次启动时间；</li>
+<li>不点击「同意」或关闭隐私弹窗，观察短时间内的敏感 API 调用与网络请求；</li>
+<li>对比同意前后的采集差异；</li>
+<li>注意哪些是「必要初始化」与「违规提前收集」的边界，按具体法规与业务解释判断；</li>
+<li>测试后台、息屏、退出界面后的采集行为。</li>
+</ol>
+<p>记录要包含时间戳、线程/栈、参数、网络请求体摘要；避免把用户真实数据用于测试，使用测试账号与模拟环境。</p>
+
 <h2 id="sec-5">MS02.5 网络与上报分析</h2>
-<p>抓包与 SDK 上报需要对应：请求域名、路径、字段。重点关注：明文传输、设备标识批量上传、位置轨迹、剪贴板内容、应用列表、通讯录联系人。必要时 hook 加密函数看明文上报内容。</p>
-<p>如果 SDK 使用私有协议或加密，先在动态层定位它调用的网络与加密 API，再还原字段；重点在于确认“是否上报了不该上报的字段”，不是完整逆向协议。</p>
+<p>抓包重点看：请求域名属于业务方还是第三方；上报字段中是否含设备标识/位置/应用列表；是否明文传输；是否有加密但可识别的字段长度/结构；上传频率（启动一次、定时、事件触发）。对加密上报，结合 Hook 加密前的参数或 SDK 配置判断数据内容。注意 HTTPS 证书校验，授权测试环境可配置代理与抓包证书。</p>
+
 <h2 id="sec-6">MS02.6 测试方法与报告</h2>
-<p>静态扫描（MobSF/自定义规则）+ 动态 hook（Frida 脚本集）+ 流量分析（抓包）+ 流程测试（同意/拒绝/撤回）结合。报告按问题列：行为描述、证据（日志/堆栈/截图）、涉及 SDK、风险等级、整改建议。</p>
+<div class="tbl"><table>
+<thead><tr><th>测试项</th><th>方法</th><th>输出</th></tr></thead><tbody>
+<tr><td>权限申请</td><td>遍历 Manifest + 运行时弹窗记录</td><td>权限—场景—必要性对照</td></tr>
+<tr><td>敏感 API</td><td>Frida Hook + 调用栈</td><td>调用时间、参数、归属模块</td></tr>
+<tr><td>网络上报</td><td>抓包 + 字段分析</td><td>域名、字段、频率</td></tr>
+<tr><td>同意流程</td><td>清数据重测首次启动</td><td>同意前采集证据</td></tr>
+<tr><td>SDK 清单</td><td>静态识别 + 运行确认</td><td>SDK 与共享信息表</td></tr>
+</tbody></table></div>
+<p>报告写清：测试版本、设备与网络环境、发现的问题（按严重程度）、对应证据、整改建议（如延迟初始化、申请时说明、减少字段、关闭后台采集）。</p>
+
+<h2 id="sec-7">MS02.7 合规与授权</h2>
+<p>隐私测试应在自己控制的应用或获得授权的版本上进行；只使用测试账号和模拟数据，避免接触真实用户个人信息。分析第三方 SDK 时遵守其许可与法律要求，报告对外发布前脱敏。合规判断需结合当地法律法规与行业标准，本讲提供技术方法而非法律意见。</p>
 <figure class="flow" data-key="ms02_flow">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -288,17 +304,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">输出问题清单与整改建议</span></div>
   </div>
 </figure>
-<h2 id="sec-7">MS02.7 合规与授权</h2>
-<p>隐私合规测试应基于授权应用或公开测试样本，数据需脱敏；不要收集、传播真实用户的个人信息。分析报告用于改进合规与安全，而非用于获取他人数据。</p>
 <h2 id="sec-8">MS02.8 本章自测</h2>
 <ul>
-<li>隐私合规关注哪些核心维度？</li>
-<li>动态 hook 通常覆盖哪几类采集 API？</li>
-<li>如何判断某个采集行为来自哪个 SDK？</li>
-<li>为什么同意前采集是合规重点？</li>
-<li>隐私报告应包含哪些要素？</li>
+<li>隐私合规关注的核心问题有哪些？</li>
+<li>为什么不能只靠搜索 API 名判断是否采集个人信息？</li>
+<li>如何把一次敏感调用归属到具体 SDK？</li>
+<li>首次启动同意前采集应如何测试与记录？</li>
+<li>网络上报分析应关注哪些内容？</li>
+<li>隐私合规测试报告应包含什么？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>隐私合规看的是真实行为而非文本。把 API 调用、时间线、网络上报和 SDK 归属对应起来，才能形成有说服力的证据链和整改建议。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>隐私合规检查真实行为而非纸面政策：围绕「收集什么、何时、为何、给谁」建立 SDK—API—网络映射。重点测首次启动与同意前行为，用 Hook 与抓包取证，在授权与真实数据保护前提下输出可整改的报告。</div></aside>
 </article>
 <div class="pager"><a href="ms01-malware.html"><span class="dir">上一讲</span>MS01 Android 恶意样本分析框架</a><a href="ms03-forensics.html" style="text-align:right"><span class="dir">下一讲</span>MS03 Android 移动取证基础</a></div>
 </main>

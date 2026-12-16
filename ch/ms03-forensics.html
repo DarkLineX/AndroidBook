@@ -223,70 +223,56 @@
 <div class="ch-head"><span class="ch-no">MS03</span><h1>Android 移动取证基础</h1><p class="ch-en">拿到设备或备份后，如何找到、解析并证明数据</p></div>
 <p class="lead">移动取证的目标是从设备中提取、保存并解释数据，并保证证据完整性。Android 的碎片化让取证依赖系统版本、是否解锁、是否有 root、是否启用了加密与备份。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>取证和逆向相通，但更强调流程与证据链：先固定，再提取，再解析，最后出示。不要一上来就改设备里的东西，否则证据可能失真。</p>
+<p>取证像现场勘查：先拉警戒线、拍照记录（固定证据），再按规则提取物品（镜像/备份），最后写鉴定报告。关键是每一步都能证明「东西没被动过」，否则到法庭或事故复盘时说不清。</p>
+<p>和普通「翻手机」不同，取证首先要考虑合法授权与证据链。没有授权去提取别人设备数据，即使技术做得到也可能违法。</p>
 </div></aside>
+
 <h2 id="sec-1">MS03.1 取证原则与流程</h2>
-<div class="tbl"><table>
-<thead><tr><th>阶段</th><th>动作</th><th>产出</th></tr></thead><tbody>
-<tr><td>固定</td><td>隔离网络、记录时间、拍照/录屏、计算哈希</td><td>证据清单与完整性记录</td></tr>
-<tr><td>提取</td><td>逻辑提取/物理提取/备份/云取证</td><td>镜像或提取包</td></tr>
-<tr><td>解析</td><td>文件系统、数据库、应用数据、日志</td><td>结构化数据</td></tr>
-<tr><td>分析</td><td>时间线、关联、恢复已删除数据</td><td>结论与证据引用</td></tr>
-<tr><td>报告</td><td>说明方法、工具、局限与证据链</td><td>取证报告</td></tr>
-</tbody></table></div>
-<p>保持证据链：谁在什么时间、用什么工具、对哪个设备做了什么。每次提取都计算哈希并记录。</p>
-<h2 id="sec-2">MS03.2 Android 分区与文件系统</h2>
-<p>常见分区：<code>boot</code>、<code>system</code>（或 system_a/b）、<code>vendor</code>、<code>data</code>、<code>cache</code>、<code>metadata</code>、<code>persist</code>。用户数据主要在 <code>/data</code>，应用私有目录在 <code>/data/data/<包名></code>（多用户下可能是 <code>/data/user/0</code>、<code>/data/user/10</code> 等）。</p>
-<div class="tbl"><table>
-<thead><tr><th>位置</th><th>内容</th></tr></thead><tbody>
-<tr><td>/data/data/<pkg>/shared_prefs</td><td>SharedPreferences XML</td></tr>
-<tr><td>/data/data/<pkg>/databases</td><td>SQLite 数据库（含 -wal/-shm）</td></tr>
-<tr><td>/data/data/<pkg>/files、cache</td><td>应用文件、缓存、下载内容</td></tr>
-<tr><td>/data/media/0 或 /sdcard</td><td>外部存储共享文件</td></tr>
-<tr><td>/data/system</td><td>系统数据库：账户、Wi-Fi、应用管理</td></tr>
-<tr><td>/data/misc</td><td>VPN、keystore 相关、Wi-Fi 配置等</td></tr>
-</tbody></table></div>
-<h2 id="sec-3">MS03.3 提取方式</h2>
-<p>按权限由低到高：</p>
 <ol>
-<li>**备份提取**：<code>adb backup</code>（旧系统可用，新系统多已关闭）、厂商备份工具、云端备份（需授权与令状/合规审批）。</li>
-<li>**逻辑提取**：root 或调试权限下读取应用数据目录、数据库、文件。</li>
-<li>**物理提取**：解锁后 root、或利用漏洞获取；或芯片级/ISP 提取，需要专业设备。</li>
-<li>**云取证**：通过合法授权获取云端备份、账号数据、设备同步信息。</li>
+<li><strong>合法授权</strong>：明确设备归属、调查范围、数据使用与保存期限；</li>
+<li><strong>固定证据</strong>：记录设备型号、系统版本、IMEI/序列号、屏幕状态、时间与哈希；</li>
+<li><strong>避免污染</strong>：使用写保护、飞行模式/法拉第袋，尽量不改动原设备；</li>
+<li><strong>提取</strong>：根据条件选择逻辑备份、文件系统镜像、物理镜像或云备份；</li>
+<li><strong>分析</strong>：解析数据库/文件，建立时间线，关联账号与行为；</li>
+<li><strong>报告</strong>：写清方法、工具、发现、限制与证据完整性。</li>
 </ol>
-<p>现代 Android 默认全盘加密（FBE），没有解锁或密钥很难实现物理提取，更多依赖逻辑提取与云取证。</p>
-<h2 id="sec-4">MS03.4 应用数据解析</h2>
-<p>重点是几类数据：</p>
-<ul>
-<li><strong>SQLite</strong>：用 sqlite3 或 DB Browser 打开，注意 WAL/SHM 文件可能含未合并的最新记录；删除的数据可能还在空闲页中，可做恢复分析。</li>
-<li><strong>SharedPreferences</strong>：XML 明文，保存设置、token、缓存的会话信息。</li>
-<li><strong>文件与缓存</strong>：图片、缩略图、日志、下载文件、离线消息。</li>
-<li><strong>日志与崩溃记录</strong>：logcat、ANR、tombstone。</li>
-<li><strong>加密数据</strong>：Keystore 保护的密钥、SQLCipher 加密库、EncryptedSharedPreferences；需要密钥或运行时内存。</li>
-</ul>
-<div class="code">
-<div class="code-title">SQLite 取证常用检查（概念）</div>
-<pre><code>sqlite3 msg.db &quot;.tables&quot;
-sqlite3 msg.db &quot;select name, sql from sqlite_master;&quot;
-# WAL 文件存在时，先让 sqlite3 正常打开（会自动读取 WAL）
-ls msg.db-wal msg.db-shm 2&gt;/dev/null</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-5">MS03.5 时间线与关联分析</h2>
-<p>把多个来源的时间戳统一到同一时区并排序：文件 mtime/atime、数据库记录、SharedPreferences 更新时间、日志、网络日志、相册 EXIF。时间线能帮助还原事件顺序，也是报告中最有说服力的部分。</p>
-<p>注意不同数据库存的是秒/毫秒、是否 UTC；设备时区变更会污染时间线，需要从系统记录中找线索。</p>
-<h2 id="sec-6">MS03.6 反取证与完整性</h2>
-<p>反取证手段包括：远程擦除、恢复出厂、加密、隐藏应用（启动器不显示）、应用改名/图标伪装、数据混淆、安全删除、禁用日志。取证时要识别这些行为并说明对结论的影响。</p>
-<p>完整性方面：记录设备状态、避免在提取前联网、用写保护或只读方式解析镜像、对解析结果与原始数据保留哈希对应关系。</p>
-<h2 id="sec-7">MS03.7 工具与局限</h2>
+
+<h2 id="sec-2">MS03.2 Android 分区与文件系统</h2>
+<p>Android 设备常见分区：boot、system、vendor、data（userdata）、cache、metadata、persist 等。应用数据主要在 <code>/data/data/&lt;包名&gt;</code> 和 <code>/data/media/0</code>（内部存储）。现代设备默认启用文件级加密（FBE），即使拿到分区镜像，没有密钥也难解密 userdata。取证时必须先确认：系统版本、是否解锁 bootloader、是否启用加密、是否可降级/已有解锁凭证。</p>
+
+<h2 id="sec-3">MS03.3 提取方式</h2>
 <div class="tbl"><table>
-<thead><tr><th>工具</th><th>用途</th><th>注意</th></tr></thead><tbody>
-<tr><td>adb</td><td>逻辑提取、备份、日志</td><td>新系统备份受限</td></tr>
-<tr><td>Magnet AXIOM / Cellebrite</td><td>商业取证套件</td><td>需授权与培训</td></tr>
-<tr><td>Autopsy / FTK Imager</td><td>镜像与文件分析</td><td>主要面向镜像</td></tr>
-<tr><td>sqlite3 / DB Browser</td><td>数据库解析</td><td>注意 WAL</td></tr>
-<tr><td>frida / objection</td><td>运行时提取（需授权）</td><td>可能改变设备状态，需谨慎</td></tr>
+<thead><tr><th>方式</th><th>条件</th><th>能拿到什么</th></tr></thead><tbody>
+<tr><td>逻辑备份（ADB backup）</td><td>允许调试/旧版本兼容</td><td>部分应用数据，能力有限且新版受限</td></tr>
+<tr><td>云备份/账号导出</td><td>合法凭证与授权</td><td>云端同步数据</td></tr>
+<tr><td>文件系统/物理镜像</td><td>root/解锁/专用取证工具</td><td>完整分区或文件，受加密限制</td></tr>
+<tr><td>商业取证工具</td><td>支持机型与版本</td><td>免 root 逻辑提取/高级提取</td></tr>
 </tbody></table></div>
+<p>提取前记录设备状态与时钟，提取后计算哈希并备份只读副本，所有分析在副本上进行。</p>
+
+<h2 id="sec-4">MS03.4 应用数据解析</h2>
+<ul>
+<li><strong>shared_prefs</strong>：XML 配置与登录偏好；</li>
+<li><strong>databases</strong>：SQLite 数据库（可能 WAL 模式，需一起提取 -wal/-shm）；</li>
+<li><strong>files/cache</strong>：日志、缓存、下载文件、自定义格式；</li>
+<li><strong>无 root 应用沙箱</strong>：通过应用内导出/备份或系统 API 获取；</li>
+<li><strong>加密数据库/文件</strong>：寻找应用配置中的密钥或依赖硬件密钥保护的方案，无法解密时如实记录。</li>
+</ul>
+<p>解析时保留原始副本，提取结果记录来源路径与解析工具版本。SQLite 可用系统工具或 DB Browser 打开，注意时区与时间戳格式。</p>
+
+<h2 id="sec-5">MS03.5 时间线与关联分析</h2>
+<p>把文件 mtime、数据库时间、日志、通知、账号登录、位置记录按时间排序，形成事件时间线。关联分析关注：同一账号在不同应用/设备出现、文件创建与网络活动对应、删除记录与备份残留。时间要统一时区（UTC 与本地时间），并标注来源与可信度。分析中避免过度推断，只写证据支持的结论。</p>
+
+<h2 id="sec-6">MS03.6 反取证与完整性</h2>
+<ul>
+<li>反取证手段：安全擦除、修改时间戳、隐藏文件、加密容器、伪造日志、恢复出厂；</li>
+<li>识别线索：时间戳异常、数据库不一致、已删除记录残留、系统日志与应用日志矛盾；</li>
+<li>完整性保障：哈希（SHA-256）、操作日志、证据保管链（谁在何时对副本做了什么）；</li>
+<li>工具校验：记录工具版本与校验和，避免使用来源不明工具。</li>
+</ul>
+
+<h2 id="sec-7">MS03.7 工具与局限</h2>
+<p>常见工具包括 adb、商业取证套件、开源解析脚本与数据库查看器。任何工具都有适用范围：新系统加密、厂商定制、应用加固都会限制提取。报告中要写明无法获取的数据及原因。取证工作涉及隐私与法律，必须在授权范围内进行，遵守证据规则与保密要求。</p>
 <figure class="flow" data-key="ms03_flow">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -307,16 +293,16 @@ ls msg.db-wal msg.db-shm 2&gt;/dev/null</code></pre>
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">撰写报告，注明工具、方法与局限</span></div>
   </div>
 </figure>
-<p>取证必须在合法授权下进行，遵守当地法律与证据规则。技术方法应用于司法、合规与企业调查等正当场景。</p>
 <h2 id="sec-8">MS03.8 本章自测</h2>
 <ul>
-<li>移动取证的五个阶段是什么？</li>
-<li>Android 应用数据通常分布在哪些目录？</li>
-<li>为什么解析 SQLite 时要注意 WAL/SHM 文件？</li>
-<li>现代 Android 全盘加密对物理提取有什么影响？</li>
-<li>证据完整性需要记录哪些内容？</li>
+<li>移动取证的基本原则和流程是什么？</li>
+<li>Android 应用数据主要存放在哪里？加密带来什么限制？</li>
+<li>常见的提取方式有哪些？各需要什么条件？</li>
+<li>解析应用数据时要注意哪些文件（如 WAL）？</li>
+<li>时间线分析如何保证时间可信？</li>
+<li>反取证有哪些常见手段与线索？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>移动取证的核心是证据链：固定、提取、校验、解析、报告，每一步都保留可复核的记录；技术上则要熟悉分区、应用数据目录与加密限制。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>移动取证围绕「合法授权—固定证据—提取—解析—时间线—报告」展开，核心是证据完整性与可复现。Android 加密与沙箱限制决定了提取方式；所有分析在副本上进行并记录哈希、工具版本和局限。</div></aside>
 </article>
 <div class="pager"><a href="ms02-privacy.html"><span class="dir">上一讲</span>MS02 隐私合规与 SDK 行为分析</a><a href="ms04-mastg.html" style="text-align:right"><span class="dir">下一讲</span>MS04 OWASP MASTG / MASVS 移动应用安全测试</a></div>
 </main>

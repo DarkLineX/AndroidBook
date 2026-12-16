@@ -223,54 +223,79 @@
 <div class="ch-head"><span class="ch-no">MS05</span><h1>Android 应用漏洞、静态污点与 Fuzz</h1><p class="ch-en">组件、WebView、存储与配置：应用层漏洞的主战场</p></div>
 <p class="lead">Android 应用层漏洞大多不是内存破坏，而是组件暴露、意图重定向、文件共享、WebView 与密码学误用。静态污点分析可以批量定位可疑数据流，Fuzz 用于验证解析器与边界条件。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>应用层漏洞和逆向关系密切：你要先能反编译、读懂组件与数据流，才能判断一个问题是不是真的可利用。静态工具给候选，动态验证给结论。</p>
+<p>应用层漏洞常像「大门没锁好」：不是墙被砸穿，而是某个 Activity/Service 暴露在外、某个 WebView 开了危险开关、某个文件提供器被任意路径穿越、或者把密钥硬编码在代码里。</p>
+<p>静态污点分析像顺着水管找污染源：哪里进了外部数据（Intent、URL、文件），有没有未经检查就流到危险操作（命令、查询、文件写入、WebView 加载）。Fuzz 则是往接口里灌各种畸形输入看它会不会崩或做错事。</p>
 </div></aside>
+
 <h2 id="sec-1">MS05.1 应用层常见漏洞面</h2>
 <div class="tbl"><table>
-<thead><tr><th>漏洞面</th><th>典型问题</th><th>验证方式</th></tr></thead><tbody>
-<tr><td>导出组件</td><td>Activity/Service/Receiver/Provider 未授权访问</td><td>adb am start/broadcast，内容提供器查询</td></tr>
-<tr><td>Intent 重定向</td><td>嵌套 Intent、PendingIntent 被劫持</td><td>构造 Intent 投递，观察跳转与权限</td></tr>
-<tr><td>FileProvider/共享文件</td><td>路径穿越、目录暴露</td><td>查询 content:// URI，尝试 ../</td></tr>
-<tr><td>WebView</td><td>JS Bridge 暴露敏感方法、文件访问、明文加载</td><td>页面调用 bridge，检查配置与校验</td></tr>
-<tr><td>Deep Link</td><td>未校验参数导致越权/跳转</td><td>adb 发送 URI，观察处理</td></tr>
-<tr><td>本地存储</td><td>敏感数据明文、World 可读写（历史）</td><td>adb 读文件、检查权限</td></tr>
-<tr><td>密码学误用</td><td>ECB、固定 IV、弱随机、硬编码密钥</td><td>静态审查代码</td></tr>
-<tr><td>日志泄露</td><td>日志打印 token/手机号/身份证</td><td>logcat + 静态搜索</td></tr>
+<thead><tr><th>类别</th><th>典型问题</th><th>风险</th></tr></thead><tbody>
+<tr><td>组件暴露</td><td>导出 Activity/Service/Receiver/Provider 无权限保护</td><td>越权调用、数据泄露、任意文件访问</td></tr>
+<tr><td>Intent 与重定向</td><td>隐式 Intent、PendingIntent 可变、未校验调用方</td><td>意图劫持、权限提升</td></tr>
+<tr><td>WebView</td><td>JS Bridge 暴露危险方法、文件访问开启、任意 URL 加载</td><td>远程代码执行/数据泄露（需具体载体）</td></tr>
+<tr><td>存储与日志</td><td>敏感数据明文存 SD/SharedPreferences/日志</td><td>本地数据泄露</td></tr>
+<tr><td>密码学</td><td>硬编码密钥、ECB 模式、弱随机数、证书不校验</td><td>数据可被解密/篡改</td></tr>
+<tr><td>文件与路径</td><td>Provider 路径遍历、外部存储文件信任</td><td>任意文件读写</td></tr>
+<tr><td>深链/参数</td><td>未校验 scheme/host/参数</td><td>打开内页、触发敏感操作</td></tr>
 </tbody></table></div>
+<p>评估时先看哪些暴露面真实可达，再判断是否有敏感操作或数据；不要把「组件导出」直接等同于高危漏洞。</p>
+
 <h2 id="sec-2">MS05.2 导出组件与权限</h2>
-<p>先看 Manifest：<code>exported="true"</code>、带 <code>intent-filter</code> 的组件、未设置 <code>permission</code> 的 Provider。再看代码里是否校验调用方（Binder.getCallingUid、checkPermission、signature 校验）。</p>
-<div class="code">
-<div class="code-title">用 adb 验证导出 Activity 是否能被外部拉起</div>
-<pre><code>adb shell am start -n com.example.app/.SomeActivity --es key value
-# Provider 查询（需知道 authority）
-adb shell content query --uri content://com.example.app.provider/items</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<p>注意 <code>android:exported</code> 的默认值随 SDK 版本变化；旧系统上未显式声明的组件可能意外可被访问。</p>
-<h2 id="sec-3">MS05.3 WebView 与 JS Bridge</h2>
-<p>检查：<code>setJavaScriptEnabled</code>、<code>addJavascriptInterface</code>、<code>setAllowFileAccess</code>、<code>setAllowUniversalAccessFromFileURLs</code>、<code>setDomStorageEnabled</code>、<code>shouldOverrideUrlLoading</code> 对 URL 的白名单校验。</p>
-<ul>
-<li>JS Bridge 暴露的方法是否只读？是否校验来源页面/域名？</li>
-<li>能否通过加载恶意页面调用 bridge 获取敏感信息？</li>
-<li>是否处理 <code>file://</code> 与 <code>content://</code> 加载？</li>
-<li>WebView 是否允许明文 HTTP 或忽略 SSL 错误？</li>
-</ul>
-<h2 id="sec-4">MS05.4 静态污点分析</h2>
-<p>污点分析关注“不可信输入→危险操作”的路径：例如 Intent extras、Deep Link 参数、WebView URL 传入 <code>startActivity</code>、<code>loadUrl</code>、SQL 拼接、文件路径、<code>Runtime.exec</code>。</p>
-<p>工具（FlowDroid、AndroGuard 规则、自写 Semgrep 规则）能给出大量候选，但会有误报。人工复核时结合调用链与权限上下文判断是否真的可控。</p>
-<h2 id="sec-5">MS05.5 Fuzz 与解析器测试</h2>
-<p>对于复杂输入解析（配置、协议、媒体文件、自定义序列化），可以用 Fuzz 找崩溃与异常：</p>
+<p>检查步骤：</p>
 <ol>
-<li>确定输入入口：Intent extra、文件、网络包、Deep Link、ContentProvider。</li>
-<li>构造变异种子：用合法样本做基础，随机/结构感知变异。</li>
-<li>在设备或模拟器上批量喂入，监控崩溃日志（logcat、tombstone）。</li>
-<li>对崩溃做根因分析，判断是拒绝服务、信息泄露还是可利用的内存问题。</li>
+<li>解析 Manifest 的 <code>exported</code>、<code>intent-filter</code>、权限声明（Android 12+ 下带 intent-filter 默认导出）；</li>
+<li>查看代码中组件入口（onCreate/onStartCommand/onReceive/query 等）是否校验调用方与参数；</li>
+<li>用 adb/drozer 在授权测试设备上尝试启动/发送 Intent，确认是否可被其他应用或 adb 调用；</li>
+<li>对 Provider：检查 <code>grantUriPermissions</code>、路径限制、读写权限、<code>android:usesCleartextTraffic</code> 等配置；</li>
+<li>记录实际影响（能读取什么/修改什么）以及前置条件（权限、用户交互、版本）。</li>
 </ol>
-<p>应用层 Java/Kotlin 代码有内存安全检查，Fuzz 更常见的是崩溃/逻辑异常；native 解析库则可能出现真正的内存破坏。</p>
+<p>测试命令示例：<code>adb shell am start -n 包名/.组件</code>、<code>adb shell am broadcast</code>、<code>content query --uri</code>，仅在自己安装的授权测试包上使用。</p>
+
+<h2 id="sec-3">MS05.3 WebView 与 JS Bridge</h2>
+<ul>
+<li>检查 <code>setJavaScriptEnabled</code>、<code>addJavascriptInterface</code>、<code>setAllowFileAccess</code>、<code>setAllowUniversalAccessFromFileURLs</code> 等配置；</li>
+<li>检查加载的 URL 是否可控（Intent 传入、深链、服务端下发）及是否有白名单；</li>
+<li>检查 JS Bridge 暴露的方法是否执行敏感操作（读文件、发短信、获取令牌），参数是否校验；</li>
+<li>检查是否开启 WebView 调试（生产包应关闭）；</li>
+<li>注意混合内容、证书错误处理与自定义 WebViewClient 是否放行危险访问。</li>
+</ul>
+<p>风险判断要看攻击者能否控制 URL 或内容，以及 Bridge 暴露了什么；单纯开启 JS 不一定构成漏洞。</p>
+
+<h2 id="sec-4">MS05.4 静态污点分析</h2>
+<p>污点分析模型：<strong>源（Source）</strong>如 Intent、URL、文件、网络响应；<strong>汇（Sink）</strong>如 SQL 拼接、文件路径、命令行、WebView 加载、日志输出；<strong>净化（Sanitizer）</strong>如白名单校验、转义、权限检查。</p>
+<p>可用工具：Semgrep 自定义规则、FlowDroid/Jadx 脚本、CodeQL 或商业 SAST。实际做法：</p>
+<ol>
+<li>先定义关键源与汇，写规则匹配常见危险组合；</li>
+<li>运行扫描，导出候选路径（含文件与代码位置）；</li>
+<li>人工核对路径上是否有净化与权限保护；</li>
+<li>对确认可疑项做动态验证（构造 Intent/输入流量）；</li>
+<li>记录误报原因，反哺规则。</li>
+</ol>
+<p>静态分析覆盖不全（反射、动态加载、native 层），报告里写明未覆盖范围。</p>
+
+<h2 id="sec-5">MS05.5 Fuzz 与解析器测试</h2>
+<p>Fuzz 适合测试文件解析、协议解析、图片/压缩包处理、自定义序列化等。步骤：</p>
+<ul>
+<li>确定输入接口与可达路径（Activity 接收文件、自有服务、ContentProvider）；</li>
+<li>生成符合基本格式的种子，再用变异策略生成畸形样本；</li>
+<li>监控崩溃（tombstone/logcat）与异常行为；</li>
+<li>对崩溃做去重与最小化，定位解析函数；</li>
+<li>在授权测试设备/进程中进行，避免影响其他应用。</li>
+</ul>
+<p>Android 上可结合 libFuzzer/AFL++（针对 native 解析器）或应用层输入生成脚本。注意 fuzz 可能造成大量崩溃日志，做好隔离与恢复。</p>
+
 <h2 id="sec-6">MS05.6 修复建议</h2>
-<p>修复按风险从高到低：导出组件加权限/校验调用方或改不导出；Deep Link/Intent 参数严格校验；WebView 关闭不必要能力、校验 URL 与 bridge 调用来源；敏感数据加密存储、不写日志；密码学用标准库与安全参数。</p>
+<ul>
+<li>组件最小暴露：不需要导出的设 <code>exported=false</code>，必须导出的加权限与调用方校验；</li>
+<li>Intent 显式化、验证参数与来源；PendingIntent 使用不可变标志；</li>
+<li>WebView 关闭不必要能力，URL 白名单，Bridge 方法做权限与参数校验；</li>
+<li>敏感数据用 EncryptedSharedPreferences/Keystore，禁止硬编码密钥与日志打印；</li>
+<li>文件访问使用安全的路径校验与 Provider 权限控制；</li>
+<li>解析器做边界检查、资源限制与异常处理，敏感逻辑放服务端。</li>
+</ul>
+
 <h2 id="sec-7">MS05.7 测试流程与合规</h2>
-<p>测试流程：静态扫描 → 候选漏洞列表 → 在测试环境动态验证 → 记录复现步骤与影响 → 输出修复建议 → 复测。所有测试需获得书面授权，不触碰生产用户数据。</p>
+<p>漏洞测试只在授权应用与设备上进行，不测试第三方线上服务或真实用户。发现漏洞后按风险与厂商披露政策报告，提供复现步骤、影响范围与修复建议。报告要区分「理论风险」与「已验证可利用」，避免夸大。测试产生的日志、样本与截图要脱敏保存。</p>
 <figure class="flow" data-key="ms05_flow">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -291,16 +316,16 @@ adb shell content query --uri content://com.example.app.provider/items</code></p
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">记录测试过程与结论</span></div>
   </div>
 </figure>
-<p>应用漏洞测试与恶意样本分析一样，必须在授权范围内进行。</p>
 <h2 id="sec-8">MS05.8 本章自测</h2>
 <ul>
-<li>应用层常见的漏洞面有哪些？</li>
-<li>如何验证一个导出 Activity 是否可被外部拉起？</li>
-<li>WebView 检查的关键配置有哪些？</li>
-<li>静态污点分析输出为什么需要人工复核？</li>
-<li>完整的漏洞测试流程是什么？</li>
+<li>Android 应用层常见漏洞面有哪些？</li>
+<li>导出组件一定等于漏洞吗？评估要看什么？</li>
+<li>WebView 风险判断需要看哪些配置与可达路径？</li>
+<li>静态污点分析中的源、汇、净化分别是什么？</li>
+<li>Fuzz 适合测试哪些场景？如何管理崩溃？</li>
+<li>针对组件、WebView、存储和密码学的修复建议有哪些？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>应用漏洞测试是“静态找候选、动态做验证”。先看组件与数据流，再在授权环境构造输入，确认影响后才写进报告。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>应用层漏洞评估围绕「可达性 + 敏感操作 + 缺少校验」：先枚举导出组件、WebView、存储与深链等暴露面，再用污点分析和动态验证确认影响。测试限定授权范围，报告写明前置条件、证据与修复建议。</div></aside>
 </article>
 <div class="pager"><a href="ms04-mastg.html"><span class="dir">上一讲</span>MS04 OWASP MASTG / MASVS 移动应用安全测试</a><a href="ms06-vuln.html" style="text-align:right"><span class="dir">下一讲</span>MS06 Android 漏洞全景：组件、Native 与利用链</a></div>
 </main>

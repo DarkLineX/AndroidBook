@@ -223,60 +223,70 @@
 <div class="ch-head"><span class="ch-no">MS06</span><h1>Android 漏洞全景：组件、Native 与利用链</h1><p class="ch-en">从攻击面到缓解措施，建立 Android 漏洞分析地图</p></div>
 <p class="lead">Android 安全不是单一层的问题：应用组件、WebView、native 库、系统服务、内核与供应链 SDK 都可能出现漏洞。这一讲不提供针对真实目标的攻击步骤，而是从防御与研究角度梳理常见漏洞类型、触发条件、利用链思路和缓解措施，补齐安全评估的全局视角。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-漏洞像建筑里的薄弱环节：有的是门锁没关好（组件导出/权限），有的是墙里水管破裂（native 内存破坏），有的是整栋楼的地基问题（内核）。分析漏洞就是先找到薄弱点，再判断能影响到哪一层。
+<p>Android 像一栋分层的大楼：应用是住户房间，系统服务是大堂和物业，native 库是水电管道，内核是地基，SDK 是统一安装的第三方设备。漏洞就是某层没有锁好或管道破裂，而「利用链」就是坏人从一个小问题一步步走到能控制整栋楼的路线。</p>
+<p>理解这些是为了评估和修复：知道哪层容易出问题、哪些缓解能把链条掐断，而不是教人如何入侵别人的设备。</p>
 </div></aside>
+
 <h2 id="sec-1">MS06.1 漏洞分类地图</h2>
 <div class="tbl"><table>
-<thead><tr><th>层面</th><th>典型问题</th><th>主要影响</th></tr></thead><tbody>
-<tr><td>应用组件/逻辑</td><td>导出组件、Intent 重定向、PendingIntent、Provider 权限</td><td>越权访问、信息泄露、界面劫持</td></tr>
-<tr><td>WebView/动态加载</td><td>JS Bridge 暴露、文件访问、域校验缺失</td><td>任意代码执行、数据泄露</td></tr>
-<tr><td>Native 库</td><td>栈/堆溢出、UAF、整数溢出、格式化字符串、JNI 误用</td><td>内存破坏、信息泄露、RCE</td></tr>
-<tr><td>系统服务/Framework</td><td>解析漏洞、权限绕过、序列化/Parcel 问题</td><td>权限提升、系统服务崩溃</td></tr>
-<tr><td>内核/驱动</td><td>UAF、越界、类型混淆、竞态</td><td>提权、绕过沙箱/SELinux</td></tr>
-<tr><td>供应链/SDK</td><td>第三方 SDK 漏洞、更新通道、调试后门</td><td>大规模影响、数据外泄</td></tr>
+<thead><tr><th>层</th><th>常见问题</th><th>影响</th></tr></thead><tbody>
+<tr><td>应用组件/逻辑</td><td>导出组件、权限绕过、Intent 重定向、认证缺陷</td><td>越权操作、数据泄露</td></tr>
+<tr><td>WebView/动态加载</td><td>JS Bridge、任意 URL、加载劫持、动态代码未校验</td><td>远程内容执行、数据窃取</td></tr>
+<tr><td>Native 库</td><td>缓冲区溢出、UAF、整数溢出、格式化字符串</td><td>进程内代码执行/信息泄露</td></tr>
+<tr><td>系统服务/Framework</td><td>Binder 接口权限校验缺失、反序列化、系统组件漏洞</td><td>跨应用权限提升</td></tr>
+<tr><td>内核/驱动</td><td>UAF、越界、竞态、驱动接口未校验</td><td>提权、持久化、设备控制</td></tr>
+<tr><td>供应链 SDK</td><td>第三方库漏洞、恶意 SDK、更新通道不安全</td><td>大面积影响、数据外泄</td></tr>
+<tr><td>配置/密码学</td><td>调试开启、明文流量、弱加密、硬编码密钥</td><td>降低其他攻击门槛</td></tr>
 </tbody></table></div>
+<p>分析漏洞时首先定位层次与触发面，再看已有缓解是否阻断利用。</p>
+
 <h2 id="sec-2">MS06.2 组件与逻辑漏洞</h2>
-<p>Android 组件通过 Intent 和 Binder 暴露，最容易出现配置型漏洞：Activity/Service/Receiver 设为 exported 但没有权限保护；ContentProvider 未限制读写权限或 path 校验不严；FileProvider 路径配置过宽；PendingIntent 未设置 FLAG_IMMUTABLE 导致被第三方填充/劫持；deeplink 未校验参数导致 Intent 重定向或越权打开内部页面。</p>
-<p>还有一类是权限/逻辑绕过：混淆代理（confused deputy）让高权限组件替低权限调用者执行操作；Fragment 注入通过序列化参数加载任意 Fragment；WebView/JS Bridge 暴露敏感接口。防御核心是“最小暴露面”：组件默认不导出、必须导出时加签名/权限/调用者校验，对输入做白名单校验。</p>
+<p>这类漏洞多为业务逻辑与配置问题：导出组件未校验调用方、权限保护不足、PendingIntent 可变、深链参数未过滤。评估方法：列出所有外部可达入口，检查输入校验、身份校验和敏感操作；用授权测试设备验证「普通第三方应用能否触发」。修复思路是最小暴露、显式 Intent、权限与调用方验证、参数白名单、敏感操作二次确认。</p>
+
 <h2 id="sec-3">MS06.3 WebView 与动态加载风险</h2>
-<p>WebView 的常见风险包括：<code>addJavascriptInterface</code> 暴露危险对象、<code>setAllowFileAccess</code>/<code>setAllowUniversalAccessFromFileURLs</code> 开启过宽文件访问、未校验 URL 域名就加载不可信内容、<code>shouldOverrideUrlLoading</code> 处理不当导致跳转到恶意页面。混合式 App 还要注意 JS Bridge 的鉴权与参数校验。</p>
-<p>动态加载（插件化/热更新/壳）引入额外攻击面：加载路径可被篡改、dex/so 未校验来源、更新包签名校验缺失。防御上要校验完整性和签名、固定更新源（HTTPS + 证书校验）、限制加载目录权限。</p>
+<p>WebView 风险依赖具体配置与页面内容：JS Bridge 暴露敏感方法、允许 file 协议访问、未限制加载来源、与不受信任页面共享 Cookie/Token。动态加载风险包括从网络下载 dex/so 未校验签名、插件更新通道被劫持、热更包可被替换。缓解：关闭不必要能力、URL 白名单与来源校验、Bridge 最小权限与来源检查、动态包签名校验与安全下载（HTTPS+证书固定）、敏感功能放服务端。评估时先确认可控输入与可达危险操作，不要仅凭配置项下结论。</p>
+
 <h2 id="sec-4">MS06.4 Native 内存漏洞</h2>
-<p>Android native 层用 C/C++，常见漏洞类型包括：栈缓冲区溢出（<code>strcpy</code>/<code>sprintf</code>/<code>gets</code> 等不安全函数）、堆溢出、释放后使用（UAF）、双重释放、整数溢出导致分配大小计算错误、越界读写、格式化字符串、未初始化内存使用，以及 JNI 边界误用（引用失效、数组越界、类型混淆）。</p>
-<p>JNI 是 Java 与 native 的边界，也是漏洞高发区：把 Java 字节数组地址传给 native 后未检查长度、GetStringUTFChars 后未释放、跨线程使用局部引用、异常未检查导致状态不一致。审计时应重点看长度校验、生命周期和错误路径。</p>
-<div class="code">
-<div class="code-title">危险模式示例（仅用于审计识别）</div>
-<pre><code>// 审计时要警惕：长度来自外部输入且未校验
-void copy_name(char *dst, const char *src, int len) {
-    if (!src || !dst) return;
-    memcpy(dst, src, len); // len 是否可能超过 dst 容量？
-}</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-5">MS06.5 典型漏洞类型与影响</h2>
-<p>历史上影响较大的 Android 漏洞类型包括：媒体/图片解析器（如 Stagefright 系列的媒体解析问题、libwebp 等图片解码库问题）、系统服务中的 Parcel/序列化漏洞、蓝牙/基带等外围组件问题、以及内核/驱动漏洞。它们的共同点是“不可信输入进入高权限解析代码”，通过精心构造的文件、网络包或 IPC 消息触发。</p>
-<p>影响从信息泄露、拒绝服务到权限提升和远程代码执行不等。现代 Android 通过沙箱、SELinux、seccomp、CFI/PAC/BTI、MTE（部分设备/版本）等缓解，但内存安全漏洞并未消失，第三方 native 库仍是重点。</p>
-<h2 id="sec-6">MS06.6 利用链与缓解思路</h2>
-<p>从防御视角看，漏洞利用通常需要：一个输入触发点（文件/网络/IPC）、一个内存破坏或逻辑缺陷、以及绕过缓解（ASLR/KASLR、CFI、PAC/BTI、SELinux 域限制、沙箱）的手段。分析漏洞报告时，关注“触发条件—原语—影响—缓解”四要素，比只看 CVE 标题更有价值。</p>
-<p>应用开发者能做的是减少不必要的 native 解析、及时更新第三方库、开启编译器缓解（FORTIFY_SOURCE、stack protector、CFI）、最小化权限与导出组件、对不可信输入做长度和格式校验。系统厂商则依赖安全补丁、verified boot、硬件密钥证明等纵深防御。</p>
-<h2 id="sec-7">MS06.7 挖洞、验证与披露</h2>
-<ol>
-<li>资产梳理：列出导出组件、WebView、native 库、自定义解析逻辑、第三方 SDK。</li>
-<li>静态审计：查危险 API、长度计算、生命周期、权限配置；结合 SAST/符号执行。</li>
-<li>动态验证：在授权测试环境构造输入，开启 ASAN/HWASAN/MTE 观察崩溃与越界。</li>
-<li>Fuzz：对解析器/协议入口做覆盖引导 fuzz（libFuzzer/AFL++），保存崩溃样本并去重。</li>
-<li>Triaging：确认可复现、影响范围、是否被缓解；区分真实漏洞与预期行为。</li>
-<li>披露与修复：按厂商/平台流程负责任披露，保留证据链，不公开武器化细节。</li>
-</ol>
-<aside class="note"><span class="note-tag">要点</span><div>漏洞研究必须在授权范围内进行；不要对未授权服务/设备进行扫描、利用或数据访问。涉及真实用户数据时遵循最小化与脱敏原则。</div></aside>
-<h2 id="sec-8">MS06.8 本章自测</h2>
+<p>Native 层常见漏洞类型：</p>
 <ul>
-<li>Android 应用层常见漏洞分为哪几大类？各举一个例子。</li>
-<li>导出组件和 PendingIntent 常见的安全问题是什么？</li>
-<li>Native 层与 JNI 边界的常见漏洞类型有哪些？</li>
-<li>为什么说“不可信输入进入高权限解析代码”是很多漏洞的共同点？</li>
-<li>漏洞验证与披露应遵循什么流程和边界？</li>
+<li><strong>栈/堆缓冲区溢出</strong>：拷贝未检查长度，覆盖返回地址或相邻数据；</li>
+<li><strong>Use-After-Free</strong>：对象释放后仍被引用，常见于异步回调、多线程对象生命周期；</li>
+<li><strong>整数溢出/下溢</strong>：长度计算错误导致分配过小或越界读写；</li>
+<li><strong>格式字符串</strong>：用户输入作为格式串，导致任意读写；</li>
+<li><strong>竞态条件</strong>：多线程共享状态未同步；</li>
+<li><strong>未初始化内存/越界索引</strong>：信息泄露或崩溃。</li>
 </ul>
+<p>现代 Android 有 ASLR、堆栈保护、FORTIFY、Scudo 堆分配器、CFI、MTE（部分新设备）等缓解。评估漏洞可利用性要结合目标版本、架构（ARM64 PAC/BTI）与厂商定制。研究 Native 漏洞通常在授权靶场、自己编译的带漏洞程序或公开 CVE 的环境里练习。</p>
+
+<h2 id="sec-5">MS06.5 典型漏洞类型与影响</h2>
+<div class="tbl"><table>
+<thead><tr><th>类型</th><th>典型触发条件</th><th>防御重点</th></tr></thead><tbody>
+<tr><td>权限提升（应用→系统）</td><td>系统服务接口缺少调用者/权限校验</td><td>Binder 权限检查、SELinux 域隔离、最小权限</td></tr>
+<tr><td>内核提权</td><td>驱动/内核 UAF、越界写</td><td>补丁及时、KASAN/CFI、最小化暴露的驱动接口</td></tr>
+<tr><td>信息泄露</td><td>日志/备份/剪贴板/通知/文件权限</td><td>敏感数据加密、关闭备份/调试、权限收紧</td></tr>
+<tr><td>重打包/篡改</td><td>签名校验缺失、动态加载未校验</td><td>签名校验、Play Integrity/设备证明、服务端验证</td></tr>
+<tr><td>供应链</td><td>第三方 SDK 漏洞或恶意行为</td><td>SDK 清单、版本管理、行为审计、网络最小化</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-6">MS06.6 利用链与缓解思路</h2>
+<p>「利用链」指把多个小问题串起来达成目标：例如信息泄露获得地址/凭证 → 绕过 ASLR → 触发内存破坏 → 提权 → 持久化。理解链条有助于防御：</p>
+<ol>
+<li><strong>断链</strong>：任选关键环节增加缓解（如隐藏信息、校验输入、限制权限）；</li>
+<li><strong>纵深防御</strong>：不依赖单一层；应用隔离、SELinux、沙箱、硬件密钥各司其职；</li>
+<li><strong>及时更新</strong>：内核与系统补丁、第三方 SDK 升级；</li>
+<li><strong>检测与响应</strong>：异常行为监控、崩溃分析、完整性验证。</li>
+</ol>
+<p>本讲不展开具体利用步骤。学习利用技术请使用公开漏洞靶场与自己的设备，遵守法律与授权。</p>
+
+<h2 id="sec-7">MS06.7 挖洞、验证与披露</h2>
+<ul>
+<li><strong>挖洞</strong>：从攻击面梳理与代码审计入手，结合静态分析、Fuzz 与差分测试；</li>
+<li><strong>验证</strong>：在可控环境复现，确认前提条件、影响范围与受影响版本，避免影响真实用户；</li>
+<li><strong>报告</strong>：写清漏洞描述、复现步骤（最小化）、影响、修复建议与证据；</li>
+<li><strong>披露</strong>：遵守厂商漏洞赏金/披露政策与法律期限，不公开可直接利用的完整武器化代码；</li>
+<li><strong>修复验证</strong>：补丁发布后回归验证，必要时提供检测规则。</li>
+</ul>
+<p>负责任的披露比「炫技」更有价值；涉及用户数据的漏洞要优先保护受害者。</p>
 <figure class="flow" data-key="ms06_vuln">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -295,7 +305,16 @@ void copy_name(char *dst, const char *src, int len) {
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">负责任披露并验证修复</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>Android 漏洞遍布组件逻辑、WebView、native 内存、Framework 与内核。防御的核心是减少攻击面、严格校验不可信输入、及时打补丁和启用系统缓解；研究时按“触发点—原语—影响—缓解”分析，并坚持授权与负责任披露。</div></aside>
+<h2 id="sec-8">MS06.8 本章自测</h2>
+<ul>
+<li>Android 漏洞地图通常包含哪些层？各层有什么典型问题？</li>
+<li>组件与逻辑漏洞的评估和修复要点是什么？</li>
+<li>WebView 与动态加载风险依赖哪些条件？</li>
+<li>Native 常见内存漏洞类型与现代缓解机制有哪些？</li>
+<li>什么是利用链？防御上如何「断链」？</li>
+<li>漏洞披露应遵循哪些原则？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>Android 漏洞分布在应用组件、WebView、Native、系统服务、内核与 SDK 多层，影响由触发条件与已有缓解共同决定。防御靠最小暴露、输入校验、权限与沙箱、及时补丁和纵深防御；研究与披露必须在授权范围内，以修复和降低风险为目标。</div></aside>
 </article>
 <div class="pager"><a href="ms05-vuln.html"><span class="dir">上一讲</span>MS05 Android 应用漏洞、静态污点与 Fuzz</a><a href="tk03-keepalive.html" style="text-align:right"><span class="dir">下一讲</span>TK03 保活、进程优先级与墓碑机制</a></div>
 </main>

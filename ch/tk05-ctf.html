@@ -223,55 +223,80 @@
 <div class="ch-head"><span class="ch-no">TK05</span><h1>安卓 CTF 与训练题库</h1><p class="ch-en">用题目练手：从入门到接近实战的刷题路线</p></div>
 <p class="lead">CTF 安卓题通常缩小了范围、强化了某一类技巧：算法还原、反调试、壳、协议、隐蔽通信。它们是验证学习成果的好方式，但不能替代真实 App 的复杂度。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>刷题的价值在于“快速走完一个完整链路”：看包、找入口、追踪逻辑、写出脚本、拿到 flag。每道题复盘清楚，比刷十道只抄答案更有用。</p>
+<p>CTF 像驾校练车场：把复杂路况拆成单科目（倒车入库、坡道起步），让你专注练某一项技能。真实 App 像早晚高峰的城市道路，路况更乱、变量更多，但基本功还是那些。</p>
+<p>刷题的正确姿势不是背题解，而是每做完一题都总结「它考了哪条链路、卡在哪、下次怎么更快定位」。建议自己搭靶场，方便反复练习。</p>
 </div></aside>
+
 <h2 id="sec-1">TK05.1 CTF 安卓题的常见类型</h2>
 <div class="tbl"><table>
-<thead><tr><th>类型</th><th>典型考法</th><th>对应能力</th></tr></thead><tbody>
-<tr><td>静态分析</td><td>Java/smali 逻辑、字符串变换、资源隐藏</td><td>jadx、apktool、基础算法</td></tr>
-<tr><td>算法还原</td><td>native so 校验/加密 flag</td><td>IDA + Frida/Unicorn/unidbg</td></tr>
-<tr><td>反调试与反 Hook</td><td>检测调试器/Frida/模拟器后退出</td><td>定位检测并绕过</td></tr>
-<tr><td>加固脱壳</td><td>整体壳/抽取壳/自定义 linker</td><td>内存 dump、修复、回编</td></tr>
-<tr><td>协议与网络</td><td>自定义协议、抓包重放</td><td>抓包、协议解析、签名</td></tr>
-<tr><td>Native/VMP</td><td>自定义虚拟机字节码</td><td>trace、语义表、反汇编</td></tr>
-<tr><td>跨平台/游戏</td><td>IL2CPP/Flutter/Lua</td><td>对应框架工具</td></tr>
+<thead><tr><th>类型</th><th>典型形式</th><th>考查能力</th></tr></thead><tbody>
+<tr><td>逆向逻辑</td><td>Java/smali 校验、算法还原、flag 拼接</td><td>反编译、动态调试、脚本复现</td></tr>
+<tr><td>Native 算法</td><td>so 中加密/校验、JNI 调用</td><td>IDA/Ghidra、Frida Hook、ARM64 阅读</td></tr>
+<tr><td>反调试/反模拟</td><td>检测调试器/模拟器、自修改代码</td><td>动态分析、绕过环境检测的思路（授权靶场）</td></tr>
+<tr><td>壳与混淆</td><td>加固、类抽取、字符串加密</td><td>脱壳、内存 dump、去混淆</td></tr>
+<tr><td>协议与网络</td><td>自定义 TCP、加密请求、重放</td><td>抓包、协议解析、签名还原</td></tr>
+<tr><td>隐蔽通信/杂项</td><td>隐写、资源藏密文、传感器/输入事件</td><td>信息提取、脚本处理、观察力</td></tr>
 </tbody></table></div>
+
 <h2 id="sec-2">TK05.2 解题通用流程</h2>
 <ol>
-<li>**信息收集**：文件类型、哈希、包名、是否有壳、是否有 so、资源与字符串。</li>
-<li>**找入口**：MainActivity、Application、JNI_OnLoad、native 导出函数、assets 配置。</li>
-<li>**定位校验**：搜 flag、成功/失败提示、加密 API、关键比较。</li>
-<li>**动态验证**：用 Frida hook 看输入输出、调用栈、返回值。</li>
-<li>**复现**：用 Python 写算法或从 so 提取逻辑，算出 flag。</li>
-<li>**复盘**：记录关键步骤、踩坑与可复用的脚本。</li>
+<li><strong>信息收集</strong>：看 APK 结构、Manifest、dex/so、assets、资源，运行看界面提示；</li>
+<li><strong>定位线索</strong>：搜索 flag、提示语、错误字符串、类名/资源名，追踪引用；</li>
+<li><strong>静态分析</strong>：反编译 Java/smali 或 Native，先理清校验逻辑；</li>
+<li><strong>动态验证</strong>：模拟器/真机运行，Frida Hook 输入输出，或改本地分支验证；</li>
+<li><strong>脚本复现</strong>：把算法写成 Python 等纯代码，用题目输入验证得到 flag；</li>
+<li><strong>检查边界</strong>：多输入测试、注意编码/字节序/长度；</li>
+<li><strong>记录</strong>：写题解，记关键地址与思路。</li>
 </ol>
+<p>不要一上来就跑自动化脱壳/爆破脚本；先理解题目的考点，省时间也学得扎实。</p>
+
 <h2 id="sec-3">TK05.3 题库来源</h2>
-<p>公开的 KCTF、各类 CTF 比赛的 Android Reverse 题目、52pojie 的 CrackMe 与安卓逆向板块、看雪论坛的练习题、高校课程靶场，以及 GitHub 上的 Android 逆向学习仓库。做题时注意题目版权与分享规则。</p>
-<p>也可以复现经典案例：经典 Android 逆向题、开源加固方案的 Demo、主流混淆 Demo（OLLVM/VMP），作为自建题库。</p>
-<h2 id="sec-4">TK05.4 自建靶场</h2>
-<p>想练特定能力，可以自己做题：</p>
 <ul>
-<li>写一个带 JNI 校验的 APK，用简单异或/哈希算 flag，练 so 分析与 unidbg。</li>
-<li>加一层简单的调试检测（ptrace/status），练 D 检测定位。</li>
-<li>用开源 OLLVM 编一个小函数，练去平坦化与反混淆。</li>
-<li>做一个自定义 VMP 解释器，练语义表与字节码还原。</li>
-<li>做一个带 pinning 的 OkHttp 请求，练抓包与 pinning 定位。</li>
+<li>公开 CTF 赛题（如各类 CTF 平台的 Android/Mobile 分类），优先选允许公开复盘的题目；</li>
+<li>开源靶场项目与教学实验 App（自己编译或公开示例）；</li>
+<li>官方文档与安全社区的学习题（如 OWASP MASTG 的演示应用）；</li>
+<li>自己出题：把课堂知识点做成小 App 或 so，练习完整流程。</li>
 </ul>
-<p>自建靶场的好处是源码自己知道、难度可控，而且可以逐步加防护，观察每一步对分析的影响。</p>
+<p>做题时注意遵守平台规则：不攻击赛事基础设施、不泄露未公开题目与 flag、不传播商业应用破解成果。</p>
+
+<h2 id="sec-4">TK05.4 自建靶场</h2>
+<p>自建靶场是提升最快的方式：你可以控制变量的复杂度，并反复验证工具链。</p>
+<ol>
+<li><strong>Java 层校验</strong>：输入字符串经变换与常量比较，练 smali/Frida；</li>
+<li><strong>Native 校验</strong>：C 写简单加密/哈希/异或，编译成 ARM64 so，经 JNI 调用，练 IDA 与 Hook；</li>
+<li><strong>协议题</strong>：自建测试服务端 + 客户端签名，练抓包与重放（仅本地）；</li>
+<li><strong>保护题</strong>：对自建 App 加混淆/壳（使用合法工具），练脱壳；</li>
+<li><strong>反调试题</strong>：加入 TracerPid/时序检测，练定位与绕过思路（仅自己的靶场）。</li>
+</ol>
+<p>把每道题的目标、预期解法、常见坑写进 README，形成自己的题库。</p>
+
 <h2 id="sec-5">TK05.5 刷题路线</h2>
 <div class="tbl"><table>
-<thead><tr><th>阶段</th><th>目标</th><th>做题类型</th></tr></thead><tbody>
-<tr><td>入门</td><td>熟悉工具与 smali</td><td>简单 Java 逻辑题、字符串题</td></tr>
-<tr><td>进阶</td><td>native 与动态调试</td><td>简单 so 算法题、Frida hook 题</td></tr>
-<tr><td>提高</td><td>混淆与保护</td><td>OLLVM 题、简单壳题、反调试题</td></tr>
-<tr><td>实战</td><td>综合链路</td><td>多解、多步骤、真实 App 风格的题</td></tr>
+<thead><tr><th>阶段</th><th>目标</th><th>建议练习</th></tr></thead><tbody>
+<tr><td>入门</td><td>能用 jadx、adb、基础 Frida</td><td>Java 字符串校验、简单资源题</td></tr>
+<tr><td>进阶</td><td>能读 ARM64、用 IDA/Ghidra、写 Hook</td><td>Native 简单算法、JNI 参数题</td></tr>
+<tr><td>提高</td><td>能处理协议、混淆、轻量加固</td><td>自定义 TCP、字符串加密、简单壳</td></tr>
+<tr><td>综合</td><td>能拆多阶段链路并写脚本</td><td>比赛综合题、自建靶场组合题</td></tr>
 </tbody></table></div>
-<p>不要只刷自己擅长的类型，刻意练薄弱环节：不会 so 就集中做 so，不会协议就练抓包重放。</p>
+<p>每阶段至少独立完成几题再往上；卡住超过一定时间先看提示或复盘，不要死磕到放弃兴趣。</p>
+
 <h2 id="sec-6">TK05.6 记录与复盘</h2>
-<p>每题写一份简短复盘：题目来源、难度、考点、关键步骤、使用的工具与脚本、卡住的地方、下次改进。把通用脚本沉淀到自己的工具库。</p>
-<p>复盘时补上“如果题目换了保护/换了版本，我该怎么调整”，比记录答案更重要。</p>
+<ul>
+<li>题解模板：题目信息、考点、分析过程、关键证据（地址/日志/截图）、最终脚本、踩坑；</li>
+<li>脚本要能重复运行，注明环境与依赖；</li>
+<li>把可复用的 Frida/IDAPython 片段沉淀成工具；</li>
+<li>复盘哪些步骤走了弯路、下次如何快速判断；</li>
+<li>定期回顾旧题，检验技能是否巩固。</li>
+</ul>
+
 <h2 id="sec-7">TK05.7 比赛注意事项</h2>
-<p>遵守比赛规则（禁止攻击比赛平台、禁止获取他人 flag）；注意题目附件可能带恶意代码，在隔离环境打开；团队分工时统一记录进度与思路。</p>
+<ul>
+<li>读清规则：是否允许联网、使用工具、与他人协作；</li>
+<li>保护好 flag 与解题过程，不泄露、不攻击平台；</li>
+<li>时间管理：先拿稳分题，卡题设上限；</li>
+<li>比赛环境隔离，不要运行来源不明的附件样本；</li>
+<li>把不会的题记下来，赛后补知识点。</li>
+</ul>
 <figure class="flow" data-key="tk05_flow">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -294,13 +319,14 @@
 </figure>
 <h2 id="sec-8">TK05.8 本章自测</h2>
 <ul>
-<li>安卓 CTF 常见题型有哪些？</li>
-<li>解题通用流程的六个步骤是什么？</li>
-<li>自建靶场可以练哪些能力？</li>
-<li>为什么刷题要刻意练薄弱类型？</li>
-<li>复盘应重点记录什么？</li>
+<li>CTF 安卓题常见类型有哪些？各考什么能力？</li>
+<li>通用解题流程的步骤是什么？</li>
+<li>如何自建 Android 逆向靶场？</li>
+<li>刷题路线应如何分阶段？</li>
+<li>题解和复盘应记录哪些内容？</li>
+<li>参加 CTF 比赛要注意哪些规则与安全事项？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>CTF 是低成本练习场：把每个题型走完一遍并复盘，形成自己的脚本库与判断力。自建靶场能帮你理解“防护加一层，分析难一点”的真实关系。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>CTF 是分项练习场：按「信息收集—定位—静态—动态—脚本复现—验证—复盘」解题，建议自建靶场控制难度。刷题重在理解链路和沉淀工具，不要只背 flag；比赛与做题都要遵守规则和安全边界。</div></aside>
 </article>
 <div class="pager"><a href="tk04-virtual.html"><span class="dir">上一讲</span>TK04 多开、容器与虚拟化</a><a href="t01.html" style="text-align:right"><span class="dir">下一讲</span>T01 训练营一：给自写靶场 App 加一道检测，再绕过它</a></div>
 </main>

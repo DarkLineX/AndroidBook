@@ -221,46 +221,62 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">TK04</span><h1>多开、容器与虚拟化</h1><p class="ch-en">从应用虚拟化到云手机：它们如何工作，又留下了什么痕迹</p></div>
-<p class="lead">多开方案经历了多用户、应用虚拟化（VirtualApp 类）、系统双开、云手机几种形态。它们的实现机制不同，留下的痕迹也不同，检测与逆向的思路也就不一样。</p>
+<p class="lead">多开方案经历了多用户、应用虚拟化（VirtualApp 类）、系统双开、云手机几种形态。它们的实现机制不同，留下的痕迹也不同，检测与逆向的思路就不一样。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>“多开”看起来只是登录两个微信，但底层要么是系统多用户、要么是容器在宿主 App 里模拟了一套 Android 环境、要么干脆在云端跑了一台真机。理解哪一种，才能理解它的目录重定向、权限差异和检测特征。</p>
+<p>多开就像「一套房子里隔出几个独立单间」：系统多用户是在楼下开了几个门牌；系统双开/工作资料是把房间分成两个保险柜；应用虚拟化是在一个房间里用屏风隔出假房间，住户以为自己在独立屋里，其实水电总表都在宿主手里；云手机则干脆把房子搬到远程。</p>
+<p>逆向或测试时，要看清是哪一种：是系统级隔离，还是用户态「假环境」。两者留下的文件、进程、类路径和权限痕迹完全不同。</p>
 </div></aside>
+
 <h2 id="sec-1">TK04.1 多开的几种形态</h2>
 <div class="tbl"><table>
-<thead><tr><th>形态</th><th>原理</th><th>代表</th><th>特征</th></tr></thead><tbody>
-<tr><td>系统多用户/工作资料</td><td>Android 多用户机制，隔离用户数据</td><td>系统分身/工作资料</td><td>独立 userId、独立数据目录</td></tr>
-<tr><td>应用虚拟化容器</td><td>宿主进程内加载目标 APK 并 hook 系统服务重定向</td><td>VirtualApp 类</td><td>同一进程/uid、路径重定向、Hook 系统服务</td></tr>
-<tr><td>厂商双开</td><td>系统级克隆用户与应用数据</td><td>各 ROM 的应用分身</td><td>独立 userId 或平行空间</td></tr>
-<tr><td>云手机</td><td>云端真机 + 远程画面与输入</td><td>云手机平台</td><td>远程调试、IP 集中、在线时长异常</td></tr>
+<thead><tr><th>形态</th><th>机制</th><th>常见场景</th></tr></thead><tbody>
+<tr><td>Android 多用户</td><td>系统原生用户隔离（UserManager）</td><td>系统分身、测试账号</td></tr>
+<tr><td>工作资料（Work Profile）</td><td>Android for Work 设备/配置文件</td><td>企业办公隔离</td></tr>
+<tr><td>厂商应用双开</td><td>系统层多开/数据隔离（各厂商实现不同）</td><td>微信/QQ 双开</td></tr>
+<tr><td>应用虚拟化（VirtualApp 等）</td><td>用户态容器：宿主进程加载目标 APK，Hook 系统 API/PMS/AMS</td><td>第三方多开/插件容器</td></tr>
+<tr><td>云手机</td><td>远程虚拟设备/数据中心真机</td><td>云游戏、批量测试</td></tr>
 </tbody></table></div>
+<p>不同形态的兼容性和风险差别很大：系统级方案较稳定，虚拟化容器兼容性依赖 Hook 实现，云手机涉及远程数据与隐私。</p>
+
 <h2 id="sec-2">TK04.2 应用虚拟化原理</h2>
-<p>以 VirtualApp 为代表的容器方案：宿主 App 启动一个虚拟进程，在里面通过自定义 ClassLoader 加载目标 App 的 dex，同时对 AMS/PMS、文件系统、Intent 等做 Hook，让目标 App 以为自己安装并运行在独立环境里。</p>
-<p>关键机制：</p>
-<ul>
-<li>**类加载**：用 DexClassLoader 加载目标 APK 的 dex 与 so，修复对宿主 context 的引用。</li>
-<li>**组件代理**：把目标 App 的 Activity 替换成宿主里的代理 Activity，保存原始 Intent 转发。</li>
-<li>**系统服务 Hook**：改 <code>getPackageInfo</code>、<code>getFilesDir</code>、<code>getInstalledPackages</code> 等返回值。</li>
-<li>**文件重定向**：把目标 App 的 IO 重定向到容器目录（同一 uid 下）。</li>
-</ul>
-<h2 id="sec-3">TK04.3 系统多用户与工作资料</h2>
-<p>Android 原生支持多用户：每个用户有独立 userId（0、10、11…）、独立应用数据与权限。工作资料（Work Profile）通过 DevicePolicyManager 管理，企业应用与个人应用隔离。</p>
-<p>对逆向的影响：同一包名在不同用户下有不同的数据目录与进程；adb 操作需要指定 <code>--user</code>；某些检测会看用户数量、是否受管理、是否工作资料。</p>
-<h2 id="sec-4">TK04.4 分身环境检测</h2>
-<p>检测容器多在“路径与系统服务返回值是否合理”上做交叉验证：</p>
+<p>VirtualApp 类方案的核心是「让宿主进程运行未安装的 APK」：</p>
 <ol>
-<li>包信息里的 <code>sourceDir</code>/<code>dataDir</code> 是否指向目标 App 的正常路径。</li>
-<li>同一 uid 下是否运行多个包进程，或进程命令行与包名不匹配。</li>
-<li><code>getPackageManager().getInstalledPackages</code> 的结果与 <code>/proc</code> 里实际进程是否一致。</li>
-<li>类加载器与堆栈里是否出现容器类或宿主包名。</li>
-<li>文件读写路径是否是容器目录、是否出现重定向痕迹。</li>
+<li><strong>加载</strong>：创建自定义 ClassLoader/DexClassLoader 加载目标 APK 的 dex 与资源；</li>
+<li><strong>代理</strong>：在 Manifest 中预注册代理 Activity/Service/Provider，把目标组件映射到代理组件启动；</li>
+<li><strong>Hook 系统服务</strong>：通过动态代理/反射/art 层 Hook，把 getPackageName、getApplicationInfo、getInstalledPackages、token 等返回值改成目标包信息；</li>
+<li><strong>重定向路径</strong>：把目标应用的 Context/文件目录重定向到容器私有目录；</li>
+<li><strong>加载 native</strong>：为目标 APK 解压/加载其 so，处理 ABI 与 JNI 回调。</li>
 </ol>
+<p>这些 Hook 会在运行时留下痕迹：调用栈出现宿主/代理类、包管理器返回值与真实安装列表不一致、私有目录路径异常、类加载器层次复杂。</p>
+
+<h2 id="sec-3">TK04.3 系统多用户与工作资料</h2>
+<p>系统多用户下，每个用户有独立 UID 范围、数据目录与应用实例，应用看到的 <code>userId</code>、持久化路径与进程名可能带用户编号；工作资料由 DevicePolicyManager 管理，文件可能通过 FileProvider 跨 profile 访问。对普通应用来说，系统多开会有不同的 <code>UserHandle</code>、进程名/路径特征，但不会像用户态容器那样改变包管理返回值。测试时应区分「系统级合法隔离」与「容器伪装」。</p>
+
+<h2 id="sec-4">TK04.4 分身环境检测</h2>
+<ul>
+<li>检查运行路径是否非常规（如 <code>/data/user/0/&lt;宿主包名&gt;</code> 下存在多个应用目录、外部存储路径异常）；</li>
+<li>检查进程名、UID、Activity 类名是否被代理；</li>
+<li>检查 PackageManager 查询结果与 <code>/proc/self/maps</code>、classloader 中的目标包是否一致；</li>
+<li>扫描容器框架的特征类、so、文件、服务与广播；</li>
+<li>服务端观察多实例共享设备指纹导致的异常行为。</li>
+</ul>
+<p>检测方要注意误报：企业工作资料、厂商双开也属于合法多开。评估应区分风险场景，提供合理兼容策略。</p>
+
 <h2 id="sec-5">TK04.5 云手机与虚拟化</h2>
-<p>云手机在云端运行 Android 实例，用户通过视频流操作。它从系统和硬件看都是“真机”，但可能暴露：网络 IP 属于数据中心、延迟/画面编码特征、长时间在线、设备相同而账号分散（群控）。</p>
-<p>系统虚拟化方面，Android 13+ 引入 pKVM/AVF 做受保护虚拟机；模拟器侧有 QEMU。对分析者来说，理解虚拟化层的设备模型与差异，有助于识别“看起来像真机却不像真实硬件”的环境。</p>
+<p>云手机把 Android 实例跑在云端（虚拟化容器或真机阵列），用户通过流媒体操作。特点：</p>
+<ul>
+<li>设备信息可能与真实硬件不一致（虚拟化驱动、云厂商定制属性）；</li>
+<li>网络出口为机房 IP，多用户共享宿主机资源；</li>
+<li>可能无 SIM、传感器数据简化、性能时延波动；</li>
+<li>安全风险：数据离开本地，云服务商可接触设备状态。</li>
+</ul>
+<p>研究和测试云手机时，注意账号隔离与数据合规，不在共享实例中登录敏感账号。</p>
+
 <h2 id="sec-6">TK04.6 测试与合规</h2>
-<p>多开与容器常用于测试自动化、隔离运行与隐私场景，也常被灰产用于批量账号。研究时应限定在自有或授权样本，检测他人应用的多开环境用于安全评估时需注意授权与法律边界。</p>
+<p>多开/容器测试建议用自己控制的应用和测试账号，验证隔离性、数据残留、兼容性与安全边界。不要用多开进行刷量、薅羊毛、多账号作弊或绕过应用风控。对 App 开发者，检测多开要有明确业务理由，并保护用户隐私；对安全研究者，分析容器框架有助于评估数据隔离和权限滥用风险。</p>
+
 <h2 id="sec-7">TK04.7 总结</h2>
-<p>多开检测的核心是“交叉验证”：进程、包信息、路径、ClassLoader 与系统服务返回之间任何不一致都是信号。理解容器重定向哪些 API，才知道它会在哪些地方露出破绽。</p>
+<p>多开的形态决定其痕迹：系统级多用户/工作资料主要改变用户与数据隔离；应用虚拟化通过用户态 Hook 伪造运行环境，留下代理组件与路径异常；云手机则引入硬件/网络差异。分析时先确定形态，再看检测点，避免用同一套特征误伤。</p>
 <figure class="flow" data-key="tk04_flow">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -283,13 +299,14 @@
 </figure>
 <h2 id="sec-8">TK04.8 本章自测</h2>
 <ul>
-<li>多开有哪几种实现形态？</li>
-<li>应用虚拟化容器通常 Hook 了哪些系统服务？</li>
-<li>为什么说多开检测核心是交叉验证？</li>
-<li>云手机与真机有哪些可观测差异？</li>
-<li>Android 多用户对 adb 与数据目录有什么影响？</li>
+<li>多开有哪些主要形态？各自机制是什么？</li>
+<li>应用虚拟化容器如何让未安装 APK 运行？会留下哪些痕迹？</li>
+<li>系统多用户/工作资料与用户态容器有何区别？</li>
+<li>分身环境检测常见有哪些方面？如何减少误报？</li>
+<li>云手机有哪些环境和安全特点？</li>
+<li>多开测试的合规边界是什么？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>多开方案分系统、容器、云端三类。理解它们各自重定向与隔离的机制，就能找到路径、进程与类加载器上的不一致，从而识别环境。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>多开从系统多用户、工作资料到 VirtualApp 类容器和云手机，机制与痕迹各不相同。容器靠代理组件、ClassLoader 与系统 API Hook 伪造环境；检测需区分合法隔离与异常容器，并注意误报、隐私与合规。</div></aside>
 </article>
 <div class="pager"><a href="tk03-keepalive.html"><span class="dir">上一讲</span>TK03 保活、进程优先级与墓碑机制</a><a href="tk05-ctf.html" style="text-align:right"><span class="dir">下一讲</span>TK05 安卓 CTF 与训练题库</a></div>
 </main>

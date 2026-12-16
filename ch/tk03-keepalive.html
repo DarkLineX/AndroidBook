@@ -223,49 +223,66 @@
 <div class="ch-head"><span class="ch-no">TK03</span><h1>保活、进程优先级与墓碑机制</h1><p class="ch-en">系统想省电，App 想活着：后台进程的攻防</p></div>
 <p class="lead">Android 的后台管理一直在收紧：进程优先级、LMKD 杀进程、Doze、后台启动限制、Cached app freezer。理解这些机制，才能看懂保活手段为何失效，以及如何分析 App 的后台行为。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>保活从早期的“双进程互拉、1 像素”演变到现在更多依赖前台服务、推送通道与系统白名单。做分析时，重点不是帮 App 保活，而是理解它用了什么方式占资源、系统如何限制、以及如何检测异常保活。</p>
+<p>手机内存和电量有限，系统像一个精打细算的管家：前台正在用的 App 是贵宾，随时都在眼前；切到后台就降级成「已缓存」，内存紧张时先请它离开（杀进程）。后来管家还学会了「让缓存应用先站着别动」（freezer），省电又不关掉。</p>
+<p>很多 App 想尽办法赖着不走（保活），系统则不断加规则限制。分析后台行为时，先看它用了哪种手段、触发了系统哪条规则。</p>
 </div></aside>
+
 <h2 id="sec-1">TK03.1 进程优先级与 LMKD</h2>
-<p>Android 按进程重要性调整 oom_adj 分数：前台进程最重要，依次是可见、服务、后台、缓存。内存不足时 LMKD 会选择分数最低的进程杀掉。</p>
-<div class="tbl"><table>
-<thead><tr><th>进程状态</th><th>典型 oom_adj</th><th>说明</th></tr></thead><tbody>
-<tr><td>前台</td><td>0</td><td>用户正在交互</td></tr>
-<tr><td>可见</td><td>1-2</td><td>可见但不在前台</td></tr>
-<tr><td>服务</td><td>4-7</td><td>有运行中的 Service</td></tr>
-<tr><td>缓存/后台</td><td>8+</td><td>可随时被杀</td></tr>
-<tr><td>原生/系统</td><td>负数</td><td>系统进程</td></tr>
-</tbody></table></div>
+<p>Android 给进程分优先级（oom_adj / procstate）：前台、可见、前台服务、后台、缓存等，数值越大越容易被杀。内存不足时，<code>lmkd</code>（Low Memory Killer Daemon）根据内存压力、进程优先级与杀进程策略回收进程；现代系统也支持通过 PSI（压力阻塞信息）判断内存压力。开发者可通过 <code>dumpsys meminfo</code>、<code>dumpsys activity processes</code> 观察进程状态；<code>/proc/&lt;pid&gt;/oom_adj</code> 在部分旧版本可读。</p>
+
 <h2 id="sec-2">TK03.2 常见保活手段</h2>
 <ul>
-<li>**前台服务**：常驻通知，优先级高；Android 8+ 需要通知，12+ 限制从后台启动。</li>
-<li>**JobScheduler / WorkManager**：系统调度，受最小间隔与 Doze 限制。</li>
-<li>**推送通道**：厂商推送拉起进程，可靠性依赖厂商与用户设置。</li>
-<li>**无障碍服务**：系统级服务，可监听与拉起；审核严格。</li>
-<li>**设备管理员**：高权限常驻；安全软件会重点检查。</li>
-<li>**账户同步/定时唤醒**：通过 SyncAdapter、AlarmManager 精确闹钟（新系统限制）。</li>
-<li>**双进程/守护**：互相拉起，现代系统后台启动限制下基本失效。</li>
-<li>**1 像素/播放无声音频**：旧技巧，新系统已限制且容易被检测。</li>
+<li><strong>前台服务 + 通知</strong>：合法但需展示通知，受后台启动与通知权限限制；</li>
+<li><strong>双进程/守护进程</strong>：互相拉起或 ptrace 守护，高版本受限制且有风险；</li>
+<li><strong>JobScheduler/WorkManager/定时任务</strong>：系统调度，频率受限，适合延迟任务；</li>
+<li><strong>Account/SyncAdapter、推送唤醒</strong>：通过系统账号或厂商推送触发；</li>
+<li><strong>跳转到后台白名单/电池优化例外</strong>：需用户授权；</li>
+<li><strong>利用漏洞或厂商兼容性</strong>：不稳定且可能违规，不建议使用。</li>
 </ul>
+<p>分析 App 是否保活，不只看代码里有没有拉起逻辑，还要实际验证在切后台、息屏、Doze 后进程是否存活、网络是否活动。</p>
+
 <h2 id="sec-3">TK03.3 现代系统限制</h2>
-<p>Android 8+ 限制后台服务与隐式广播；Doze 限制网络与唤醒；Android 12+ 限制后台启动前台服务、大致位置与精确闹钟权限；Android 13+ 通知权限需申请；Android 14+ 对前台服务类型与权限进一步收紧。</p>
-<p>分析 App 是否能保活，不要只看它注册了多少 Service，还要看系统是否允许它在后台启动，以及是否被用户或系统加入受限名单。</p>
+<div class="tbl"><table>
+<thead><tr><th>机制</th><th>作用</th></tr></thead><tbody>
+<tr><td>Doze/App Standby</td><td>屏幕关闭/长时间未用后延迟网络、任务与唤醒锁</td></tr>
+<tr><td>后台启动限制（Android 10+）</td><td>限制后台启动 Activity/服务</td></tr>
+<tr><td>前台服务类型（Android 14+）</td><td>必须声明具体类型与用途，否则异常</td></tr>
+<tr><td>电池优化/省电模式</td><td>限制后台 CPU、网络与唤醒</td></tr>
+<tr><td>厂商 ROM 策略</td><td>更激进的一键清理/自启动管理</td></tr>
+</tbody></table></div>
+<p>不同版本 API 行为不同，分析时以目标系统实际行为为准，不要拿旧版经验套新版。</p>
+
 <h2 id="sec-4">TK03.4 墓碑机制（Cached app freezer）</h2>
-<p>从 Android 10 左右开始，系统会把缓存进程“冻结”而不是立即杀掉：基于 cgroup v2 freezer，被冻结的进程不占用 CPU，但仍保留内存与状态，切换回来时解冻，启动更快。</p>
-<p>这意味着“进程还活着”不等于“代码还在跑”：被冻结的进程无法执行任务、无法收网络。检测冻结状态可以看 <code>/proc/<pid>/cgroup</code> 中的 <code>frozen</code> 字段或相关 cgroup 路径。</p>
-<h2 id="sec-5">TK03.5 保活检测与分析方法</h2>
-<p>安全与性能分析时，可以通过系统状态观察后台行为：</p>
+<p>Android 11+ 引入 Cached app freezer：缓存进程被「冻结」（通过 cgroup freezer 等机制），不消耗 CPU，但保留在内存中；用户再次打开时可快速解冻恢复。它不是「保存完整执行现场到磁盘再恢复」的传统休眠，是内核冻结进程的机制。对开发者的影响：</p>
 <ul>
-<li><code>dumpsys activity processes</code> 看进程状态、oom_adj、冻结状态。</li>
-<li><code>dumpsys activity services</code> 看前台服务与绑定关系。</li>
-<li><code>ps -A -o PID,NAME,STAT</code> 与 <code>/proc/<pid>/status</code> 看进程是否存活。</li>
-<li>logcat 过滤 ActivityManager、JobScheduler、AlarmManager 相关日志。</li>
-<li>hook <code>startForeground</code>、<code>JobScheduler.schedule</code>、<code>AlarmManager.setExact</code> 看 App 的保活调用。</li>
+<li>被冻结的缓存进程不会运行代码，定时器/网络线程暂停；</li>
+<li>需要在解冻后正确处理状态恢复与数据刷新；</li>
+<li>不要依赖后台缓存进程定时执行任务，应使用 WorkManager/前台服务等受系统调度的机制；</li>
+<li>分析 App 时，看到进程存在但无网络/日志，可能只是被冻结。</li>
 </ul>
+<p>可通过 <code>dumpsys activity processes | grep -i freeze</code> 等观察冻结状态（不同版本输出不同）。</p>
+
+<h2 id="sec-5">TK03.5 保活检测与分析方法</h2>
+<ol>
+<li>准备测试环境，清除数据、关闭电池优化白名单（先测默认状态）；</li>
+<li>启动 App 后切后台、息屏，设定时间点采样进程状态、CPU/网络/唤醒锁；</li>
+<li>用 <code>dumpsys activity services</code>、<code>dumpsys alarm</code>、<code>dumpsys jobscheduler</code>、<code>dumpsys power</code> 查看任务与唤醒锁；</li>
+<li>记录日志与通知，判断是否使用前台服务/推送/Job 触发的业务行为；</li>
+<li>验证在 Doze 与电池优化下的实际差异，并在多个厂商 ROM 复测。</li>
+</ol>
+<p>研究 App 的后台行为时，也应遵循授权与隐私边界，不利用保活机制干扰他人设备或逃避系统管理。</p>
+
 <h2 id="sec-6">TK03.6 合规与厂商兼容</h2>
-<p>各厂商 ROM 对后台管理差异很大（白名单、自启动管理、省电策略），同一套保活方案在不同品牌上表现不同。做兼容测试时要覆盖主流厂商；做合规评估时，要关注 App 是否滥用高权限、是否在用户不知情下拉起。</p>
-<p>不要用保活技术做恶意常驻或绕过用户控制；分析报告应指出不合规的保活行为与改进建议。</p>
+<ul>
+<li>前台服务必须与用户可见的持续任务对应，不得滥用；</li>
+<li>遵守后台定位/后台网络/精确闹钟等权限政策；</li>
+<li>提供用户可关闭的后台设置，尊重电池优化与休眠；</li>
+<li>厂商推送是消息触达的合规替代方案，但不能用来静默唤醒做无关操作；</li>
+<li>测试覆盖不同厂商 ROM，因为省电策略差异很大。</li>
+</ul>
+
 <h2 id="sec-7">TK03.7 总结</h2>
-<p>保活是资源与体验的平衡问题。理解进程优先级、冻结与后台限制，能让你看懂 App 的后台策略，也能判断一个“总是掉线”的问题是系统限制、网络问题还是保活失效。</p>
+<p>保活不是「一根魔法命令」，而是与系统优先级、内存回收、Doze、冻结和厂商策略持续博弈。正确的产品设计是减少对常驻的依赖，用系统调度的机制完成延迟任务，用推送完成消息触达；分析者则通过系统状态与日志还原 App 到底靠什么活着。</p>
 <figure class="flow" data-key="tk03_flow">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -286,13 +303,14 @@
 </figure>
 <h2 id="sec-8">TK03.8 本章自测</h2>
 <ul>
-<li>Android 进程优先级与 oom_adj 大致如何划分？</li>
-<li>现代 Android 有哪三类后台限制？</li>
-<li>墓碑/冻结机制下进程状态是什么样？</li>
-<li>分析 App 保活行为可以用哪些系统命令？</li>
-<li>为什么同一保活方案在不同厂商 ROM 上表现不同？</li>
+<li>Android 进程优先级与 LMKD 如何决定杀哪个进程？</li>
+<li>常见保活手段有哪些？各有什么限制？</li>
+<li>Doze、后台启动限制和前台服务类型分别解决什么问题？</li>
+<li>Cached app freezer 是什么？它和传统休眠有什么区别？</li>
+<li>如何分析一个 App 的后台保活行为？</li>
+<li>保活设计在合规上要注意什么？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>保活分析要同时看 App 用了什么组件与系统允许什么。进程优先级、Doze 与冻结机制决定了实际效果；分析时借助 dumpsys 与 hook，看清真实行为而非静态猜测。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>保活的本质是与系统内存/电量管理竞争。现代 Android 通过 Doze、后台限制、前台服务类型与缓存进程冻结收紧后台行为；开发应使用系统调度与推送，分析通过 dumpsys/日志/进程状态还原实际机制，并注意授权合规。</div></aside>
 </article>
 <div class="pager"><a href="ms06-vuln.html"><span class="dir">上一讲</span>MS06 Android 漏洞全景：组件、Native 与利用链</a><a href="tk04-virtual.html" style="text-align:right"><span class="dir">下一讲</span>TK04 多开、容器与虚拟化</a></div>
 </main>

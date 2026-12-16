@@ -223,57 +223,66 @@
 <div class="ch-head"><span class="ch-no">MS04</span><h1>OWASP MASTG / MASVS 移动应用安全测试</h1><p class="ch-en">用一套公开标准，把“感觉不安全”变成可复核的测试结论</p></div>
 <p class="lead">OWASP MASTG（移动应用安全测试指南）与 MASVS（安全验证标准）给出了 Android/iOS 测试的控制项与测试方法。它们不是考试提纲，而是可以按项执行的测试清单。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>做安全评估最怕漏项。MASTG 把存储、加密、网络、平台交互、代码质量、抗逆向与隐私拆成控制项，每一项都有对应的测试步骤和工具建议。</p>
+<p>安全测试最怕两件事：漏测和拍脑袋。MASTG/MASVS 像一张标准化体检表：要查哪些项目（存储、网络、认证、抗逆向……）、每一项怎么查、结果怎么记录，都有公开参考。</p>
+<p>它们不是让你照抄一个「通过/不通过」，而是帮你建立可复核的证据链：测了哪些项、用什么方法、结果是什么、还有哪些没覆盖。</p>
 </div></aside>
+
 <h2 id="sec-1">MS04.1 MASTG 与 MASVS 是什么</h2>
-<p>MASVS 是“要求”：应用应该满足哪些安全控制。MASTG 是“怎么做”：针对每个控制项的具体测试方法、工具与绕过技巧。两者配套使用，适用于渗透测试、开发自测与合规评估。</p>
-<div class="tbl"><table>
-<thead><tr><th>文档</th><th>作用</th><th>用法</th></tr></thead><tbody>
-<tr><td>MASVS</td><td>安全控制清单与等级</td><td>确定测试范围与通过标准</td></tr>
-<tr><td>MASTG</td><td>测试用例与操作方法</td><td>逐项执行并记录结果</td></tr>
-<tr><td>MASTG 工具与脚本</td><td>Frida/objection 等辅助</td><td>提高执行效率</td></tr>
-</tbody></table></div>
+<ul>
+<li><strong>MASVS</strong>：安全验证标准，按领域给出「应用应该满足什么」（如存储安全、网络安全、认证、平台交互、代码质量、抗逆向/抗篡改）；</li>
+<li><strong>MASTG</strong>：测试指南，给出每条控制项对应的测试方法与工具示例；</li>
+<li><strong>关系</strong>：MASVS 定义要求，MASTG 教你怎么测；报告时可把测试项映射到具体控制项。</li>
+</ul>
+<p>不同版本的分类编号会调整，写报告时注明所依据的版本与条目，避免引用过期编号。</p>
+
 <h2 id="sec-2">MS04.2 MASVS 的主要分类</h2>
 <div class="tbl"><table>
-<thead><tr><th>类别</th><th>关注点</th><th>Android 示例</th></tr></thead><tbody>
-<tr><td>存储</td><td>敏感数据本地存储</td><td>SharedPreferences、SQLite、日志、剪贴板</td></tr>
-<tr><td>加密</td><td>密码学使用</td><td>硬编码密钥、弱算法、随机数</td></tr>
-<tr><td>认证</td><td>身份认证与会话</td><td>本地认证绕过、生物识别、token 存储</td></tr>
-<tr><td>网络</td><td>通信安全</td><td>明文 HTTP、证书校验、pinning</td></tr>
-<tr><td>平台交互</td><td>组件与权限</td><td>导出组件、权限滥用、WebView</td></tr>
-<tr><td>代码质量</td><td>代码与配置安全</td><td>debuggable、备份、混淆、原生库</td></tr>
-<tr><td>抗逆向与抗篡改</td><td>RASP/加固/完整性</td><td>root/调试/Hook 检测、重打包保护</td></tr>
-<tr><td>隐私</td><td>隐私与数据保护</td><td>权限最小化、同意前采集、SDK</td></tr>
+<thead><tr><th>领域</th><th>关注点</th><th>Android 测试示例</th></tr></thead><tbody>
+<tr><td>存储</td><td>敏感数据是否安全存放</td><td>SharedPreferences/数据库/SD 卡/日志是否泄露令牌</td></tr>
+<tr><td>加密</td><td>密码学使用是否正确</td><td>硬编码密钥、弱算法、随机数、密钥管理</td></tr>
+<tr><td>认证</td><td>登录与会话安全</td><td>本地认证绕过、令牌过期、生物识别</td></tr>
+<tr><td>网络</td><td>传输安全</td><td>证书校验、Pinning、明文流量、代理防护</td></tr>
+<tr><td>平台交互</td><td>组件与权限</td><td>导出组件、Intent 重定向、WebView、权限滥用</td></tr>
+<tr><td>代码质量</td><td>编码与配置安全</td><td>调试开关、日志、反编译保护、第三方 SDK</td></tr>
+<tr><td>抗逆向/抗篡改</td><td>保护强度评估</td><td>混淆、壳、完整性校验、反调试、防重打包</td></tr>
 </tbody></table></div>
+
 <h2 id="sec-3">MS04.3 测试流程</h2>
 <ol>
-<li>**准备**：确认范围、授权、目标版本、设备与测试环境；收集 APK/IPA 与账号。</li>
-<li>**静态分析**：解包、看 Manifest、权限、导出组件、硬编码密钥、第三方库、加固与混淆情况。</li>
-<li>**动态分析**：在测试设备上运行，hook 关键 API、抓包、尝试本地认证绕过、检查存储。</li>
-<li>**网络测试**：明文、证书校验、pinning、敏感数据泄露。</li>
-<li>**抗逆向/抗篡改**：root、调试、Frida 检测、重打包签名校验。</li>
-<li>**记录与报告**：按控制项给通过/失败/不适用，附证据与复现步骤。</li>
+<li><strong>范围与授权</strong>：确定 App 版本、平台、测试账号与允许的操作；</li>
+<li><strong>信息收集</strong>：解包、Manifest、权限、SDK、签名与保护特征；</li>
+<li><strong>静态测试</strong>：代码/配置检查，标记候选问题；</li>
+<li><strong>动态测试</strong>：在真机/模拟器与代理环境中验证候选问题；</li>
+<li><strong>记录证据</strong>：步骤、命令/脚本、日志、截图、影响说明；</li>
+<li><strong>报告与复测</strong>：按控制项给结论，修复后回归。</li>
 </ol>
+
 <h2 id="sec-4">MS04.4 常见测试项与工具</h2>
-<div class="tbl"><table>
-<thead><tr><th>测试项</th><th>方法</th><th>工具</th></tr></thead><tbody>
-<tr><td>导出组件</td><td>aapt2/dexdump 查 exported，或 Drozer</td><td>apktool、drozer</td></tr>
-<tr><td>明文流量</td><td>看 network_security_config 与抓包</td><td>mitmproxy、tcpdump</td></tr>
-<tr><td>证书校验/pinning</td><td>代理抓包，观察是否报证书错误</td><td>Frida、objection</td></tr>
-<tr><td>不安全存储</td><td>查看应用目录、日志、剪贴板</td><td>adb、Frida hook</td></tr>
-<tr><td>硬编码密钥</td><td>strings/jadx 搜索 key、secret、token</td><td>jadx、ripgrep</td></tr>
-<tr><td>WebView 配置</td><td>检查 addJavascriptInterface、文件访问</td><td>jadx、Frida</td></tr>
-<tr><td>调试/备份</td><td>Manifest 中 debuggable、allowBackup</td><td>aapt2</td></tr>
-<tr><td>root/模拟器检测</td><td>在受控环境运行看是否退出或降级</td><td>Frida、Magisk</td></tr>
-</tbody></table></div>
+<ul>
+<li><strong>存储检查</strong>：adb/root 查看应用目录、日志输出、备份内容；</li>
+<li><strong>网络检查</strong>：Burp/mitmproxy + Frida 处理 Pinning，抓包看明文/敏感字段；</li>
+<li><strong>组件检查</strong>：静态分析 + drozer/adb 验证导出组件与权限；</li>
+<li><strong>WebView 检查</strong>：配置项（JS 桥、文件访问、调试开关）与加载 URL 白名单；</li>
+<li><strong>代码质量</strong>：APKLeaks/自定义规则扫硬编码密钥、调试标志、日志；</li>
+<li><strong>动态 Hook</strong>：Frida 验证校验逻辑、加密参数与本地认证。</li>
+</ul>
+<p>工具只是手段，结论必须有复现步骤。对误报要人工确认，不能把扫描器输出直接当漏洞报告。</p>
+
 <h2 id="sec-5">MS04.5 抗逆向与抗篡改怎么评</h2>
-<p> MASVS 的抗逆向与抗篡改类不是“一定要无法逆向”，而是评估防护是否与风险匹配：是否有调试检测、完整性校验、加固、混淆、反 Hook、防重打包；这些措施是否能被绕过、绕过成本多高。</p>
-<p>评估时记录“保护存在但可绕过”与“无保护”的区别：前者是纵深防御的一部分，后者是直接暴露。结论要说明绕过所需的工具、时间与技能水平。</p>
+<p>这一领域不是「有壳就通过」，而是评估保护是否与风险匹配：</p>
+<ol>
+<li>识别保护类型（混淆/壳/完整性/反调试/风控）与覆盖范围；</li>
+<li>测试重打包、Hook、内存修改、调试附加能否成功，以及触发什么后果；</li>
+<li>评估是否影响正常用户（兼容性、性能、可访问性）；</li>
+<li>判断关键逻辑是否依赖客户端保护（应放服务端或硬件密钥）；</li>
+<li>结论写清「能绕过什么、不能绕过什么、成本多少」，避免绝对化。</li>
+</ol>
+
 <h2 id="sec-6">MS04.6 报告与评级</h2>
-<p>报告按控制项组织：测试结果（通过/失败/部分通过/不适用）、证据（命令、截图、日志）、影响、复现步骤、修复建议。可按风险等级（高/中/低）或 CVSS 评分。</p>
-<p>不要把“技术绕过成功”直接等同于“严重漏洞”：比如 root 检测在普通风险模型中可能只是“防护较弱”，但如果涉及支付/交易安全，则可提高评级。</p>
+<p>报告可按领域列：测试项、结果（通过/失败/不适用/未测）、证据、风险等级、修复建议。风险评级结合业务影响与利用难度，不要把「检测到 root」与「可远程窃取数据」评成同一级。未测项要说明原因（无授权设备、版本限制等）。</p>
+
 <h2 id="sec-7">MS04.7 自动化工具</h2>
-<p>MobSF 可以做静态 + 动态初筛；objection 与 Frida 脚本可以快速检查常见项；semgrep 可用于源码/反编译规则扫描。但自动化结果只能作为线索，最终要人工复核并记录证据。</p>
+<p>自动化可加速初筛：MobSF、APKLeaks、Semgrep 规则、Frida 脚本流水线等。但自动化结果需要人工验证，尤其是逻辑漏洞、认证绕过和业务风控问题。把自动化输出映射到 MASVS 条目，并保留工具版本与配置，方便复现和回归。</p>
 <figure class="flow" data-key="ms04_flow">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -296,13 +305,14 @@
 </figure>
 <h2 id="sec-8">MS04.8 本章自测</h2>
 <ul>
-<li>MASVS 与 MASTG 分别是什么？</li>
-<li>MASVS 的主要分类有哪些？</li>
-<li>抗逆向与抗篡改类应如何评估？</li>
-<li>为什么不能把“绕过成功”直接等同于严重漏洞？</li>
-<li>评估报告应包含哪些要素？</li>
+<li>MASVS 与 MASTG 分别是什么？两者有什么关系？</li>
+<li>MASVS 通常覆盖哪些安全领域？</li>
+<li>一次完整的安全测试流程包括哪些步骤？</li>
+<li>组件与网络测试的常见工具与方法有哪些？</li>
+<li>抗逆向保护应如何评估？为什么不能「有壳就通过」？</li>
+<li>安全测试报告应包含哪些信息？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>MASTG/MASVS 的价值在于“按项测试、按证据说话”。用它作为清单，既能避免漏项，也能让结论在团队、客户与合规场景中可复核。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>用 MASTG/MASVS 把测试变成可复核的清单：先明确范围与授权，静态找候选、动态做验证，按控制项记录证据与风险等级。自动化只做初筛，结论需人工确认；报告要注明标准版本、未测项与修复建议。</div></aside>
 </article>
 <div class="pager"><a href="ms03-forensics.html"><span class="dir">上一讲</span>MS03 Android 移动取证基础</a><a href="ms05-vuln.html" style="text-align:right"><span class="dir">下一讲</span>MS05 Android 应用漏洞、静态污点与 Fuzz</a></div>
 </main>
