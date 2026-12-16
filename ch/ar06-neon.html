@@ -296,7 +296,103 @@ add  v2.4s,  v2.4s,  v0.4s  ; 4 路并行加法</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
 
-<h2 id="sec-3">AR06.3 本章自测</h2>
+<h2 id="sec-4">AR06.4 浮点指令与调用约定：V 寄存器在函数调用里怎么搬</h2>
+<p>浮点运算用的是标量视图 <code>S</code>（32 位 float）和 <code>D</code>（64 位 double）。调用约定上它们走 <code>V0–V7</code>，和整数参数的 <code>X0–X7</code> 是两套互不干扰的寄存器。</p>
+<div class="tbl"><table>
+<thead><tr><th>指令</th><th>含义</th><th>例子</th></tr></thead><tbody>
+<tr><td><code>fadd</code> / <code>fsub</code> / <code>fmul</code> / <code>fdiv</code></td><td>浮点四则运算</td><td><code>fadd d0, d0, d1</code></td></tr>
+<tr><td><code>fcmp</code></td><td>浮点比较，写 NZCV</td><td><code>fcmp s0, s1</code></td></tr>
+<tr><td><code>scvtf</code> / <code>ucvtf</code></td><td>整数转浮点（有符号 / 无符号）</td><td><code>scvtf d0, w1</code></td></tr>
+<tr><td><code>fcvtzs</code> / <code>fcvtzu</code></td><td>浮点转整数（向零取整）</td><td><code>fcvtzs w0, d0</code></td></tr>
+<tr><td><code>fmov</code></td><td>在通用寄存器和浮点寄存器之间搬位模式</td><td><code>fmov x0, d0</code></td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">float add(float a, float b) { return a + b; }</div>
+<pre><code>fadd s0, s0, s1      ; 两个 float 参数在 s0、s1，结果放 s0
+ret
+
+; 带转换的写法
+scvtf d1, w2         ; int → double
+fmul  d0, d0, d1
+fcvtzs w0, d0        ; double → int（截断）
+fmov  x0, d0         ; 把 double 的位模式原样搬到 x0</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>看到一个函数的参数类型判断不出来时，看它用的是 <code>w0/w1</code> 还是 <code>s0/d0</code>：前者是整数，后者是浮点。同一个函数里两套都出现，说明参数列表里两种类型混着。</div></aside>
+
+<h2 id="sec-5">AR06.5 NEON 常用指令：加载、运算、归约、查表</h2>
+<p>NEON 的代码基本是四种动作的组合：<b>加载</b>一批数据、<b>逐通道运算</b>、<b>归约</b>成一个标量、必要时<b>查表</b>。</p>
+<div class="code">
+<div class="code-title">NEON 指令速览</div>
+<pre><code>ld1  {v0.16b}, [x0], #16     ; 加载 16 字节，指针前进 16
+st1  {v0.16b}, [x1], #16     ; 存回 16 字节
+add  v0.16b, v1.16b, v2.16b  ; 16 个字节逐通道相加
+eor  v3.16b, v3.16b, v0.16b  ; 16 通道并行异或
+umull v4.8h, v0.8b, v1.8b    ; 8 位乘 8 位，结果扩成 16 位
+addp v5.16b, v0.16b, v0.16b  ; 相邻通道两两相加
+addv b0, v5.16b              ; 把 16 个字节全部加起来得标量
+tbl  v0.16b, {v1.16b}, v2.16b ; 查表：v2 的每个字节作索引查 v1
+pmull v0.1q, v1.1d, v2.1d     ; 64×64 多项式乘法（GHASH 用）</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>类别</th><th>典型指令</th><th>看代码时的意义</th></tr></thead><tbody>
+<tr><td>批量访存</td><td><code>ld1</code> / <code>st1</code> / <code>ldr qN</code></td><td>一次 16 字节，说明在按块处理数据</td></tr>
+<tr><td>逐通道运算</td><td><code>add</code> / <code>sub</code> / <code>eor</code> / <code>and</code></td><td>对整块数据做同样的运算</td></tr>
+<tr><td>归约</td><td><code>addv</code> / <code>umaxv</code> / <code>uminv</code></td><td>把一批通道合成一个结果（校验和、最大值）</td></tr>
+<tr><td>查表</td><td><code>tbl</code> / <code>tbx</code></td><td>16 字节表查值，典型是 S 盒或置换表</td></tr>
+<tr><td>多项式乘</td><td><code>pmull</code></td><td>常见于 GHASH（AES-GCM）</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>看到 <code>tbl</code> 就去找那张 16 字节的表（通常在 <code>.rodata</code> 里是个 256 字节的 S 盒，被切成 16 块）。<code>tbl</code> 一带出现，基本可以断定是加密或哈希类的查表运算。</div></aside>
+
+<h2 id="sec-6">AR06.6 AES / SHA 硬件扩展：一眼认出加密</h2>
+<p>ARMv8 的加密扩展把 AES 一轮、SHA 一轮、CRC 一条都做成了指令。它们不会出现在普通代码里，看到就是相关算法。</p>
+<div class="tbl"><table>
+<thead><tr><th>指令</th><th>算法</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>aese</code> / <code>aesd</code></td><td>AES 加密 / 解密一轮</td><td><code>aese</code> 做 AddRoundKey + SubBytes + ShiftRows</td></tr>
+<tr><td><code>aesmc</code> / <code>aesimc</code></td><td>AES MixColumns / 逆变换</td><td>与 <code>aese</code> 成对出现</td></tr>
+<tr><td><code>sha1h</code> / <code>sha1c</code> / <code>sha1p</code> / <code>sha1m</code> / <code>sha1su0</code> / <code>sha1su1</code></td><td>SHA-1</td><td>一串 sha1 开头的指令就是 SHA-1 压缩函数</td></tr>
+<tr><td><code>sha256h</code> / <code>sha256h2</code> / <code>sha256su0</code> / <code>sha256su1</code></td><td>SHA-256</td><td>四指令完成一轮</td></tr>
+<tr><td><code>crc32cx</code> / <code>crc32cw</code> / <code>crc32ch</code> / <code>crc32cb</code></td><td>CRC32</td><td>按 64/32/16/8 位输入，多项式是 Castagnoli</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">AES 一轮的典型形状</div>
+<pre><code>aese  v0.16b, v1.16b     ; 加密一轮（AddRoundKey + ...）
+aesmc v0.16b, v0.16b     ; MixColumns
+; 最后几轮不要 MixColumns，所以 aesmc 少一次
+</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>看到 <code>aese</code>/<code>aesmc</code> 成对出现 = AES；看到一串 <code>sha256h</code>/<code>sha256su</code> = SHA-256；看到 <code>pmull</code> 配合 <code>eor</code> = 多半是 GCM 里的 GHASH。先认算法，再去找密钥和输入。</div></aside>
+
+<h2 id="sec-7">AR06.7 从 NEON 代码里抓一个校验：常量、循环、归约</h2>
+<p>“算法识别”的落点，是把看到的模式对回一个具体的功能。下面两种模式最常遇到：批量比较（找分隔符、查 <code>\0</code>）和批量归约（校验和）。</p>
+<div class="code">
+<div class="code-title">分批找 0：strlen 的 NEON 写法</div>
+<pre><code>ld1   {v0.16b}, [x0]
+cmeq  v1.16b, v0.16b, #0    ; 每个字节：等于 0 就变 0xFF
+umaxv b2, v1.16b             ; 只要有 0，最大值就是 0xFF
+umov  w2, v2.b[0]
+cbnz  w2, found              ; 找到了 0 → 进逐字节定位</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="code">
+<div class="code-title">逐通道异或再归约：一段校验和的形状</div>
+<pre><code>eor  v0.16b, v0.16b, v1.16b   ; 16 个字节一起异或进累加器
+add  v2.16b, v2.16b, v3.16b    ; 16 路求和
+addv b0, v2.16b                ; 最后把 16 个通道归约成一个数</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>看到的组合</th><th>十有八九在做什么</th></tr></thead><tbody>
+<tr><td><code>cmeq</code> + <code>umaxv</code>/<code>uminv</code></td><td>批量比较、找特定字节（<code>\0</code>、分隔符）</td></tr>
+<tr><td><code>eor</code> 累加 + <code>addv</code> 归约</td><td>校验和、简单哈希</td></tr>
+<tr><td><code>tbl</code> + 256 字节表</td><td>S 盒查表、置换</td></tr>
+<tr><td><code>pmull</code> + <code>eor</code></td><td>GHASH / 有限域乘法</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>NEON 里注意大小写：汇编器里 <code>v0.16b</code> 小写，反汇编器常显示成 <code>V0.16B</code>；指令名 <code>ld1</code> 在旧式写法里是 <code>vld1</code>。看到 <code>vldr</code>/<code>vstr</code> 却不像 NEON 时，那可能是浮点标量加载。</div></aside>
+
+<h2 id="sec-8">AR06.8 本章自测</h2>
 <ul>
 <li><code>V0</code> 有哪几种宽度用法？</li>
 <li>怎么快速判断一段汇编是不是在做 AES？</li>

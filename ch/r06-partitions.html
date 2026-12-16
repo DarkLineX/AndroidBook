@@ -251,6 +251,110 @@ fastboot getvar current-slot</code></pre>
 </figure>
 <script type="application/json" class="anim-data">["设备当前从 slot a 启动，system、boot、vbmeta 都在 a 上", "升级包在后台把新镜像写进 slot b，不影响正在运行的系统", "写入完成后更新元数据，把 slot b 标记为下次启动目标", "重启后 bootloader 读元数据，从 slot b 启动新系统", "若新系统连续启动失败，bootloader 自动回退到 slot a"]</script>
 
+<h2 id="sec-4">R06.4 看分区表：先确认“这台机器上都有什么”</h2>
+<p>动手前先摸清设备当前的分区布局。最快的办法是三条 shell 命令加两条 fastboot 命令：</p>
+<div class="code">
+<div class="code-title">查看分区与槽位</div>
+<pre><code>adb shell lsblk
+adb shell cat /proc/partitions
+adb shell ls -l /dev/block/by-name/
+fastboot getvar current-slot
+fastboot getvar all 2&gt;&amp;1 | grep -i "partition-size"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>命令 / 位置</th><th>看什么</th></tr></thead><tbody>
+<tr><td><code>lsblk</code></td><td>块设备列表：设备名、大小、挂载点，能一眼看出是不是 super 结构</td></tr>
+<tr><td><code>/proc/partitions</code></td><td>内核视角的分区表：主次设备号、块数、名字</td></tr>
+<tr><td><code>/dev/block/by-name/</code></td><td>按名字的符号链接，例如 <code>system_a -&gt; ../../sda12</code>；fastboot 认的名字就来自这里</td></tr>
+<tr><td><code>fastboot getvar current-slot</code></td><td>当前从 a 还是 b 槽启动</td></tr>
+<tr><td><code>fastboot getvar all</code></td><td>所有变量，包括每个分区的 <code>partition-size</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div><code>/dev/block/by-name/</code> 下的名字是<b>符号链接</b>，真正的块设备名（<code>sdaN</code> / <code>dm-N</code>）在后面。<code>ls -l</code> 看箭头指向哪里，就知道这个分区是物理分区还是 device-mapper 逻辑分区。</div></aside>
+
+<h2 id="sec-5">R06.5 super 的解剖：lpdump 里的元数据讲什么</h2>
+<p>动态分区的核心是一张<b>元数据表</b>，记录了每个逻辑分区的名字、大小、偏移、所属组和属性。<code>lpdump</code> 能把这张表打印出来：</p>
+<div class="code">
+<div class="code-title">lpdump 输出（示意）</div>
+<pre><code>Metadata version: 10.2
+Metadata size: 65536 bytes
+Metadata slot count: 2
+Partition table:
+  Name: system_a
+  Group: main
+  Attributes: readonly
+  Size: 2147483648
+  ...
+  Name: vendor_a
+  Group: main
+  Attributes: readonly
+  Size: 1073741824</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>字段</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>Metadata slot count: 2</code></td><td>元数据存了两份（主备），一份写坏还能从另一份回滚</td></tr>
+<tr><td><code>Name</code></td><td>逻辑分区名（常带 <code>_a</code> / <code>_b</code> 后缀）</td></tr>
+<tr><td><code>Group</code></td><td>分组名，用来整体限制/统计空间</td></tr>
+<tr><td><code>Attributes: readonly</code></td><td>只读分区，运行时不允许直接写</td></tr>
+<tr><td><code>Size</code></td><td>分区大小（字节）</td></tr>
+</tbody></table></div>
+<p>开机时 <code>init</code> 读这张表，用 device-mapper 的 <code>dm-linear</code> 把 super 里的一段连续区间映射成 <code>/dev/block/dm-N</code>，再挂到 <code>/system</code>、<code>/vendor</code>。所以逻辑分区本身不是一个独立的“盘”，而是 super 里的一段。</p>
+
+<h2 id="sec-6">R06.6 改分区大小：重新打包 super，或 fastboot 原地调整</h2>
+<p>想给 <code>system</code> 扩容、或者把 <code>product</code> 调小，有两条路：用 fastboot 直接改元数据，或者用 <code>lpmake</code> 重新生成一个 <code>super.img</code> 整包刷入。</p>
+<div class="code">
+<div class="code-title">fastboot 原地调整逻辑分区（示意）</div>
+<pre><code>fastboot getvar current-slot
+fastboot delete-logical-partition system_a
+fastboot create-logical-partition system_a 3000000000
+fastboot flash system_a system.img
+fastboot reboot</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="code">
+<div class="code-title">lpmake 重新打包整个 super.img</div>
+<pre><code>lpmake --metadata-size 65536 --super-name super \
+  --metadata-slots 2 \
+  --device super:9126805504 \
+  --group main:9126805504 \
+  --partition system:readonly:3000000000:main \
+  --partition vendor:readonly:1073741824:main \
+  --image system=system.img \
+  --image vendor=vendor.img \
+  --output super.img
+fastboot flash super super.img</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>方式</th><th>适合场景</th><th>注意</th></tr></thead><tbody>
+<tr><td>fastboot delete / create 逻辑分区</td><td>只想调一个分区大小</td><td>删分区会丢内容，必须随后重新 flash 镜像</td></tr>
+<tr><td>lpmake 重打包 super.img</td><td>批量改多个分区、做发行镜像</td><td>所有子分区的大小之和不能超过 super 总大小</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>扩容前先算好剩余空间：<code>create-logical-partition</code> 要求的空间超过 super 剩余空间时，要么直接失败，要么把设备刷到开不了机。改之前先 <code>lpdump</code> 把现有大小抄下来。</div></aside>
+
+<h2 id="sec-7">R06.7 分区与镜像对照：刷什么、用什么命令</h2>
+<p>改完什么要刷什么，一张表说清：</p>
+<div class="tbl"><table>
+<thead><tr><th>分区 / 镜像</th><th>装了什么</th><th>刷写命令</th><th>风险</th></tr></thead><tbody>
+<tr><td><code>boot</code> / <code>boot.img</code></td><td>内核 + ramdisk</td><td><code>fastboot flash boot boot.img</code></td><td>刷错直接不开机</td></tr>
+<tr><td><code>dtbo</code> / <code>dtbo.img</code></td><td>设备树覆盖</td><td><code>fastboot flash dtbo dtbo.img</code></td><td>与内核不匹配会起不来</td></tr>
+<tr><td><code>vbmeta</code> / <code>vbmeta.img</code></td><td>AVB 元数据与签名</td><td><code>fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img</code></td><td>关验证后系统校验状态变黄</td></tr>
+<tr><td><code>system</code> / <code>system.img</code></td><td>框架、系统应用、库</td><td><code>fastboot flash system system.img</code></td><td>动态分区里要落到当前槽</td></tr>
+<tr><td><code>vendor</code> / <code>vendor.img</code></td><td>厂商闭源库与配置</td><td><code>fastboot flash vendor vendor.img</code></td><td>与 system 版本要匹配</td></tr>
+<tr><td><code>super</code> / <code>super.img</code></td><td>整个动态分区容器</td><td><code>fastboot flash super super.img</code></td><td>整包覆盖，所有逻辑分区都会变</td></tr>
+<tr><td><code>userdata</code></td><td>用户数据</td><td><code>fastboot erase userdata</code> 或 <code>fastboot -w</code></td><td><b>清空所有数据</b></td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">A/B 设备的注意事项</div>
+<pre><code>fastboot getvar current-slot              # 先确认当前槽：a 还是 b
+fastboot --slot=all flash boot boot.img   # 两个槽一起刷
+fastboot --set-active=a                   # 手动切换活动槽
+fastboot reboot bootloader                # 回到 bootloader</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>刷 A/B 设备永远先看一眼 <code>current-slot</code>。不指定槽位时默认刷当前槽；设备刚重启过、悄悄切过槽时，你以为刷的是 a，其实刷进了 b——表现就是“刷完没变化”。</div></aside>
+
 <h2 id="deep-1">深入：A/B 与 super——两种“腾挪空间”的思路</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p><b>A/B 槽位</b>是准备两套一模一样的系统：在 A 上正常用，在 B 上偷偷更新，更新完切换过去。更新失败就切回 A，不会变砖。代价是分区空间翻倍。</p>
@@ -267,7 +371,7 @@ adb shell lpdump 2&gt;/dev/null | head -40</code></pre>
 </div>
 <aside class="note"><span class="note-tag">踩坑</span><div>刷 A/B 设备时忘记指定槽位，<code>fastboot flash boot boot.img</code> 可能刷到非活动槽，导致“刷了但没变”；用 <code>--slot all</code> 或先确认 <code>current-slot</code>。</div></aside>
 
-<h2 id="sec-4">R06.4 本章自测</h2>
+<h2 id="sec-8">R06.8 本章自测</h2>
 <ul>
 <li>动态分区和静态分区最大的区别是什么？</li>
 <li><code>super</code> 里包含哪些逻辑分区？</li>

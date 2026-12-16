@@ -242,6 +242,89 @@ m -j8</code></pre>
 
 <aside class="note"><span class="note-tag">要点</span><div>构建不是黑盒：<strong>lunch 选错了 product，后面全白编</strong>。先确认 <code>lunch</code> 输出里的设备名与变体，再按 <code>m</code>。</div></aside>
 
+<h2 id="sec-4">R01.4 lunch 的三个变体：user / userdebug / eng</h2>
+<p><code>lunch</code> 选的不只是“哪台设备”，还有“编成什么用途”。变体决定 <code>ro.build.type</code> 和一批调试开关，也决定了编出来的系统能不能 <code>adb root</code>、能不能被调试。</p>
+<div class="tbl"><table>
+<thead><tr><th>变体</th><th>ro.build.type</th><th>ro.debuggable</th><th>adb root</th><th>典型用途</th></tr></thead><tbody>
+<tr><td><code>user</code></td><td>user</td><td>0</td><td>不行</td><td>发布版本：最严格，关闭调试接口，带 release-keys</td></tr>
+<tr><td><code>userdebug</code></td><td>userdebug</td><td>1</td><td>可以</td><td>日常调试 ROM 的首选：保留调试能力，接近正式版行为</td></tr>
+<tr><td><code>eng</code></td><td>eng</td><td>1</td><td>可以</td><td>开发早期：带额外调试工具、debug 编译选项，性能略差</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">确认当前系统是什么变体</div>
+<pre><code>adb shell getprop ro.build.type        # user / userdebug / eng
+adb shell getprop ro.debuggable        # 1 表示可调试
+adb shell getprop ro.build.tags        # release-keys / test-keys
+adb root                               # 仅 userdebug / eng 可用
+adb remount</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>不少检测会读 <code>ro.debuggable</code>、<code>ro.build.tags</code>、<code>ro.secure</code> 这几个属性。自编的 userdebug + test-keys 系统在真机检测面前天然是“可疑设备”，调试时心里要有数。</div></aside>
+
+<h2 id="sec-5">R01.5 产物去哪了：out/ 目录速览</h2>
+<p>构建完成后所有东西都在 <code>out/</code> 下。镜像文件在 <code>out/target/product/&lt;device&gt;/</code>，同一目录下还有一份展开的系统目录，改了什么一看便知。</p>
+<div class="tbl"><table>
+<thead><tr><th>路径</th><th>内容</th></tr></thead><tbody>
+<tr><td><code>out/target/product/&lt;device&gt;/system.img</code></td><td>system 分区镜像</td></tr>
+<tr><td><code>.../vendor.img</code>、<code>.../product.img</code>、<code>.../system_ext.img</code></td><td>其他分区镜像</td></tr>
+<tr><td><code>.../boot.img</code>、<code>dtbo.img</code>、<code>vbmeta.img</code></td><td>内核与启动相关镜像</td></tr>
+<tr><td><code>.../system/</code></td><td>展开后的 system 目录树，可直接查看、替换文件</td></tr>
+<tr><td><code>.../obj/</code></td><td>中间目标文件（.o、编译产物）</td></tr>
+<tr><td><code>out/soong/</code></td><td>Soong 生成的构建规则与中间产物</td></tr>
+<tr><td><code>out/host/linux-x86/bin/</code></td><td>构建出来的 host 可执行程序</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">看一眼产物目录</div>
+<pre><code>ls out/target/product/aosp_arm64/ | head -30
+# system.img  vendor.img  boot.img  dtbo.img  vbmeta.img  system/  obj/ ...
+ls out/target/product/aosp_arm64/system/ | head   # 展开的系统目录</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>改了一处源码重新编，先看 <code>out/target/product/&lt;device&gt;/system/</code> 里对应文件的时间戳变没变，就能确认“改了为什么没生效”到底是没编进去，还是刷错了镜像。</div></aside>
+
+<h2 id="sec-6">R01.6 定位一个系统服务：从进程名走到源码目录</h2>
+<p>看 logcat 看到 <code>system_server</code>、<code>vold</code>、<code>netd</code> 抛错，下一步就是找它的源码。三步：拿到进程名或可执行文件路径，按归属猜目录，最后 grep 确认。</p>
+<div class="code">
+<div class="code-title">从进程反查可执行文件</div>
+<pre><code>adb shell ps -A | grep -E "system_server|vold|netd|logd"
+adb shell readlink /proc/&lt;pid&gt;/exe
+# 正在跑的服务也可以列出来
+adb shell service list | head</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>进程 / 服务</th><th>可执行文件</th><th>主要源码目录</th><th>做什么</th></tr></thead><tbody>
+<tr><td>system_server</td><td>app_process64 拉起</td><td><code>frameworks/base/services/</code></td><td>Java 层所有系统服务的宿主</td></tr>
+<tr><td>init</td><td><code>/system/bin/init</code></td><td><code>system/core/init/</code></td><td>解析 rc 文件、拉起各服务</td></tr>
+<tr><td>logd</td><td><code>/system/bin/logd</code></td><td><code>system/logging/logd/</code></td><td>日志收集与分发</td></tr>
+<tr><td>vold</td><td><code>/system/bin/vold</code></td><td><code>system/vold/</code></td><td>存储卷、加解密、挂载</td></tr>
+<tr><td>netd</td><td><code>/system/bin/netd</code></td><td><code>system/netd/</code></td><td>网络配置与防火墙</td></tr>
+<tr><td>servicemanager</td><td><code>/system/bin/servicemanager</code></td><td><code>frameworks/native/cmds/servicemanager/</code></td><td>Binder 名字注册表</td></tr>
+<tr><td>adbd</td><td><code>/system/bin/adbd</code></td><td><code>packages/modules/adb/</code></td><td>adb 守护进程</td></tr>
+<tr><td>Settings</td><td>系统 APK</td><td><code>packages/apps/Settings/</code></td><td>系统设置界面</td></tr>
+</tbody></table></div>
+<p>服务的启动参数写在 rc 文件里：<code>/system/etc/init/</code>、<code>/vendor/etc/init/</code> 下的 <code>*.rc</code>。想看某个服务由谁拉起，直接在这些目录里 grep 服务名。</p>
+
+<h2 id="sec-7">R01.7 增量编译与构建失败排查</h2>
+<p>第二次 <code>m</code> 之所以几分钟就结束，是因为 ninja 在 <code>out/.ninja_log</code>、<code>.ninja_deps</code> 里记着每个产物的依赖和输入时间戳：只有输入变了的子图才会重编。</p>
+<div class="tbl"><table>
+<thead><tr><th>命令</th><th>作用</th></tr></thead><tbody>
+<tr><td><code>m</code></td><td>从当前目录往上找 Android.bp，编当前模块及依赖的整包</td></tr>
+<tr><td><code>mm</code> / <code>mma</code></td><td>只编当前目录模块 / 连同依赖一起编</td></tr>
+<tr><td><code>mmm &lt;dir&gt;</code> / <code>mmma &lt;dir&gt;</code></td><td>编指定目录的模块（可选带依赖）</td></tr>
+<tr><td><code>m bootimage</code> / <code>systemimage</code> / <code>vendorimage</code></td><td>只生成某一个镜像</td></tr>
+<tr><td><code>croot</code> / <code>cgrep &lt;pat&gt;</code> / <code>godir &lt;name&gt;</code></td><td>回到源码根 / 全树搜 C 源码 / 跳到匹配的目录</td></tr>
+</tbody></table></div>
+<div class="tbl"><table>
+<thead><tr><th>失败现象</th><th>常见原因</th><th>排查</th></tr></thead><tbody>
+<tr><td>编译中途 <code>Killed</code> 或 <code>signal 9</code></td><td>内存不够，ninja 被 OOM 杀掉</td><td>调低并行度：<code>m -j4</code>，或加 swap</td></tr>
+<tr><td><code>No space left on device</code></td><td>磁盘不足</td><td>AOSP 全编建议预留 400GB 以上空间</td></tr>
+<tr><td>Java 编译报版本错误</td><td>JDK 版本与目标版本不匹配</td><td>按目标 Android 版本的文档换 JDK</td></tr>
+<tr><td>ninja 报一堆错但只看到最后一条</td><td>真正的根因在第一条 error</td><td>往上翻找第一条 <code>error:</code>，后面的多是连锁反应</td></tr>
+<tr><td>切了 lunch 后莫名其妙的找不到符号</td><td>复用了上一个产品的 out/</td><td><code>make clobber</code> 或删掉 out/ 重新编</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>改了公共头文件（比如 <code>system/core/include/</code> 下的），依赖它的成百上千个模块都会重编，增量编译也救不了。改公共头之前先心里有数。</div></aside>
+
 <h2 id="deep-1">深入：AOSP 是一棵“用清单管理的大树”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>AOSP 源码不是一个仓库，而是<b>几百个 Git 仓库</b>，靠一份叫 <code>manifest</code> 的清单串起来。<code>repo init</code> 就是“按清单拉取”，<code>repo sync</code> 是“把清单里所有仓库同步到指定分支”。</p>
@@ -260,7 +343,7 @@ m bootimage                # 只编 boot.img</code></pre>
 </div>
 <aside class="note"><span class="note-tag">踩坑</span><div><code>lunch</code> 选的组合决定了输出目录和编译宏；同一份源码切 <code>lunch</code> 后不要复用旧的 <code>out/</code>，否则会出现莫名其妙的“找不到符号”。</div></aside>
 
-<h2 id="sec-4">R01.4 本章自测</h2>
+<h2 id="sec-8">R01.8 本章自测</h2>
 <ul>
 <li><code>lunch</code> 里的 <code>userdebug</code> 和 <code>user</code> 有什么区别？</li>
 <li>Soong 和 ninja 各自负责什么？</li>

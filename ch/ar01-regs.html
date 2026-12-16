@@ -237,7 +237,106 @@ add:
 </figure>
 <script type="application/json" class="anim-data">["调用方把参数放进 X0–X7，浮点参数放进 V0–V7", "执行 bl：把返回地址写进 X30，跳到被调函数", "被调方在序言里保存 X29、X30 和要用的 X19–X28", "函数体执行，计算结果放进 X0", "尾声恢复寄存器，ret 按 X30 跳回调用点"]</script>
 
-<h2 id="sec-4">AR01.4 本章自测</h2>
+<h2 id="sec-4">AR01.4 SP、PC、XZR：不在 31 个里的三个特殊寄存器</h2>
+<p>X0–X30 之外，还有三个名字经常出现在反汇编里：栈指针 <code>SP</code>、程序计数器 <code>PC</code>、零寄存器 <code>XZR</code>。它们各有各的脾气，不能当普通寄存器用。</p>
+<div class="tbl"><table>
+<thead><tr><th>名称</th><th>别名</th><th>作用</th><th>使用限制</th></tr></thead><tbody>
+<tr><td><code>SP</code></td><td><code>WSP</code>（低 32 位）</td><td>栈指针，指向当前栈顶</td><td>作基址访问内存时必须 16 字节对齐；不能当 <code>add</code> 的目的寄存器（<code>add sp, sp, #imm</code> 除外）</td></tr>
+<tr><td><code>PC</code></td><td>—</td><td>下一条要执行指令的地址</td><td>不能直接读写，只能被分支、异常改变；<code>adr</code>/<code>adrp</code> 读它的相对值</td></tr>
+<tr><td><code>XZR</code></td><td><code>WZR</code>（32 位视图）</td><td>恒为 0</td><td>读它永远是 0，写它等于把结果丢弃</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">三个常被用到的写法</div>
+<pre><code>; 用 XZR 清零 / 丢弃结果
+mov x0, xzr            ; x0 = 0（汇编别名，等价于 orr x0, xzr, #0）
+add x0, x1, xzr        ; x0 = x1
+
+; 压栈与建帧：SP 按 16 字节对齐向下生长
+stp x29, x30, [sp, #-16]!
+mov x29, sp
+
+; 读 PC 相对地址（PIE / so 里取数据常用）
+adrp x0, target_page
+add  x0, x0, :lo12:target_page</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>ARM64 的调用约定要求进入函数时 <code>SP</code> 是 16 字节对齐的。看到 <code>sub sp, sp, #24</code> 这种不是 16 倍数的调整，通常说明后面还会再调一次，或者这段代码在别的地方保证了对齐。</div></aside>
+
+<h2 id="sec-5">AR01.5 浮点与向量寄存器：V0–V31 的多个视图</h2>
+<p>还有 32 个 128 位的向量寄存器 <code>V0–V31</code>。它们在不同指令里会以不同宽度的“视图”出现：标量浮点看 <code>D0</code>/<code>S0</code>，向量运算看 <code>V0.4S</code>、<code>V0.16B</code> 这种写法。</p>
+<div class="tbl"><table>
+<thead><tr><th>视图</th><th>宽度</th><th>含义</th><th>典型指令</th></tr></thead><tbody>
+<tr><td><code>Bn</code> / <code>Hn</code></td><td>8 / 16 位</td><td>单字节、半字标量</td><td>极少单独用</td></tr>
+<tr><td><code>Sn</code> / <code>Dn</code></td><td>32 / 64 位</td><td>单精度 / 双精度浮点标量</td><td><code>fadd s0, s1, s2</code> / <code>fadd d0, d0, d1</code></td></tr>
+<tr><td><code>Qn</code></td><td>128 位</td><td>整个向量寄存器</td><td><code>ldr q0, [x1]</code> 一次读 16 字节</td></tr>
+<tr><td><code>Vn.16B</code> / <code>Vn.8H</code> / <code>Vn.4S</code> / <code>Vn.2D</code></td><td>128 位切分</td><td>NEON 的多通道视图</td><td><code>vadd v0.4s, v1.4s, v2.4s</code></td></tr>
+</tbody></table></div>
+<p>调用约定上：浮点 / 向量参数用 <code>V0–V7</code>，返回值放 <code>V0</code>；<code>V8–V15</code> 的低 64 位由被调者保存；<code>V16–V31</code> 调用者保存。整数参数与浮点参数互不干扰：<code>double f(double a, int b)</code> 的 <code>a</code> 在 <code>D0</code>，<code>b</code> 在 <code>W1</code>。</p>
+<div class="code">
+<div class="code-title">浮点与 NEON 的几条典型指令</div>
+<pre><code>fadd d0, d0, d1           ; double 加法
+fmul s0, s1, s2           ; float 乘法
+fcmp d0, d1               ; 浮点比较，也写 NZCV
+vadd v0.4s, v1.4s, v2.4s  ; NEON：4 个 32 位通道同时相加
+ldr  q0, [x1]             ; 一次读 16 字节进 q0</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">踩坑</span><div><code>X0</code> 和 <code>D0</code> 是两套完全不同的寄存器。反汇编里看到 <code>fadd d0</code> 别去 <code>X0</code> 里找输入，也别指望 <code>fcmp</code> 的标志位能配 <code>b.lt</code> 直接理解——浮点比较有自己的一套条件码用法。</div></aside>
+
+<h2 id="sec-6">AR01.6 一条指令的读法：常见助记符与后缀</h2>
+<p>ARM64 的一行指令长这样：<b>助记符 目的寄存器, 源操作数1, 源操作数2</b>。目的在前（和 x86 相反）；后缀给出宽度、是否更新标志、以及条件。</p>
+<div class="tbl"><table>
+<thead><tr><th>助记符</th><th>含义</th><th>例子</th></tr></thead><tbody>
+<tr><td><code>mov</code> / <code>movz</code> / <code>movk</code></td><td>载入立即数（mov 是汇编别名）</td><td><code>mov w0, #1</code></td></tr>
+<tr><td><code>adr</code> / <code>adrp</code></td><td>取 PC 相对地址</td><td><code>adrp x0, page</code></td></tr>
+<tr><td><code>ldr</code> / <code>str</code></td><td>读 / 写内存</td><td><code>ldr x0, [sp, #8]</code></td></tr>
+<tr><td><code>ldp</code> / <code>stp</code></td><td>一次读 / 写两个寄存器</td><td><code>stp x29, x30, [sp, #-16]!</code></td></tr>
+<tr><td><code>bl</code> / <code>blr</code> / <code>ret</code></td><td>调用 / 间接调用 / 返回</td><td><code>bl sub_1234</code>、<code>blr x8</code></td></tr>
+<tr><td><code>b</code> / <code>b.cond</code></td><td>无条件 / 条件跳转</td><td><code>b.eq loc</code></td></tr>
+<tr><td><code>cbz</code> / <code>cbnz</code></td><td>为 0 / 不为 0 就跳</td><td><code>cbz x0, loc</code></td></tr>
+<tr><td><code>svc</code></td><td>系统调用陷入内核</td><td><code>svc #0</code></td></tr>
+<tr><td><code>nop</code> / <code>brk</code></td><td>空操作 / 断点自陷</td><td><code>brk #0</code></td></tr>
+<tr><td><code>mrs</code> / <code>msr</code></td><td>读写系统寄存器</td><td><code>mrs x0, tpidr_el0</code></td></tr>
+</tbody></table></div>
+<div class="tbl"><table>
+<thead><tr><th>后缀</th><th>含义</th><th>示例</th></tr></thead><tbody>
+<tr><td><code>b</code> / <code>h</code> / <code>w</code> / <code>x</code></td><td>操作宽度：8 / 16 / 32 / 64 位（写在助记符尾部时）</td><td><code>ldrb</code>、<code>strh</code></td></tr>
+<tr><td><code>s</code></td><td>更新 NZCV 标志位</td><td><code>adds</code>、<code>subs</code>、<code>cmp</code></td></tr>
+<tr><td>条件码</td><td><code>eq</code> 相等、<code>ne</code> 不等、<code>lt</code>/<code>gt</code> 有符号、<code>lo</code>/<code>hi</code> 无符号、<code>le</code>/<code>ge</code></td><td><code>b.lt</code>、<code>csel ..., gt</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div><code>bl</code> 的“l”是 link：跳转前把下一条指令地址写进 <code>X30</code>，函数靠 <code>ret</code> 跳回来。<code>b</code> 不写 <code>X30</code>，只能做循环、if、尾调用，不能当函数调用用。</div></aside>
+
+<h2 id="sec-7">AR01.7 从崩溃现场读寄存器：tombstone 怎么读</h2>
+<p>App 崩溃后系统会在 <code>/data/tombstones/</code> 下留一份 tombstone，logcat 里也会打出来。它最有价值的部分就是那一屏寄存器快照：<code>x0–x30</code>、<code>pc</code>、<code>sp</code>、<code>lr</code>，以及 fault addr。</p>
+<div class="code">
+<div class="code-title">tombstone 片段（示意）</div>
+<pre><code>signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0
+    x0  0000000000000001  x1  0000007f8a3b1c40  x2  0000000000000000
+    ...
+    pc  0000007f9a1c2b34  sp  0000007f8a3b1d00
+    x29 0000007f8a3b1cf0  lr  0000007f9a1c2b10</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>字段</th><th>怎么读</th></tr></thead><tbody>
+<tr><td>fault addr</td><td>触发异常的访问地址；<code>0x0</code> 多半是空指针或空指针加了个小偏移</td></tr>
+<tr><td>pc</td><td>出错指令的地址。拿它去 <code>llvm-objdump</code> 反汇编附近几条指令</td></tr>
+<tr><td>lr</td><td>调用者的下一条指令，回溯调用栈的第一层</td></tr>
+<tr><td>sp</td><td>当前栈顶；栈上一层的返回地址在 <code>[x29+8]</code></td></tr>
+<tr><td>x29</td><td>帧指针，顺着 <code>[x29]</code> 链能走回 main</td></tr>
+<tr><td>x0–x7</td><td>出错函数的参数；常能直接看出是谁传了个非法指针</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">用 pc 找到出错指令</div>
+<pre><code># 从 maps 里找 pc 落在哪个模块，算模块内偏移
+llvm-objdump -d --start-address=0x1c2b00 --stop-address=0x1c2b60 libfoo.so
+# 或者用符号化工具直接定位行号
+llvm-symbolizer --obj=libfoo.so 0x1c2b34</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">踩坑</span><div>如果 <code>pc</code> 落在一块匿名映射（<code>/proc/&lt;pid&gt;/maps</code> 里没有文件名的那几行）里，那不是你分析的 so 的代码，而是 JIT 或壳动态生成的代码。这时要靠 Stalker 或模拟器 trace 才能还原指令。</div></aside>
+
+<h2 id="sec-8">AR01.8 本章自测</h2>
 <ul>
 <li>为什么函数返回值放在 X0，而不是栈里？</li>
 <li>调用者保存与被调者保存，各自解决什么问题？</li>

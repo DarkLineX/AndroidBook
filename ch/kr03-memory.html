@@ -220,6 +220,88 @@ assert arb_read(addr_of(&quot;some_flag&quot;)) == 1</code></pre>
 <p>改页表本身又需要先找到页表地址，而这往往需要先有读原语和地址泄露。所以利用链通常是：<strong>读原语 → 泄露 → 找页表 → 改 PTE → 写只读区</strong>。</p>
 <aside class="note"><span class="note-tag">要点</span><div>读和写是两种不同的能力，代价也不同。很多漏洞只给读或只给写，此时要去找另一条链把另一半补齐。</div></aside>
 
+<h2 id="sec-4">KR03.4 地址从哪来：内核指针的常见泄露来源</h2>
+<p>有了读写原语，还得知道“往哪个地址写”。KASLR 让内核代码与数据的基址每次开机都平移一段，所以利用链里总有一跳叫<b>泄露</b>：拿到任意一个内核指针，算出偏移，整张符号表就都能对齐了。</p>
+<div class="tbl"><table>
+<thead><tr><th>来源</th><th>能拿到什么</th><th>前提 / 限制</th></tr></thead><tbody>
+<tr><td><code>/proc/kallsyms</code></td><td>符号名 + 地址</td><td><code>kptr_restrict=0</code> 或具备 CAP_SYSLOG；默认常把地址清零</td></tr>
+<tr><td><code>dmesg</code> / 内核日志</td><td>驱动打印出的指针、fault 地址</td><td>受 <code>dmesg_restrict</code> 约束</td></tr>
+<tr><td>越界读（msg_msg 等）</td><td>相邻对象里的链表指针、函数指针</td><td>先要有读原语，且布局要摆对</td></tr>
+<tr><td>驱动 ioctl 回传</td><td>未初始化栈或堆里的残留指针</td><td>要找“没清零就返回”的缺陷</td></tr>
+<tr><td><code>/proc/self/stat</code> 等 proc 文件</td><td>老内核上的 wchan 等符号</td><td>新内核多已改为符号名或清零</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">拿到一个候选地址后，先做三步校验</div>
+<pre><code># 1) 是不是内核地址？ARM64 内核地址高位为 0xffff 开头
+# 2) 对齐是否合理？指针按 4 / 8 字节对齐，低几位不应乱
+# 3) 与已知符号的差值是否合理？差出几 GB 就说明不是这个区段
+assert (leak &gt;&gt; 48) == 0xffff
+assert leak % 8 == 0
+slide = leak - static_addr_of_known_symbol
+assert slide % 0x200000 == 0        # 典型按 2MB 对齐（视内核配置），不会是任意字节</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>泄露出来的指针要先“验货”再用：判断它像不像内核地址、对不对齐、算出来的 slide 合不合理。拿一个随机值当 KASLR 偏移，后面整条链都会错。</div></aside>
+
+<h2 id="sec-5">KR03.5 写的边界：哪些页碰不得</h2>
+<p>内核内存不是随便写的。代码段和只读数据在页表里就是只读的；有些结构改坏了会立刻崩溃或死锁。写之前先分清目标属于哪一类。</p>
+<div class="tbl"><table>
+<thead><tr><th>目标区域</th><th>属性</th><th>直接写的后果</th><th>正确做法</th></tr></thead><tbody>
+<tr><td><code>.text</code> / <code>.rodata</code></td><td>只读</td><td>缺页异常，严重时 panic</td><td>先改对应 PTE 的写权限，或找可写的等价数据</td></tr>
+<tr><td>slab 对象</td><td>可写</td><td>改坏链表、引用计数就崩</td><td>写前备份原值，按结构布局精确改</td></tr>
+<tr><td><code>cred</code></td><td>可写</td><td>只改一半，权限判定仍走旧值</td><td><code>real_cred</code> 与 <code>cred</code> 要一致</td></tr>
+<tr><td>页表页</td><td>可写，但极敏感</td><td>映射一错，系统马上崩</td><td>先用读原语把原 PTE 整条读出来备份</td></tr>
+<tr><td>栈 / per-CPU 数据</td><td>上下文相关</td><td>破坏现场、调度错乱</td><td>明确自己在哪个上下文里再动手</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">“备份—写—读回—恢复”的稳妥套路</div>
+<pre><code>old = arb_read(addr)
+assert old == expected_old
+arb_write(addr, new_val)
+assert arb_read(addr) == new_val     # 读回确认确实写进去了
+arb_write(addr, old)                 # 还没确认后续步骤前，先恢复原状</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">踩坑</span><div>“让页表变成可写”不是改一个 AP 位就完了：改完 PTE 还要让 TLB 里缓存的旧映射失效，否则 CPU 还在按旧的只读权限访问。内核里对应 flush_tlb_* 那一组操作。</div></aside>
+
+<h2 id="sec-6">KR03.6 改页表：PTE 里的权限位</h2>
+<p>想写只读页，通常得改描述它的页表项（PTE）。ARM64 的 stage-1 页表项里，权限由 <code>AP[2:1]</code> 两位控制：<code>AP[2]</code> 置 1 表示只读。把这一位清零，同一张物理页就变成可写了。</p>
+<div class="code">
+<div class="code-title">ARM64 页表项低位的角色（示意，高位是输出的物理页号）</div>
+<pre><code>bit 0       valid        有效位
+bit 1       table/block  页表 / 块描述符
+bits 4:2    AttrIndx     属性索引（内存类型、共享性）
+bits 7:6    AP[2:1]      访问权限：AP[2]=1 为只读，AP[1]=1 允许 EL0 访问
+bit 10      AF           已访问标志
+bits 47:12  输出地址     页帧号（每级位宽略有不同）</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="code">
+<div class="code-title">改权限的套路</div>
+<pre><code>pte = arb_read(pte_addr)             # 先读出原值
+pte_mod = pte &amp; ~(1 &lt;&lt; 7)            # 清 AP[2]，变可写
+arb_write(pte_addr, pte_mod)
+# 让旧映射失效：内核里调用 flush_tlb_* / 发 TLBI 指令
+# 写完要还原时：把原值写回去，再 flush 一次</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>改页表的前提是<b>先找到页表</b>：从某个内核虚拟地址出发，按各级表索引逐级读下去（多级页表走表）。所以这一步通常排在“有读原语 + 有泄露”之后，是链的中后段。</div></aside>
+
+<h2 id="sec-7">KR03.7 一条链需要哪些原语：按阶段对号入座</h2>
+<p>把“读写原语”放进完整的提权链里看，每一跳需要的能力和产出都不一样：</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>需要的能力</th><th>拿到 / 产出</th></tr></thead><tbody>
+<tr><td>① 触发缺陷</td><td>触发漏洞的输入</td><td>越界 / UAF / 类型混淆的现场</td></tr>
+<tr><td>② 读原语</td><td>越界读或任意读</td><td>内核指针 → KASLR 偏移</td></tr>
+<tr><td>③ 布局</td><td>堆喷、占位</td><td>目标对象在可控位置</td></tr>
+<tr><td>④ 写原语</td><td>越界写或任意写</td><td>改 cred / 改 PTE / 改函数指针</td></tr>
+<tr><td>⑤ 提权落点</td><td>改 cred 或改只读页</td><td>uid=0 或可持续的提权</td></tr>
+<tr><td>⑥ 稳定化</td><td>恢复现场、绕过校验</td><td>系统不崩、改动不被覆盖</td></tr>
+</tbody></table></div>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>把这条链想成开锁：<b>读原语</b>是手电筒，照见锁芯里每一根弹子（泄露地址）；<b>写原语</b>是那把开锁器，能把弹子拨到正确位置（改 cred / 改 PTE）。只有手电筒没有开锁器，你知道锁长什么样却打不开；只有开锁器没有手电筒，黑暗里瞎拨只会把锁弄坏。</p>
+</div></aside>
+
 <h2 id="deep-1">深入：用户态和内核态之间那道“复制墙”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>内核不能直接拿用户传进来的指针去解引用——那个指针可能是假的、可能是别的进程的、也可能指向内核自己的地址。<b>那道墙叫“校验 + 拷贝”</b>：先 <code>access_ok</code> 检查范围，再用 <code>copy_from_user</code> / <code>copy_to_user</code> 把数据真正搬过墙。</p>
@@ -240,7 +322,7 @@ kfree(buf);</code></pre>
 </div>
 <aside class="note"><span class="note-tag">踩坑</span><div>用 <code>kfree</code> 之后指针还在，如果后面又读它一次，就是典型的 use-after-free 入口；能写内存不代表能提权，还得看目标页是否只读、是否受完整性校验保护。</div></aside>
 
-<h2 id="sec-4">KR03.4 本章自测</h2>
+<h2 id="sec-8">KR03.8 本章自测</h2>
 <ul>
 <li>为什么 <code>/dev/mem</code> 在现代设备上通常不可用？</li>
 <li>拿到写原语后，第一步应该做什么？</li>

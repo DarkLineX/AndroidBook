@@ -256,6 +256,79 @@ bpftool btf dump file vmlinux.btf format c | grep -A 12 &quot;struct pipe_buffer
 
 <aside class="note"><span class="note-tag">要点</span><div>堆利用不是“找到漏洞就赢”，而是<strong>布局的艺术</strong>。同一个漏洞，布局对了稳定提权，布局错了就是随机 panic。</div></aside>
 
+<h2 id="sec-4">KR04.4 跨缓存：为什么越界碰不到目标对象</h2>
+<p>“喷了一堆对象，越界读出来的还是乱码”——最常见的原因不是布局错了，而是<b>两个对象根本不在同一个缓存</b>。内核里除了 <code>kmalloc-*</code>，还有按用途或分配标志分出来的多套缓存。</p>
+<div class="tbl"><table>
+<thead><tr><th>缓存族</th><th>谁来分配</th><th>典型对象</th></tr></thead><tbody>
+<tr><td><code>kmalloc-*</code></td><td>普通 <code>kmalloc(size, GFP_KERNEL)</code></td><td>大多数驱动分配</td></tr>
+<tr><td><code>kmalloc-cg-*</code></td><td>带 <code>GFP_KERNEL_ACCOUNT</code>，或由 cgroup 内存计费</td><td><code>msg_msg</code>、很多用户可触发的对象</td></tr>
+<tr><td><code>kmalloc-rcl-*</code></td><td>带 <code>__GFP_RECLAIMABLE</code></td><td>可回收的缓存数据</td></tr>
+<tr><td><code>cred_jar</code></td><td>专用缓存</td><td><code>struct cred</code></td></tr>
+<tr><td><code>filp</code></td><td>专用缓存</td><td><code>struct file</code></td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">在设备上看当前缓存情况（需要可读权限）</div>
+<pre><code>adb shell "cat /proc/slabinfo | grep -E 'kmalloc|cred_jar|filp' | head -30"
+# 输出列：name active_objs num_objs objsize objperslab pagesperslab ...
+# 先看 objsize 是不是目标对象的尺寸，再看是 kmalloc 还是 kmalloc-cg</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>喷之前先确认目标走哪条分配路径：<code>msg_msg</code> 是 cg 缓存，普通驱动 <code>kmalloc</code> 是普通缓存，两边永远不挨着。这时要换喷的对象（找同样带 ACCOUNT 标记的用户触发对象），而不是加大喷量。</div></aside>
+
+<h2 id="sec-5">KR04.5 SLUB 的 freelist：为什么“刚释放的就一定能拿到”不总成立</h2>
+<p>SLUB 把空闲对象用一条链表串起来，链表的下一节点指针就写在空闲对象自己的内存里。但现代内核给这条链表加了两道保险：<b>指针编码</b>和<b>顺序随机化</b>。</p>
+<div class="code">
+<div class="code-title">freelist 指针的编码（示意）</div>
+<pre><code>// 未加固：空闲对象第一个字就是下一个空闲对象的地址
+// 启用 CONFIG_SLAB_FREELIST_HARDENED 后：
+encoded = ptr ^ random ^ swab(address);
+// 取用时用同样的公式解码，校验不过就报 freelist 损坏
+// CONFIG_SLAB_FREELIST_RANDOM 还会把新 slab 的空闲顺序打乱</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>加固项</th><th>改变什么</th><th>对堆利用的影响</th></tr></thead><tbody>
+<tr><td><code>SLAB_FREELIST_HARDENED</code></td><td>freelist 指针被编码</td><td>直接改 freelist 指针会触发检测，需要泄露 random</td></tr>
+<tr><td><code>SLAB_FREELIST_RANDOM</code></td><td>新 slab 内对象分配顺序随机</td><td>“喷 N 个就挨着”的确定性下降，需要更多喷量</td></tr>
+<tr><td><code>INIT_ON_ALLOC</code></td><td>分配时把对象清零</td><td>未初始化泄露的路径变少</td></tr>
+<tr><td><code>INIT_ON_FREE</code></td><td>释放时清零</td><td>UAF 读到旧数据变难</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>“释放后下一次分配一定拿到同一块”只在同一 CPU、同一个缓存、freelist 没被别的分配插队时成立。写利用时要预留“没占到”的检测：读一下对象里自己的标记值，不对就重试。</div></aside>
+
+<h2 id="sec-6">KR04.6 堆喷的节奏：绑核、批量与重试</h2>
+<p>SLUB 有 per-CPU 的空闲链表：每个 CPU 各自缓存一批空闲对象，分配优先从当前 CPU 的链表取。线程在核间迁移，就会在两个 CPU 的链表之间来回跳，布局变得不可预测。</p>
+<div class="code">
+<div class="code-title">把线程绑到一个核上</div>
+<pre><code>cpu_set_t set;
+CPU_ZERO(&amp;set);
+CPU_SET(0, &amp;set);
+if (sched_setaffinity(0, sizeof(set), &amp;set) != 0)
+    perror("sched_setaffinity");
+// 之后这个线程的 kmalloc / msg 分配都走 CPU0 的 freelist</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>参数</th><th>在哪查</th><th>怎么用</th></tr></thead><tbody>
+<tr><td>对象尺寸 <code>objsize</code></td><td><code>/proc/slabinfo</code></td><td>决定喷什么大小的数据</td></tr>
+<tr><td>每 slab 对象数 <code>objperslab</code></td><td><code>/proc/slabinfo</code></td><td>喷满一页至少要喷这么多</td></tr>
+<tr><td>每 slab 页数 <code>pagesperslab</code></td><td><code>/proc/slabinfo</code></td><td>估算一次要喷多少个 slab</td></tr>
+<tr><td>当前 CPU</td><td><code>sched_getcpu()</code></td><td>确认线程没被调度走</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>多线程喷对象会把对象分到不同 CPU 的 freelist 上，越喷越散。堆布局这一步尽量单线程 + 绑核；确实要并发时，用同步点让其他线程先停住。</div></aside>
+
+<h2 id="sec-7">KR04.7 布局失败的常见现象与修正</h2>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>大概率原因</th><th>修正方向</th></tr></thead><tbody>
+<tr><td>喷了很多，泄露出来的还是旧数据 / 乱码</td><td>对象不在同一个缓存（cg 与普通 kmalloc 混了）</td><td>核对分配标志是否带 ACCOUNT</td></tr>
+<tr><td>成功率和预期对不上，时好时坏</td><td>per-CPU freelist、freelist 随机化</td><td>绑核、加大喷量、失败就重试整个序列</td></tr>
+<tr><td>UAF 对象的内容改完没生效</td><td>对象已被复用或覆盖；写入时机太晚</td><td>用标记值确认对象还“活着”</td></tr>
+<tr><td>越界写把系统写崩了</td><td>邻居不是目标对象，是计数器 / 链表指针</td><td>换喷的对象或调整开洞的间隔</td></tr>
+<tr><td>恰好落在空闲对象上</td><td>新 slab 里对象还没填满，邻居是空的</td><td>先把 slab 填满再触发</td></tr>
+</tbody></table></div>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>堆布局像在电影院里“隔座找人”：你要让同伴坐在你旁边，得先让一大群人把这一排坐满（喷），再叫中间几个人起身（开洞），然后让同伴挑那个空位坐下（占位）。如果你们不在同一个放映厅（不同缓存），或者别人从别的门进来插了队（别的 CPU），布局就全乱了。</p>
+</div></aside>
+
 <h2 id="deep-1">深入：SLUB 分配器像一排“按尺寸分格的储物柜”</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>内核堆不是一个大仓库，而是一排<b>按格子大小分好的储物柜</b>：你要 64 字节，就去 <code>kmalloc-64</code> 那组柜子；要 192 字节，就去 <code>kmalloc-192</code>。同一组柜子里的格子<b>紧挨着</b>，这就是为什么“越界写 16 字节”能改到旁边那个对象。</p>
@@ -271,7 +344,7 @@ bpftool btf dump file vmlinux.btf format c | grep -A 12 &quot;struct pipe_buffer
 </tbody></table></div>
 <aside class="note"><span class="note-tag">踩坑</span><div>内核开了 <code>CONFIG_SLAB_FREELIST_HARDENED</code> 后，空闲链表指针会被混淆编码；直接写原始地址会让分配器检测到异常并崩溃，需要按混淆规则构造。</div></aside>
 
-<h2 id="sec-4">KR04.4 本章自测</h2>
+<h2 id="sec-8">KR04.8 本章自测</h2>
 <ul>
 <li>为什么不同尺寸的对象不会互相影响？</li>
 <li>per-cpu freelist 对占位有什么影响？</li>

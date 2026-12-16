@@ -291,6 +291,71 @@ pahole -C cred vmlinux</code></pre>
 
 <aside class="note"><span class="note-tag">要点</span><div>结构体偏移不是常量，是<strong>版本相关的配置产物</strong>。任何写死的偏移都只对特定内核有效，必须用 BTF/DWARF 核对。</div></aside>
 
+<h2 id="sec-4">KR02.4 从内核镜像里把符号挖出来：解压与重建 ELF</h2>
+<p>只有一台设备、拿不到厂商给的 vmlinux 时，符号可以从内核镜像本身恢复：镜像里内嵌了 kallsyms 表（名字 + 相对偏移），只是被压成了紧凑格式。</p>
+<div class="code">
+<div class="code-title">从 Image 到带符号的 vmlinux</div>
+<pre><code># 1) 内核镜像通常是压缩过的，先解出原始 Image
+extract-vmlinux Image &gt; vmlinux
+# 2) 用 vmlinux-to-elf 从内嵌 kallsyms 重建带符号的 ELF
+vmlinux-to-elf Image vmlinux.sym
+# 3) 验证：能查到常见符号
+nm vmlinux.sym | grep -E "do_sys_openat2|commit_creds|init_cred"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>工具</th><th>做什么</th><th>注意</th></tr></thead><tbody>
+<tr><td><code>extract-vmlinux</code></td><td>自动识别 gzip / lz4 / zstd 等压缩并解出 Image</td><td>脚本来自内核源码 <code>scripts/</code></td></tr>
+<tr><td><code>vmlinux-to-elf</code></td><td>解析内嵌 kallsyms，产出可给 IDA / Ghidra 用的 ELF</td><td>符号名可能被裁剪；地址是静态地址</td></tr>
+<tr><td><code>/proc/kallsyms</code></td><td>运行时符号名（地址可能被清零）</td><td>只有名字也能和离线符号表对照</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>镜像解压出来的是 <code>Image</code>（原始内核），不是 ELF，直接扔进 objdump 会提示格式不对。要先经过 <code>extract-vmlinux</code> 或 <code>vmlinux-to-elf</code> 这一步。</div></aside>
+
+<h2 id="sec-5">KR02.5 给 IDA / Ghidra 批量打符号</h2>
+<p>拿到符号表之后，手动一个个命名不现实。用脚本把符号批量写进反汇编数据库，之后阅读时函数名、全局变量名都能直接显示。</p>
+<div class="code">
+<div class="code-title">生成一份 IDA 能跑的批量重命名脚本</div>
+<pre><code># 输入：从 vmlinux / System.map 解析出的 (地址, 名字) 列表
+# 输出：rename.py，让 IDA 一次性把所有符号标上
+with open("rename.py", "w") as f:
+    for addr, name in syms:
+        f.write(f"idaapi.set_name(0x{addr:x}, {name!r}, idaapi.SN_FORCE)\\n")</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>工具</th><th>做法</th></tr></thead><tbody>
+<tr><td>IDA</td><td><code>File → Script file</code> 运行批量命名脚本；或加载带符号的 <code>.sym</code></td></tr>
+<tr><td>Ghidra</td><td>导入 <code>vmlinux.sym</code> 的符号（Symbols → Import Symbols），或用脚本 <code>createLabel</code></td></tr>
+<tr><td>objdump / nm</td><td>直接 <code>nm -n vmlinux.sym | less</code> 按地址排序查</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>vmlinux 里标注的是<b>静态地址</b>；做设备上的动态调试时，要把本次启动算出来的 KASLR 偏移加上去，否则断点会落在错误的位置。</div></aside>
+
+<h2 id="sec-6">KR02.6 把设备上的地址翻译回符号：最近符号查找</h2>
+<p>崩溃日志或泄露里拿到的是一个运行时地址。翻译成“哪个函数 + 偏移多少”，就是内核自己打栈时做的事：减去 slide 得到静态地址，然后在按地址排好序的符号表里找“不大于它的最大符号”。</p>
+<div class="code">
+<div class="code-title">用 bisect 做最近符号查找</div>
+<pre><code>import bisect
+
+static_addr = runtime_addr - kaslr_offset
+i = bisect.bisect_right(addrs, static_addr) - 1
+sym, base = names[i], addrs[i]
+print(f"{sym}+0x{static_addr - base:x}")
+# 输出示例：do_sys_openat2+0x48</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>如果算出来的偏移大得离谱（比如 <code>+0x8000</code>），要么 vmlinux 版本不匹配，要么这个地址根本不在代码段，而是数据区里的一个值。</div></aside>
+
+<h2 id="sec-7">KR02.7 偏移算错的典型症状与排查</h2>
+<div class="tbl"><table>
+<thead><tr><th>症状</th><th>常见原因</th><th>怎么查</th></tr></thead><tbody>
+<tr><td>算出来的偏移不是 2MB 的整数倍</td><td>泄露的不是内核代码段地址；或基准符号选错</td><td>换一个已知符号重算，检查地址是否 0xffff 开头</td></tr>
+<tr><td>同一个偏移下，A 符号对得上 B 符号却差一截</td><td>vmlinux 与设备内核版本不一致</td><td>比对内核版本串、build id</td></tr>
+<tr><td>vmlinux 反汇编结果和预期不符</td><td>拿的是压缩镜像 / 架构不对</td><td>先解压，确认 ELF 的 Machine 字段</td></tr>
+<tr><td><code>/proc/kallsyms</code> 里地址全是 0</td><td><code>kptr_restrict</code> 清零了地址</td><td>用泄露指针算偏移，或离线符号配名字</td></tr>
+<tr><td>两个“地址”对不上</td><td>一个是静态地址，一个是运行时地址</td><td>在笔记里统一标清 static / runtime</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>把“内核版本字符串、vmlinux 里用的静态基准符号、本次启动算出的 slide”三样东西记在同一页笔记里。换了一台设备或重启之后，slide 必须重算，不要复用。</div></aside>
+
 <h2 id="deep-1">深入：KASLR 偏移是一把“一次性算出来”的钥匙</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>把 vmlinux 想成一张<b>按固定比例画好的城市地图</b>，而手机开机时，市政工人会把整张地图平移一段距离再钉到墙上。地图上每条路的相对位置没变，但“门牌号”全变了。</p>
@@ -306,7 +371,7 @@ pahole -C cred vmlinux</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>偏移是一个<b>本次启动有效</b>的标量，不要写死在脚本里；正确的做法是运行时先算一次，再统一加在所有符号上。</div></aside>
 
-<h2 id="sec-4">KR02.4 本章自测</h2>
+<h2 id="sec-8">KR02.8 本章自测</h2>
 <ul>
 <li>KASLR 偏移为什么通常是 2MB 对齐？</li>
 <li><code>/proc/kallsyms</code> 里地址被清零，还能怎么用？</li>

@@ -284,7 +284,110 @@ done:</code></pre>
 <tr><td>if / else</td><td>cmp + b.cond + 两块汇合</td><td>条件分支</td></tr>
 </tbody></table></div>
 
-<h2 id="sec-4">AR07.4 本章自测</h2>
+<h2 id="sec-4">AR07.4 栈帧与局部变量：读函数开头的固定套路</h2>
+<p>ARM64 函数的开头和结尾高度模板化。认出 prologue（开场）和 epilogue（收尾），函数的边界、局部变量放在哪、哪些寄存器被动过，一眼就能画出来。</p>
+<div class="code">
+<div class="code-title">典型的函数首尾</div>
+<pre><code>sub  sp, sp, #0x40
+stp  x29, x30, [sp, #0x30]   ; 保存帧指针与返回地址
+mov  x29, sp                 ; 建立新帧
+stp  x19, x20, [sp, #0x10]   ; 保存被调用者保存寄存器
+...
+ldp  x19, x20, [sp, #0x10]
+ldp  x29, x30, [sp, #0x30]
+add  sp, sp, #0x40
+ret</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>位置 / 指令</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>stp x29, x30, [sp, #-N]!</code></td><td>前变址压栈，一条指令既分配栈又存帧指针和返回地址</td></tr>
+<tr><td><code>mov x29, sp</code></td><td>帧指针指向栈顶，之后局部变量用 <code>[x29, #-0x..]</code> 访问</td></tr>
+<tr><td><code>x19–x28</code> 的 stp/ldp</td><td>被调用者保存寄存器：函数里用到就得先存后取</td></tr>
+<tr><td><code>ldr w8, [sp, #0x10]</code></td><td>栈上的局部变量或溢出到栈的参数</td></tr>
+<tr><td><code>ret</code></td><td>函数结束（返回地址在 x30）</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>参数超过 8 个时，多出来的会在调用者的栈上，被调用者用 <code>[sp, #...]</code> 往外读。看到函数一上来就读 sp 正偏移，八成是在取第 9 个及以后的参数。</div></aside>
+
+<h2 id="sec-5">AR07.5 分支与条件码：把 if / 三目 / 短路读出来</h2>
+<p>ARM64 没有单独的 <code>b.cond</code> 比较指令，而是先 <code>cmp</code>（或 <code>subs</code> / <code>tst</code>）写 NZCV 标志，再用条件码跳转或选择。读分支的第一步是把“比较”和“跳转”配对。</p>
+<div class="tbl"><table>
+<thead><tr><th>条件码</th><th>含义</th><th>用于</th></tr></thead><tbody>
+<tr><td><code>eq</code> / <code>ne</code></td><td>等于 / 不等于</td><td>相等判断、判空</td></tr>
+<tr><td><code>lt</code> / <code>ge</code></td><td>有符号小于 / 大于等于</td><td>有符号整数比较</td></tr>
+<tr><td><code>gt</code> / <code>le</code></td><td>有符号大于 / 小于等于</td><td>有符号整数比较</td></tr>
+<tr><td><code>lo</code> / <code>hs</code></td><td>无符号小于 / 大于等于</td><td>长度、索引、指针比较</td></tr>
+<tr><td><code>hi</code> / <code>ls</code></td><td>无符号大于 / 小于等于</td><td>无符号边界检查</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">if / 三目 / 位测试的典型编译结果</div>
+<pre><code>; if (a &lt; b) r = 1; else r = 0;   （a、b 为有符号 int）
+cmp  w0, w1
+cset w0, lt
+
+; return (x &amp; 0x20) ? 1 : 0;
+tst  w0, #0x20
+cset w0, ne
+
+; 三目：r = cond ? a : b;  不产生分支，用 csel 直接选
+cmp  w0, #0
+csel w0, w1, w2, ne</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">踩坑</span><div>有符号和无符号用错条件码，会把检查逻辑读反。长度、索引这类比较一定用无符号条件码（<code>lo/hs/hi/ls</code>）；如果漏洞分析里看到长度校验用的是有符号的 <code>lt</code>，那它多半存在负数绕过——这类细节比指令本身更重要。</div></aside>
+
+<h2 id="sec-6">AR07.6 跳转表与 switch：br 之前的那张表</h2>
+<p>switch 分支不多时编译器会生成一串比较；分支多了就换成跳转表：先用范围检查把越界值甩到 default，再查表取偏移，最后 <code>br</code> 跳过去。</p>
+<div class="code">
+<div class="code-title">跳转表分发的典型形状</div>
+<pre><code>cmp   w0, #3
+b.hi  default
+adrp  x1, .Ltable
+add   x1, x1, :lo12:.Ltable
+ldrsw x2, [x1, x0, lsl #2]    ; 取第 x0 项的 32 位相对偏移
+add   x1, x1, x2              ; 基准 + 偏移 = 目标
+br    x1</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="plain"><span class="plain-tag">说人话</span><div>
+<p>跳转表就是一张“分支地址单”：<code>w0</code> 是第几个 case，表里第 <code>w0</code> 项存的是“从表开头到 case 代码的偏移量”。<code>ldrsw</code> 把偏移读出来，加上表自己的起点，就是 case 在哪。<code>br x1</code> 的意思是“跳到 x1 指的地址”，和 <code>bl</code> 不同，它不保存返回地址。</p>
+</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>在 IDA / Ghidra 里，跳转表通常被识别成一段 <code>rodata</code> 里的 dword 数组，选中按 <code>D</code>（IDA）就能转成偏移。手工读时注意：表里的偏移是相对表基址的，不是绝对地址。</div></aside>
+
+<h2 id="sec-7">AR07.7 实战：把一段三十行汇编翻成一个 C 函数</h2>
+<div class="code">
+<div class="code-title">待还原的汇编（count_if）</div>
+<pre><code>; int count_if(int *a, int n, int key)
+;   { int c = 0; for (int i = 0; i &lt; n; i++) if (a[i] &gt; key) c++; return c; }
+count_if:
+    mov  w3, wzr                 ; c = 0
+    mov  w4, wzr                 ; i = 0
+    b    .check
+.loop:
+    ldr  w5, [x0, w4, uxtw #2]   ; a[i]
+    cmp  w5, w2
+    cset w5, gt
+    add  w3, w3, w5              ; c += (a[i] &gt; key)
+    add  w4, w4, #1
+.check:
+    cmp  w4, w1
+    b.lt .loop
+    mov  w0, w3
+    ret</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>汇编片段</th><th>在 C 里对应</th></tr></thead><tbody>
+<tr><td><code>mov w3, wzr</code> / <code>mov w4, wzr</code></td><td>两个局部变量清零（<code>wzr</code> 是恒零寄存器）</td></tr>
+<tr><td><code>x0</code>、<code>w1</code>、<code>w2</code> 被读</td><td>三个参数：数组指针、个数、比较值</td></tr>
+<tr><td><code>ldr w5, [x0, w4, uxtw #2]</code></td><td><code>a[i]</code>：基址 + 变址 × 4 字节</td></tr>
+<tr><td><code>cmp</code> + <code>cset</code> + <code>add</code></td><td>条件累加：<code>if (…) c++</code> 的无分支写法</td></tr>
+<tr><td><code>cmp w4, w1; b.lt .loop</code></td><td>循环条件 <code>i &lt; n</code></td></tr>
+<tr><td><code>mov w0, w3; ret</code></td><td>返回值放 <code>w0</code></td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>读复杂函数也照这四步念：<b>谁进了参数</b> → <b>有几个局部变量</b> → <b>循环往回跳</b> → <b>返回值从哪来</b>。把每一条指令归到其中一类，剩下的“说不清”的指令才是需要细抠的。</div></aside>
+
+<h2 id="sec-8">AR07.8 本章自测</h2>
 <ul>
 <li>怎么从汇编判断一个函数的参数个数？</li>
 <li>怎么判断 <code>[x0, #0x10]</code> 是结构体字段而不是数组元素？</li>

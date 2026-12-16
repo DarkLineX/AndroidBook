@@ -267,6 +267,83 @@ adb shell &quot;cat /proc/&lt;pid&gt;/status | grep -i cap&quot;</code></pre>
 
 <aside class="note"><span class="note-tag">要点</span><div>面对加固，先判断<strong>它拦的是哪一步</strong>：是地址、是控制流、还是调用权限。然后决定是绕开它，还是换一条不需要经过它的路径。</div></aside>
 
+<h2 id="sec-4">KR08.4 KPTI / PAN：内核和用户内存之间的隔离</h2>
+<p>内核要能访问用户内存（拷贝数据），但也要防止被“用户内存里的假数据 / 假代码”骗到。ARM64 上靠的是页表项里的权限位和 PAN 位；KPTI 则进一步把内核地址从用户页表里拿掉。</p>
+<div class="tbl"><table>
+<thead><tr><th>机制</th><th>拦什么</th><th>对利用链的影响</th></tr></thead><tbody>
+<tr><td><code>PAN</code>（Privileged Access Never）</td><td>内核态直接读写用户内存</td><td>内核不能直接解引用用户给的指针，必须走 <code>copy_from_user</code> 之类的接口</td></tr>
+<tr><td><code>PXN</code> / <code>UXN</code></td><td>在数据页上执行代码</td><td>不能把用户页当跳板执行，ROP 要找内核自己的 gadget</td></tr>
+<tr><td><code>KPTI</code></td><td>用户页表里映射内核</td><td>进入内核要切到内核页表；用户态的 gadget 看不到内核地址</td></tr>
+<tr><td><code>SMAP/SMEP</code>（x86 对应物）</td><td>内核访问 / 执行用户页</td><td>同一类思路，跨架构名词不同</td></tr>
+</tbody></table></div>
+<div class="code">
+<div class="code-title">内核里合法的用户拷贝接口（示意）</div>
+<pre><code>// 内核不能直接 *user_ptr，要走专门的接口；它们会在临界区里临时打开 PAN
+if (copy_from_user(&amp;req, arg, sizeof(req)))
+    return -EFAULT;
+// 直接解引用 arg 会触发 fault，这正是很多“校验绕过”类漏洞的入口</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">要点</span><div>看到漏洞里用“伪造的用户态结构体指针”去骗内核直接解引用，先确认目标内核是否开了 PAN。开了 PAN 的设备上这条路走不通，得找内核自己分配的、内容可控的对象（堆喷）来放伪造结构。</div></aside>
+
+<h2 id="sec-5">KR08.5 CFI 与 SCS：控制流保护怎么限制“跳”</h2>
+<p>CFI（Control Flow Integrity）管间接调用和跳转“只能落到合法目标”；SCS（Shadow Call Stack）管返回地址“不能被改写”。两者一起，把改函数指针 / 改返回地址这两条最经典的劫持路径基本堵死。</p>
+<div class="code">
+<div class="code-title">SCS 的典型指令序列（x18 指向影子栈）</div>
+<pre><code>; 函数入口：把返回地址压进影子栈
+str  x30, [x18], #8
+; 函数出口：从影子栈取回返回地址
+ldr  x30, [x18, #-8]!
+ret</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>机制</th><th>检查什么</th><th>绕过思路</th></tr></thead><tbody>
+<tr><td><code>kCFI / CFI-Clang</code></td><td>间接调用前读函数头的 type id，与调用点期望的类型比对</td><td>找类型签名匹配的合法函数当“跳板”</td></tr>
+<tr><td><code>SCS</code></td><td>返回地址存在影子栈，返回前对比</td><td>不覆盖返回地址，改数据或改函数指针</td></tr>
+<tr><td><code>FORTIFY / 栈 Canary</code></td><td>栈上缓冲区溢出检测</td><td>改非栈数据，或先泄露 canary</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">踩坑</span><div>Android ARM64 上 <code>x18</code> 被保留给影子调用栈，不能当普通寄存器用。反汇编里看到函数入口的 <code>str x30, [x18], #8</code> 就是这个原因，不是编译器写错了。</div></aside>
+
+<h2 id="sec-6">KR08.6 查设备开了哪些墙：配置与运行时状态</h2>
+<p>不同厂商、不同内核版本开的东西差别很大，动手前先查清楚目标设备到底开了哪些开关。</p>
+<div class="code">
+<div class="code-title">常用查询命令</div>
+<pre><code># 内核配置（很多设备没有 /proc/config.gz，可尝试 /boot/config-* 或从源码 defconfig 找）
+adb shell "zcat /proc/config.gz | grep -E 'RANDOMIZE_BASE|PTR_AUTH|CFI_CLANG|SHADOW_CALL_STACK|INIT_ON_ALLOC|SLAB_FREELIST|PAGE_TABLE_CHECK'"
+# 启动参数
+adb shell "cat /proc/cmdline"
+# 验证启动状态与 SELinux
+adb shell "getprop ro.boot.verifiedbootstate"
+adb shell "getenforce"
+# 当前进程的 seccomp 状态
+adb shell "grep -i seccomp /proc/self/status"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>配置项</th><th>对应机制</th></tr></thead><tbody>
+<tr><td><code>CONFIG_RANDOMIZE_BASE</code></td><td>KASLR：内核地址随机化</td></tr>
+<tr><td><code>CONFIG_ARM64_PTR_AUTH</code></td><td>PAC：指针认证</td></tr>
+<tr><td><code>CONFIG_ARM64_BTI</code></td><td>BTI：间接跳转落点限制</td></tr>
+<tr><td><code>CONFIG_CFI_CLANG</code></td><td>内核控制流完整性</td></tr>
+<tr><td><code>CONFIG_SHADOW_CALL_STACK</code></td><td>SCS：影子调用栈</td></tr>
+<tr><td><code>CONFIG_INIT_ON_ALLOC_DEFAULT_ON</code></td><td>分配时清零</td></tr>
+<tr><td><code>CONFIG_SLAB_FREELIST_HARDENED</code></td><td>freelist 指针编码</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>配置项不等于“真的生效”：PAC 要求 CPU 本身支持，某些开关在启动时还可能被 cmdline 覆盖。最终以运行时现象（比如函数入口有没有 paciasp）为准。</div></aside>
+
+<h2 id="sec-7">KR08.7 加固下的路径选择：改控制流还是改数据</h2>
+<p>面对一层层加固，先判断它拦的是哪一步，再决定“绕”还是“换路”。多数情况下，最省事的路径不是硬碰控制流保护，而是改数据。</p>
+<div class="tbl"><table>
+<thead><tr><th>加固组合</th><th>被堵死的路</th><th>更现实的路径</th></tr></thead><tbody>
+<tr><td>PAC + BTI</td><td>改返回地址、随意跳函数中间</td><td>改 <code>cred</code> / 改 PTE / 改数据字段</td></tr>
+<tr><td>CFI</td><td>伪造函数指针指向任意 gadget</td><td>找签名匹配的合法函数，或用数据写达到目的</td></tr>
+<tr><td>SCS</td><td>栈上覆盖返回地址</td><td>堆上的函数指针表（如果没被 CFI 保护）、数据字段</td></tr>
+<tr><td>PAN / KPTI</td><td>伪造用户态结构给内核解引用</td><td>内核堆喷（msg_msg、pipe_buffer）</td></tr>
+<tr><td>seccomp</td><td>任意 syscall</td><td>换用白名单内调用、检查是不是被 seccomp 拦的</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">要点</span><div>一张好用的判断表：如果目标是“拿到某个权限或读到某块数据”，优先问“有没有一条只改数据、不碰控制流的路”。PAC/CFI 时代，改 cred 比 ROP 稳定得多。</div></aside>
+
 <h2 id="deep-1">深入：现代内核的“防弹衣”一件件穿上</h2>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
 <p>内核加固像给房子装防盗门：<b>KASLR</b> 是让小偷不知道门牌号，<b>CFI</b> 是给每个电话装来电校验（只能打给合法的号码），<b>SCS</b> 是给返回地址装保险丝，<b>init_on_alloc</b> 是每次分配前把柜子擦干净。</p>
@@ -283,7 +360,7 @@ adb shell &quot;cat /proc/&lt;pid&gt;/status | grep -i cap&quot;</code></pre>
 </tbody></table></div>
 <aside class="note"><span class="note-tag">要点</span><div>加固项是“配置 + 编译 + 运行时”三者共同作用的结果，只看配置文件里有没有某个 CONFIG，不代表它真的在生效。</div></aside>
 
-<h2 id="sec-4">KR08.4 本章自测</h2>
+<h2 id="sec-8">KR08.8 本章自测</h2>
 <ul>
 <li>PAC 保护的是哪类指针？为什么改数据不受它影响？</li>
 <li>BTI 对 inline hook 有什么具体限制？</li>
