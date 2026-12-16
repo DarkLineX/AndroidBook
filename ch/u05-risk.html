@@ -223,59 +223,77 @@
 <div class="ch-head"><span class="ch-no">U05</span><h1>风控 SDK 与签名参数模拟</h1><p class="ch-en">设备指纹、环境检测、加密上报：补环境从“能跑”走到“算得对”</p></div>
 <p class="lead">真实 App 里的签名参数往往不是单纯哈希，而是风控 SDK 综合设备信息、环境状态、行为参数算出来的。这一章以安全 SDK/风控 SDK 为对象，讲它的结构、模拟点与验证方法。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>你在抓包里看到的 <code>x-sign</code>、<code>sig</code>、<code>token</code> 往往只是结果。它背后是一个 SDK：采集设备指纹、检测是否 root/改机/代理、读取应用签名、拼装加密串，再在 so 里做摘要或加密。要用 unidbg 复现它，得把这套输入都摆对。</p>
+<p>风控签名像一份「体检报告 + 防伪封条」：SDK 先收集设备型号、系统版本、是否 root、运行环境等信息，拼成一段数据，再用内部算法算出签名，服务端收到后校验是否可信。</p>
+<p>做安全研究时，我们关心的是：报告里有哪些字段、封条怎么算、在不同环境下结果为什么不同。目的应该是理解协议、做兼容性测试或防护评估，而不是伪造报告去绕过真实业务的风控。</p>
 </div></aside>
+
 <h2 id="sec-1">U05.1 风控 SDK 的输入画像</h2>
-<p>一个典型的移动安全 SDK 会采集下面几类信息：</p>
+<p>典型风控 SDK 会采集几类信息（具体字段因产品和版本而异）：</p>
 <div class="tbl"><table>
-<thead><tr><th>类别</th><th>例子</th><th>模拟难度</th></tr></thead><tbody>
-<tr><td>设备标识</td><td>Android ID、IMEI/OAID、序列号、MAC</td><td>中：需要固定值并保证格式合法</td></tr>
-<tr><td>构建属性</td><td>品牌、型号、指纹、SDK 版本</td><td>低：属性 hook 就能给</td></tr>
-<tr><td>应用信息</td><td>包名、版本、签名证书哈希</td><td>低：静态可知</td></tr>
-<tr><td>运行环境</td><td>root、模拟器、Xposed/Frida、代理、VPN</td><td>中：检测点需要逐个补</td></tr>
-<tr><td>行为/时间</td><td>时间戳、随机数、调用序列</td><td>低：可注入固定值</td></tr>
-<tr><td>传感器/存储</td><td>传感器列表、SD 卡状态、电池</td><td>高：依赖 Android API，需 JNI/Java 层补</td></tr>
+<thead><tr><th>类别</th><th>常见项</th><th>模拟时的注意点</th></tr></thead><tbody>
+<tr><td>设备信息</td><td>型号、厂商、ABI、屏幕、传感器列表</td><td>值要内部一致、合理，不能随机编造</td></tr>
+<tr><td>系统环境</td><td>Android 版本、SDK 号、内核、SELinux 状态</td><td>与设备画像匹配</td></tr>
+<tr><td>应用信息</td><td>包名、版本、签名哈希、安装来源</td><td>从目标 APK 实测获取</td></tr>
+<tr><td>运行环境</td><td>root/模拟器线索、调试状态、Hook 痕迹</td><td>安全研究需在隔离测试环境如实观测</td></tr>
+<tr><td>行为/会话参数</td><td>时间戳、随机数、请求序列号</td><td>可参数化，不能固定写死</td></tr>
 </tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>风控参数对“一致性”极度敏感：型号是 Pixel 但 SDK 版本是 Android 5，或者 OAID 格式不对，都会导致结果与真机不同。补出来的环境要内部自洽。</div></aside>
+<p>分析的第一步是列出「SDK 实际读取了哪些输入」，可以通过 Hook、日志、外部调用记录得到，而不是凭空猜字段。</p>
+
 <h2 id="sec-2">U05.2 签名参数的常见结构</h2>
-<p>从算法看，常见组合是：<strong>拼接</strong>（参数排序 + 固定盐）、<strong>哈希/摘要</strong>（MD5/SHA1/SHA256/HMAC）、<strong>对称加密</strong>（AES/DES/RC4/XXTEA）、<strong>非对称/白盒</strong>（RSA 签名、白盒 AES）、<strong>编码变换</strong>（Base64/hex/URL encode）。</p>
-<p>在 unidbg 里复现时，不必自己重写整个算法：直接调用 so 的导出函数（或通过 JNI 调 Java 层方法）拿到最终结果，再逐步向前观察输入，确认你补的环境值与真机一致。</p>
-<div class="code">
-<div class="code-title">用 unidbg 调 SDK 的典型思路（伪代码）</div>
-<pre><code>// 1. 建立与真机一致的属性与设备标识
-// 2. 加载 SDK so，触发 JNI_OnLoad 初始化
-// 3. 调用导出函数（或通过 JNI 调用 Java 入口），传入业务参数
-// 4. 打印返回值，与真机 Frida hook 拿到的结果对比</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-3">U05.3 补 JNI 回调与环境对象</h2>
-<p>很多 SDK 的 <code>init(Context)</code> 或 <code>getToken(Context, params)</code> 会回调 Java 的 <code>context.getPackageManager()</code>、<code>getContentResolver()</code>、<code>Settings.Secure</code> 等。unidbg 要接住这些 JNI 调用并返回可用对象。</p>
-<ul>
-<li>先用一个真实的 <code>AbstractJni</code> 雏形跑，把每次未实现的 JNI 方法打印出来。</li>
-<li>优先补 <code>getPackageName</code>、<code>getPackageManager</code>、<code>getApplicationContext</code>、<code>getContentResolver</code>、<code>getSharedPreferences</code> 这些高频入口。</li>
-<li>对 <code>getSystemService</code> 返回模拟对象，并补上后续调用的方法。</li>
-<li>如果 SDK 读取签名证书，提前在模拟器里配置 APK 路径，让 <code>PackageManager.getPackageInfo</code> 的签名返回真实证书信息。</li>
-</ul>
-<p>最省力的做法通常是让 unidbg 加载真实 APK 文件（设置 <code>APK</code> 路径），这样包名、版本、签名都从真实包里读，减少手工捏造。</p>
-<h2 id="sec-4">U05.4 反模拟检测</h2>
-<p>安全 SDK 会检测运行环境是否异常：是否在模拟器中、是否被 hook、是否直接调用 so。unidbg 本身是一个异常环境（没有真正的 Android 框架、内存布局不同），可能被识别。</p>
-<div class="tbl"><table>
-<thead><tr><th>检测点</th><th>表现</th><th>应对</th></tr></thead><tbody>
-<tr><td>时间差异</td><td>某段代码在真机 10ms，模拟器 2s</td><td>不要只看结果，检查是否有计时分支</td></tr>
-<tr><td>内存指纹</td><td>扫描 maps 或可执行段</td><td>补虚拟文件；必要时 patch 分支</td></tr>
-<tr><td>JNI 完整性</td><td>发现 JNI 回调返回值异常</td><td>补全上下文对象，让返回值自洽</td></tr>
-<tr><td>调用顺序</td><td>要求先 init 再 sign</td><td>严格按真机调用顺序执行</td></tr>
-<tr><td>反调用</td><td>检查调用栈来自 Java 还是 native</td><td>通过 JNI 入口调用而非直接调导出函数</td></tr>
-</tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>很多“模拟器结果不对”并不是算法错了，而是 SDK 走了检测分支返回了假值。先确认执行路径与真机一致，再对比结果。</div></aside>
-<h2 id="sec-5">U05.5 真机对拍：Frida 与 unidbg 双跑</h2>
-<p>验证模拟是否正确的唯一标准是：同一组输入，真机 SDK 的输出与 unidbg 的输出完全相同。做法：</p>
+<p>签名参数通常由三部分组成：</p>
 <ol>
-<li>在真机用 Frida hook SDK 的入口与出口，打印完整输入（设备参数、业务参数）与输出（签名串）。</li>
-<li>把同样的输入喂给 unidbg 的模拟入口，打印输出与中间关键值。</li>
-<li>逐字段对比，找到第一个不一致的位置：是设备标识、属性、证书，还是某个随机数。</li>
-<li>修正环境后重新对拍，直到 100 组样本一致。</li>
+<li><strong>明文数据</strong>：设备/环境/请求参数按一定顺序拼接或序列化；</li>
+<li><strong>变换过程</strong>：哈希、HMAC、对称加密、异或、编码（Base64/Hex）或多层组合；</li>
+<li><strong>附加信息</strong>：时间戳、nonce、版本号、盐值；部分参数本身经过加密后再参与签名。</li>
 </ol>
+<p>还原时先做数据流分析：哪些输入进入了最终输出的计算链，哪些只是上报字段。建议画一张「输入 → 中间态 → 输出」的表，每验证一个环节就填一格，不要把整个流程当成黑盒。</p>
+
+<h2 id="sec-3">U05.3 补 JNI 回调与环境对象</h2>
+<p>风控 SDK 的 native 部分常通过 JNI 获取设备信息。补环境时:</p>
+<ul>
+<li>先记录每一次 JNI 调用的类名、方法名、签名和返回值，形成调用清单；</li>
+<li>对取字符串/整型的方法提供与真机模板一致的返回值；</li>
+<li>注意带状态的对象（如 Context、SharedPreferences）要能保持读写一致；</li>
+<li>对未实现的方法，不要用「随机值」敷衍，先确认它是否参与签名计算。</li>
+</ul>
+<p>目标不是「骗过 SDK」，而是在授权测试中让模拟执行路径与真机一致，从而能验证自己的理解。</p>
+
+<h2 id="sec-4">U05.4 反模拟检测</h2>
+<p>风控环境常包含对模拟执行/调试环境的检测，例如：</p>
+<ul>
+<li>检查预期不存在的文件、属性、进程或库；</li>
+<li>读取时间、传感器、网络信息，观察值是否过于「干净」或不一致；</li>
+<li>检测异常调用栈、Hook 痕迹、代码段修改；</li>
+<li>检查 JNI 调用顺序是否符合真实框架行为。</li>
+</ul>
+<p>研究这些检测的目的是评估其覆盖面和误报率，用于改进防护或兼容性测试。遇到检测时先确认它读取了哪些环境信息、是否影响主流程，并在隔离的授权样本上记录现象；不要针对线上业务构造规避方案。</p>
+
+<h2 id="sec-5">U05.5 真机对拍：Frida 与 unidbg 双跑</h2>
+<p>判断补环境是否正确，最可靠的是双跑：</p>
+<ol>
+<li>在测试真机上用 Frida Hook 目标函数，记录输入参数、关键中间值和最终输出；</li>
+<li>在模拟环境中使用相同输入跑同一函数，记录相同位置的值；</li>
+<li>从入口开始逐层比对，找到第一处不同的中间值；</li>
+<li>定位差异来自环境返回值、syscall 还是算法理解错误。</li>
+</ol>
+<p>对拍时固定时间戳/nonce 等易变参数，或把它们当作输入参数传入；否则每次都不同，无法判断。对拍记录要包含设备型号、系统版本、样本版本。</p>
+
+<h2 id="sec-6">U05.6 性能与批量</h2>
+<ul>
+<li>模拟执行通常比真机慢很多，先保证正确，再优化热点（减少指令级 trace、缓存不变的环境查询）；</li>
+<li>批量跑样本时隔离环境、限制资源、设置超时；</li>
+<li>一条输入对应一个明确的输出记录，便于后续统计与回归；</li>
+<li>如果只是为了理解协议，优先做少量典型样本的精确对拍，不要盲目追求批量吞吐。</li>
+</ul>
+
+<h2 id="sec-7">U05.7 合规与研究边界</h2>
+<p>风控 SDK 分析应严格限定在授权的测试环境、自己控制的应用或公开教学样本中。不要：</p>
+<ul>
+<li>伪造设备指纹或签名去绕过真实平台的风控、注册、登录、支付等流程；</li>
+<li>批量注册、刷量、薅羊毛或干扰他人服务；</li>
+<li>传播针对具体线上业务的风控绕过工具或参数生成器。</li>
+</ul>
+<p>合法且有价值的方向是：安全评估报告、误报分析、兼容性适配、防护方案建议，以及在漏洞报送流程中向厂商反馈问题。把研究写清楚、边界写清楚，比给出一个「万能签名算法」更专业。</p>
 <figure class="flow" data-key="u05_verify">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -296,21 +314,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">修正环境后回归，直到全样本一致</span></div>
   </div>
 </figure>
-<h2 id="sec-6">U05.6 性能与批量</h2>
-<p>unidbg 单次调用的成本在几十到几百毫秒，批量时可以做三件事：复用同一个 Emulator 实例（注意状态污染）、缓存初始化结果、对纯算部分移植出去。如果每天只需要算少量签名，直接保留模拟即可。</p>
-<p>另外，风控 SDK 可能有时间窗口或序列号校验（比如同一 token 不能复用），批量调用时要模拟真实的时间间隔与序列。</p>
-<h2 id="sec-7">U05.7 合规与研究边界</h2>
-<p>风控 SDK 的逆向分析常用于安全评估、兼容性测试、竞品研究与漏洞报告。研究者应遵守目标平台的条款与法律要求：只分析自己有授权的样本，不批量绕过他人平台的风控，不生成用于欺诈的签名服务。</p>
-<p>从工程角度，建议把模拟环境限制在离线测试环境，记录所有实验数据与用途，避免工具被滥用。</p>
 <h2 id="sec-8">U05.8 本章自测</h2>
 <ul>
-<li>风控 SDK 一般采集哪几类输入？</li>
-<li>为什么补环境要强调“内部自洽”？</li>
-<li>调用 SDK 的入口为什么优先走 JNI 而不是直接调导出函数？</li>
-<li>真机与 unidbg 对拍时，第一个不一致点该怎么找？</li>
-<li>批量模拟时要注意哪些状态与时间因素？</li>
+<li>风控签名通常由哪几部分构成？分析时应如何拆分？</li>
+<li>补 JNI 环境时，为什么不能对未实现的方法随便返回随机值？</li>
+<li>反模拟检测常见关注哪些环境信息？研究它的正确目的是什么？</li>
+<li>真机与模拟器对拍时，为什么要固定时间戳/nonce？</li>
+<li>如何定位双跑中第一处分叉？</li>
+<li>风控 SDK 研究的合规边界是什么？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>风控签名不是孤立算法，而是“环境 + 逻辑”的函数。把环境补到与真机一致，再用对拍确认每一步，才能稳定复现。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>风控签名分析的关键是「输入清单—数据流—环境一致性—真机对拍」。在授权测试环境中还原结构和验证理解，关注误报与防护改进，不伪造真实业务风控参数。</div></aside>
 </article>
 <div class="pager"><a href="u04-pure.html"><span class="dir">上一讲</span>U04 算法还原：从 trace 到纯算移植</a><a href="u06-verify.html" style="text-align:right"><span class="dir">下一讲</span>U06 模拟执行与真机互验</a></div>
 </main>

@@ -223,46 +223,87 @@
 <div class="ch-head"><span class="ch-no">P04</span><h1>去平坦化：符号执行与微码两条路线</h1><p class="ch-en">从 switch 分发器里还原出原来的顺序与分支</p></div>
 <p class="lead">去平坦化的核心任务是恢复真实基本块之间的边。工业界有三条路子：模式匹配与结构化、符号执行求解、基于编译器 IR/微码的化简。每一条都有自己的适用边界。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>平坦化后的函数像一张被揉成团的纸：内容都还在，但顺序被状态变量切成一块块。去平坦化的目标不是把它熨平，而是找到<strong>每一块真正的后继是谁</strong>。找到边，图就回来了；图回来了，代码就能读。</p>
+<p>平坦化后的函数像一个「取号机」：每次循环先看当前号码，再跳到对应窗口，窗口干完活把号码改成下一个。要去平坦化，就是想办法知道「这个窗口结束后，下一个号码到底是谁」。</p>
+<p>如果赋值很简单，肉眼或脚本就能看出来；如果号码是算出来的，就得靠符号执行或让反编译器帮忙化简。别想着一个办法吃掉所有样本。</p>
 </div></aside>
+
 <h2 id="sec-1">P04.1 三条技术路线怎么选</h2>
 <div class="tbl"><table>
 <thead><tr><th>路线</th><th>原理</th><th>适合</th><th>局限</th></tr></thead><tbody>
-<tr><td>模式匹配 / 结构化</td><td>按分发器与状态赋值模板重写 CFG</td><td>标准 OLLVM、变体少</td><td>对手改模板就失效</td></tr>
-<tr><td>符号执行 / 约束求解</td><td>从块入口符号执行到跳转，求出下一状态值</td><td>小块、目标明确</td><td>路径爆炸、环境建模难</td></tr>
-<tr><td>IR / 微码化简</td><td>在反编译器 IR 上重建 switch 与变量</td><td>Hex-Rays、Ghidra 已有 IR</td><td>依赖反编译器质量</td></tr>
+<tr><td>模式匹配/结构化</td><td>识别分发器、状态变量赋值，直接重建边</td><td>简单、规则的平坦化</td><td>遇到间接赋值/加密状态就失效</td></tr>
+<tr><td>符号执行</td><td>把状态变量和路径条件符号化，求解下一个目标</td><td>含算术、混淆谓词的中等难度函数</td><td>路径爆炸、环境依赖、慢</td></tr>
+<tr><td>微码/IR 化简</td><td>在 Hex-Rays microcode 或 LLVM IR 层做表达式传播与死代码消除</td><td>有成熟反编译器、函数规模适中</td><td>依赖反编译器正确解析，需写插件</td></tr>
 </tbody></table></div>
-<p>实践中常常三者混用：先模式匹配标出候选块，再用符号执行确认几条难边，最后把结果交给反编译器或 IR 化简。</p>
-<h2 id="sec-2">P04.2 第一步：CFG 归一化</h2>
-<p>反编译器展示出来的 CFG 可能经过合并与优化。做去平坦化前，先做几件脏活：</p>
-<ul>
-<li>把分发器所在的强连通分量圈出来，确认循环边界。</li>
-<li>把每个真实块标记为“执行一次后跳回 dispatcher”的节点。</li>
-<li>记录所有对 state 变量的写操作，包括立即数写入、表达式写入、寄存器间接写入。</li>
-<li>把非真实块（分发器入口、条件判断、辅助块）与真实块分开。</li>
-</ul>
-<p>这一步产出并不是最终代码，而是一张“状态-块”映射表：哪个状态值对应哪一个基本块。多数算法都从这张表开始。</p>
-<h2 id="sec-3">P04.3 状态变量与调度树</h2>
-<p>每个真实块末尾对 state 写入新值，下一轮分发器按新值选块。这个关系可以画成一张有向图：节点是状态，边是块末尾写入的值。通常这张图会形成一棵或几棵“调度树”。</p>
-<div class="code">
-<div class="code-title">状态-块映射的表示（Python 伪代码）</div>
-<pre><code>state_to_block = {0x1A3F: &quot;B0&quot;, 0x77C2: &quot;B1&quot;, 0x0B91: &quot;B2&quot;}
-edges = {&quot;B0&quot;: [0x77C2], &quot;B1&quot;: [0x0B91], &quot;B2&quot;: []}
+<p>实际流程通常是组合拳：先做 CFG 归一化，再尝试结构化识别；卡住的部分用符号执行算真实边；最后把结果回写或写成脚本恢复可读 CFG。</p>
 
-# 如果块末尾是条件表达式，就记录两个候选状态
-# 例如：state = (a &gt; b) ? 0x77C2 : 0x0B91</code></pre>
+<h2 id="sec-2">P04.2 第一步：CFG 归一化</h2>
+<p>去混淆前先把函数图整理干净：</p>
+<ol>
+<li>把明显死块（永不进入的假块）标记或移除；</li>
+<li>合并只有一条出边且没有分支的线性块；</li>
+<li>修复由于间接跳转造成的「边缺失」；</li>
+<li>统一反编译器视图：确保反编译器能正确识别函数边界与 switch 结构。</li>
+</ol>
+<p>归一化的目的是让分发器结构更显眼。很多失败案例不是算法不对，而是 CFG 里有断边或死块，导致后面的分析找不到分发器。</p>
+
+<h2 id="sec-3">P04.3 状态变量与调度树</h2>
+<p>找平坦化分发器，可以从这几个特征入手：</p>
+<ul>
+<li>一个在循环外初始化、在循环内被反复读取并更新的变量；</li>
+<li>一个多分支结构（switch/跳转表/if 链），分支值来自该变量；</li>
+<li>每个分支末尾都会给它赋一个新值，然后跳回循环头；</li>
+<li>退出条件通常对应原函数的 return 块。</li>
+</ul>
+<p>找到状态变量后，记录「每个 case → 给状态变量赋什么值」。如果赋值是常量，直接就能画出调度树；如果赋值由表达式计算，先做表驱动分析或交给符号执行。调度树恢复出来后，把每个 case 节点按真实顺序连起来，原始 CFG 就回来了大半。</p>
+
+<h2 id="sec-4">P04.4 符号执行求解真实目标</h2>
+<p>遇到「算出来的状态」时，可以这样用符号执行：</p>
+<ol>
+<li>从分发器入口开始，把状态变量设为符号值，其他寄存器/内存按当前 case 结束后的事实约束；</li>
+<li>执行到下一次间接跳转/分发器入口，收集路径约束；</li>
+<li>求解每条可行路径到达的目标块；</li>
+<li>把求解结果记录下来，作为真实边写回 CFG。</li>
+</ol>
+<p>在 angr 里常见做法是创建函数状态、设置入口地址、探索到分发器，再收集 <code>state.addr</code> 与约束。实操时注意：</p>
+<ul>
+<li>先对关键函数裁剪环境，不模拟无关库调用；</li>
+<li>给循环设置迭代上限，避免路径爆炸；</li>
+<li>对同一 case 多次求解结果做一致性校验；</li>
+<li>复杂样本优先只解「指向新块」的那一步，不要一次解全函数。</li>
+</ul>
+
+<h2 id="sec-5">P04.5 Hex-Rays Microcode 路线</h2>
+<p>IDA Hex-Rays 的 microcode 是较底层的中间表示，适合做表达式传播和模式匹配：</p>
+<ul>
+<li>可以在 microcode 里追踪状态变量的赋值链，折叠常量表达式；</li>
+<li>通过插件/脚本识别分发器模式，把 switch 状态更新改写成直接跳转；</li>
+<li>对虚假控制流的不透明谓词做常量折叠，删掉死分支。</li>
+</ul>
+<p>这条路线要求你熟悉 IDA SDK/microcode 插件开发，学习曲线比用现成脚本高，但一旦写好规则，对同类样本批量处理效率很高。Ghidra 也有 P-code 与反编译器 API，可做类似工作，选自己熟悉的平台即可。</p>
+
+<h2 id="sec-6">P04.6 实战：先做一个小目标</h2>
+<div class="code">
+<div class="code-title">步骤清单（示例）</div>
+<pre><code># 1. 准备一个自己编译的简单 OLLVM 函数（教学用）
+# 2. IDA 打开，保存原始副本，先别改名
+# 3. 找循环 + switch + 状态变量，记下 case 数量和状态变量位置
+# 4. 尝试读取每个 case 末尾的赋值；复杂赋值用 angr/模拟执行求解
+# 5. 生成简化后的 CFG 或伪代码，人工比对原函数执行顺序
+# 6. 用相同输入验证还原逻辑输出一致</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<p>如果块末尾写入的是常量，边是唯一的；如果是条件表达式或运算结果，就需要根据上下文推断分支条件。</p>
-<h2 id="sec-4">P04.4 符号执行求解真实目标</h2>
-<p>对困难块，可以从块入口建立一个符号状态，把 state 变量符号化，执行到写 state 的位置，得到关于输入的表达式。再结合“下一跳必须在状态表里”的约束，用 Z3 求解出一个可达状态值。</p>
-<ol>
-<li>选定块的入口地址，初始化通用寄存器与栈为符号变量。</li>
-<li>只跟踪与 state 相关的数据流（taint），减少无关分支。</li>
-<li>执行到分发器之前，收集所有可能的 state 表达式与路径条件。</li>
-<li>对每个表达式求解，检查结果是否落在状态表内。</li>
-<li>把求出的目标地址加入 CFG，继续处理未知块，直到没有新边。</li>
-</ol>
+<p>初学者不要去挑战几十 KB 的混淆函数，先用几十行代码的函数走通全流程：能识别、能解一个块、能验证。再逐步增加函数规模和变体。</p>
+
+<h2 id="sec-7">P04.7 常见变体与反制</h2>
+<ul>
+<li><strong>状态变量不止一个</strong>：使用多个状态/标志组合，需同时跟踪；</li>
+<li><strong>状态值加密</strong>：每轮更新前解密，增加常量传播难度；</li>
+<li><strong>嵌套平坦化</strong>：外层 switch 套内层 switch，先恢复外层再处理内层；</li>
+<li><strong>虚假控制流叠加</strong>：先清理不透明谓词与死块，否则边数量爆炸；</li>
+<li><strong>跳转表隐藏</strong>：switch 被改写成哈希或树形比较，需要识别比较链或动态 trace；</li>
+<li><strong>调用外部函数</strong>：符号执行前要对库函数做摘要/桩，避免进入无关路径。</li>
+</ul>
+<p>面对新变体，先用动态 trace 看实际执行过的块与状态序列，建立真实路径基准，再改进静态规则。验证始终是关键：还原后的 CFG 必须与原程序在典型输入下行为一致。</p>
 <figure class="flow" data-key="p04_symexec">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -283,53 +324,16 @@ edges = {&quot;B0&quot;: [0x77C2], &quot;B1&quot;: [0x0B91], &quot;B2&quot;: []}
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">把求出的目标写回 CFG，循环直到收敛</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>符号执行最大的敌人是路径爆炸和外部调用。把跟踪范围限制在 state 数据流上，不要对整个函数做全符号执行。</div></aside>
-<h2 id="sec-5">P04.5 Hex-Rays Microcode 路线</h2>
-<p>IDA 的 Hex-Rays 会把汇编转成 Microcode（微码）中间表示，里面有显式的 <code>mjmp</code>、<code>jz</code> 与变量定义链。基于微码的去平坦化插件，通常做这几件事：</p>
-<ul>
-<li>在微码里定位分发器的 <code>jmp</code>/<code>switch</code> 与循环。</li>
-<li>追踪 state 变量在微码里的 <code>m_define</code> 与引用。</li>
-<li>把条件表达式从 state 的赋值链里抽出来，改写成真正的条件跳转。</li>
-<li>删掉分发器与无用的状态赋值，重建顺序块。</li>
-</ul>
-<p>这条路线的优势是站在反编译器已经做好的变量恢复上，代码量比手写符号执行小；劣势是强依赖 IDA 版本与微码结构，插件需要跟版本维护。</p>
-<div class="code">
-<div class="code-title">IDAPython 入口：先找到平坦化循环（示意）</div>
-<pre><code>import ida_bytes, idc
-# 1) 遍历函数内所有基本块，找“多分支 + 回边”的分发器
-# 2) 对每个 dispatcher 记录其比较的虚拟变量（state）
-# 3) 打印各块末尾对 state 的赋值，作为人工/自动还原的起点
-print(&quot;TODO: 在 IDA 中结合 Hex-Rays Microcode 遍历 dispatcher 与 state&quot;)</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-6">P04.6 实战：先做一个小目标</h2>
-<p>不要一上来就对全库去平坦化。正确的起点是：选一个<strong>输入输出已知</strong>的小函数（比如一个哈希函数或校验函数），先手工还原它的真实块顺序，再让自动脚本与之一致。</p>
-<ol>
-<li>把目标函数单独拷进 IDB，确认它是 OLLVM 平坦化。</li>
-<li>标出 dispatcher、state 变量与所有真实块。</li>
-<li>手工写出状态表和块间边的真值，作为 ground truth。</li>
-<li>跑自动脚本，对比它恢复的边与手工结果。</li>
-<li>把脚本推广到同一 so 的其他函数。</li>
-</ol>
-<aside class="note"><span class="note-tag">要点</span><div>去平坦化的结果一定要回到“程序跑起来是否等价”这一层验证：把还原后的伪代码翻译成 Python，拿原程序相同输入对比输出。</div></aside>
-<h2 id="sec-7">P04.7 常见变体与反制</h2>
-<p>现代 LLVM 混淆器会在平坦化上再叠几层：<strong>嵌套平坦化</strong>（一个真实块本身又是平坦化的）、<strong>伪 dispatcher</strong>（多个分发器，其中只有一个是真）、<strong>状态变量多副本</strong>、<strong>不透明谓词决定状态转移</strong>。</p>
-<div class="tbl"><table>
-<thead><tr><th>变体</th><th>表现</th><th>应对</th></tr></thead><tbody>
-<tr><td>嵌套平坦化</td><td>块内又出现 switch 分发循环</td><td>分层递归处理，先外后内</td></tr>
-<tr><td>伪 dispatcher</td><td>多个候选分发器，部分没有真实后继</td><td>用可达性与活跃变量筛选</td></tr>
-<tr><td>状态多副本</td><td>多个变量值相同但分散写入</td><td>做等价类合并，跟踪数据流</td></tr>
-<tr><td>不透明谓词</td><td>路径条件恒真/恒假</td><td>符号执行求值或常量折叠</td></tr>
-</tbody></table></div>
 <h2 id="sec-8">P04.8 本章自测</h2>
 <ul>
-<li>去平坦化的三条路线各有什么优缺点？</li>
-<li>CFG 归一化需要记录哪几类信息？</li>
-<li>什么情况下需要用符号执行而不是模式匹配？</li>
-<li>Hex-Rays Microcode 路线依赖哪些中间表示元素？</li>
-<li>嵌套平坦化应该按什么顺序处理？</li>
+<li>去平坦化的三条技术路线分别适合什么场景？</li>
+<li>CFG 归一化要做哪些事？为什么它很重要？</li>
+<li>怎样识别平坦化的状态变量与分发器？</li>
+<li>符号执行求解真实目标时，如何避免路径爆炸？</li>
+<li>Microcode 路线能做什么类型的化简？</li>
+<li>遇到嵌套平坦化或状态加密，处理顺序应如何调整？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>去平坦化的本质是“求边”：把状态变量到真实块的关系恢复出来。把一个小函数的手工结果当成标尺，再去自动化，才不会被漂亮的伪代码骗到。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>去平坦化的核心是恢复基本块之间真实边。先归一化 CFG，再通过模式匹配读出常量状态转移，复杂部分用符号执行或 microcode 化简；从小函数开始验证，逐层应对变体。</div></aside>
 </article>
 <div class="pager"><a href="p03-ollvm.html"><span class="dir">上一讲</span>P03 OLLVM 的 Pass 与识别</a><a href="p05-indirect.html" style="text-align:right"><span class="dir">下一讲</span>P05 间接跳转、调用与字符串混淆消除</a></div>
 </main>

@@ -223,88 +223,75 @@
 <div class="ch-head"><span class="ch-no">P05</span><h1>间接跳转、调用与字符串混淆消除</h1><p class="ch-en">把运行时才算出来的目标，提前变成静态可读的边</p></div>
 <p class="lead">OLLVM 的间接跳转、函数拆分与字符串加密是三类常见“让交叉引用失效”的手法。它们的共同点是：真实目标在运行时才确定，静态分析看不到边。消除它们的办法也类似——把计算过程在分析器里重放出来。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>直接跳转在 IDA 里是一条清楚的箭头；间接跳转只有一条 <code>br x9</code>，箭头断了。字符串加密也一样：<code>puts</code> 的参数字面上没有，运行时才拼出来。要让代码重新可读，就得替分析器把那段“运行时计算”提前算一遍。</p>
+<p>正常代码里，跳转像路牌写着「直走 200 米到 A」；间接跳转像路牌写着「到前面看电子屏」。静态分析器看不到电子屏内容，所以不知道会去哪。解决办法要么把屏幕内容提前算出来，要么跟着程序真的走一遍记下路线。</p>
+<p>字符串加密也一样：代码里只有一串乱码，运行时才解出手册标题。找到解密函数，就能把整本手册的标题批量还原。</p>
 </div></aside>
-<h2 id="sec-1">P05.1 间接跳转的三种常见来源</h2>
-<p>机器码里的 <code>br xN</code> 本身不是罪魁祸首，关键是 <code>xN</code> 从哪来：</p>
-<div class="tbl"><table>
-<thead><tr><th>来源</th><th>形态</th><th>还原方法</th></tr></thead><tbody>
-<tr><td>跳转表</td><td>rodata 里的偏移/地址数组 + 索引计算</td><td>读出表项，按基址换算成目标</td></tr>
-<tr><td>不透明目标计算</td><td>目标地址由常量表达式或状态变量算出</td><td>常量折叠 / 符号执行</td></tr>
-<tr><td>函数返回地址混淆</td><td>把 LR 改成计算出的地址再 ret</td><td>跟踪栈与 LR 的数据流</td></tr>
-</tbody></table></div>
-<div class="code">
-<div class="code-title">跳转表还原的 Python 思路（伪代码）</div>
-<pre><code># 假设已从反汇编中得到：base、索引范围 [0, n)、表项步长 step
-targets = []
-for i in range(n):
-    off = read_u32(table_va + i * step)  # 或 s32 相对偏移
-    targets.append(base + off)          # 具体公式按指令序列定
-print(&quot;, &quot;.join(hex(t) for t in targets))</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-2">P05.2 间接调用与调用混淆</h2>
-<p>调用混淆有两类：一是把 <code>bl func</code> 改成 <code>blr xN</code>，把函数地址藏在数据表或计算里；二是把简单调用改写成多个包装函数、参数变换、返回值变换。</p>
-<ul>
-<li><strong>间接调用</strong>：在调用点前找寄存器定义链，常数或表项都可以直接还原；遇到复杂表达式就用符号执行或 Unicorn 模拟这一小段。</li>
-<li><strong>函数拆分</strong>：识别只被调用一次的小函数，把调用链内联回原函数；IDA 的 “Force call” 或脚本化内联都能做。</li>
-<li><strong>包装调用</strong>：看参数是否经过固定变换（加减常量、异或、指针偏移），把这些变换还原回原参数。</li>
-</ul>
-<aside class="note"><span class="note-tag">要点</span><div>不要把每一个 <code>blr</code> 都当成混淆。C++ 虚函数、回调表、JNI 函数指针都是合法的间接调用；先看数据结构与上下文。</div></aside>
-<h2 id="sec-3">P05.3 用模拟执行解决“算不出来”的目标</h2>
-<p>当目标地址依赖运行期内存（比如解密过的表）时，静态读表会失败。这时可以用 Unicorn 把从函数入口到跳转点的那段指令跑一遍，给它映射好数据段与栈，就能拿到真实目标。</p>
-<ol>
-<li>把目标函数所在的段按 ELF 镜像映射进 Unicorn。</li>
-<li>如果中间依赖外部调用，为这些调用返回占位值或 hook 掉。</li>
-<li>在跳转指令处做 hook，读寄存器得到目标地址。</li>
-<li>把拿到的目标写回 IDA/Ghidra 的 CFG，形成直接边。</li>
-</ol>
-<p>这类小段模拟不需要完整的 Android 环境，只依赖纯计算与只读数据，成功率比全函数 unidbg 高得多。</p>
-<h2 id="sec-4">P05.4 字符串加密：找到解密函数</h2>
-<p>字符串混淆的典型模式：函数里不再出现明文字符串，而是调用一个解密函数，传入密文指针、长度、密钥，返回栈上或堆上的明文。解密函数的形态很有规律：逐字符读取、异或/加减、再写入目标缓冲区。</p>
-<div class="tbl"><table>
-<thead><tr><th>识别信号</th><th>说明</th></tr></thead><tbody>
-<tr><td>同一段小函数被大量调用</td><td>每次传不同密文与长度</td></tr>
-<tr><td>循环里出现单字节读写</td><td>逐字符解密</td></tr>
-<tr><td>固定密钥常量</td><td>异或值、乘积常量、哈希种子</td></tr>
-<tr><td>输出缓冲区在栈上</td><td>常见于本地临时字符串</td></tr>
-<tr><td>调用点紧跟字符串比较/打印</td><td>解密后马上被使用</td></tr>
-</tbody></table></div>
-<div class="code">
-<div class="code-title">静态还原字符串的两种办法（伪代码）</div>
-<pre><code># 方法 A：把解密函数翻译成 Python 后批量跑
-def decrypt(cipher: bytes, key: int) -&gt; bytes:
-    return bytes((b ^ key) for b in cipher)
 
-# 方法 B：在 Frida 里 hook 解密函数，打印入参与返回值
-# Interceptor.attach(ptr(decrypt), {
-#   onEnter(args) { this.src = args[0]; this.len = args[1].toInt32(); },
-#   onLeave(ret) { console.log(hexdump(this.src, {length: this.len}), ret); }
-# });</code></pre>
+<h2 id="sec-1">P05.1 间接跳转的三种常见来源</h2>
+<ol>
+<li><strong>编译器的 switch 跳转表</strong>：正常的基于索引查表，通常模式规整，能直接识别；</li>
+<li><strong>OLLVM 间接跳转混淆</strong>：跳转目标由常量/表经过运算得到，可能带加密与校验；</li>
+<li><strong>VMP/解释器分发</strong>：大量 handler 通过中心表调度，属于另一层问题（见 P07）。</li>
+</ol>
+<p>区分方法：看目标计算表达式是否依赖函数参数或运行状态。如果只依赖常量表和固定索引，通常是混淆的跳转表，可以直接算；如果依赖外部输入，可能需要动态或符号执行。分析前给函数 CFG 截图存档，方便还原前后对比。</p>
+
+<h2 id="sec-2">P05.2 间接调用与调用混淆</h2>
+<p>把 <code>bl sub_xxx</code> 改成通过寄存器/表取地址再调用，会让交叉引用消失。常见形式：</p>
+<ul>
+<li>地址从常量池读取后加偏移再 <code>blr</code>；</li>
+<li>通过全局表按索引取函数指针；</li>
+<li>调用前用简单表达式计算目标地址。</li>
+</ul>
+<p>处理方式与间接跳转类似：先找目标地址计算的输入来源，判断能否静态求出；如果能求出，就在分析器里 patch 成直接调用或手动添加交叉引用，让反编译器恢复调用关系。</p>
+
+<h2 id="sec-3">P05.3 用模拟执行解决“算不出来”的目标</h2>
+<p>当目标地址由一段代码算出、静态读起来费劲时，可以让模拟器替你跑这一小段：</p>
+<ol>
+<li>用 Unicorn/angr 建立最小 CPU 环境，加载目标 so 的相关段；</li>
+<li>把 IP 设到计算开始处，给用到的寄存器/内存赋初值（来自静态分析或日志）；</li>
+<li>执行到间接跳转/调用处，读取目标地址；</li>
+<li>把结果记录为「源地址 → 目标地址」，供 IDA/Ghidra 脚本批量回填。</li>
+</ol>
+<p>注意：模拟前要确认路径没有依赖系统调用/外部库，否则要么补桩，要么改用真机动态 trace。对同一表达式不同输入多试几组，确认不是只有一组碰巧算对。</p>
+
+<h2 id="sec-4">P05.4 字符串加密：找到解密函数</h2>
+<p>样本里字符串变成乱码时，通常存在统一解密函数。找它的线索：</p>
+<ul>
+<li>大量引用同一函数、调用点形如 <code>decrypt(buf, key, len)</code>；</li>
+<li>函数内部有异或、循环、查表、S-box 等特征，且输入/输出与字符串长度相关；</li>
+<li>初始化阶段把字符串解密后写回全局变量，或每次使用时即时解密。</li>
+</ul>
+<p>找到后不要急着静态还原算法：可以先在真机/模拟器上 Hook 解密函数，打印入参和返回值，快速得到「密文 → 明文」映射表；如果密文对应不到调用点，再考虑模拟静态求解密钥。</p>
+
+<h2 id="sec-5">P05.5 字符串还原后的批处理</h2>
+<p>还原大量字符串时，建立可重复的流水线：</p>
+<ol>
+<li>导出所有疑似密文字符串及其地址/引用；</li>
+<li>调用解密函数（静态模拟或动态 Hook）得到明文；</li>
+<li>在 IDA 中批量注释或重命名相关变量/函数；</li>
+<li>保存脚本与映射表，便于在新样本上重跑。</li>
+</ol>
+<div class="code">
+<div class="code-title">IDEA 小脚本伪代码</div>
+<pre><code>for addr, enc in encrypted_strings.items():
+    dec = emulate_decrypt_or_lookup(enc)
+    ida_bytes.set_cmt(addr, dec)  # 添加注释
+    if is_symbol_name(addr):
+        ida_name.set_name(addr, sanitize(dec))</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<p>能静态还原的优先静态还原，快且可批量；只有密钥依赖运行时状态（比如设备信息）时才用动态 hook。</p>
-<h2 id="sec-5">P05.5 字符串还原后的批处理</h2>
-<p>一个真实的 so 可能有上千个加密字符串。手动复制太慢，可以用脚本化流程：</p>
-<ol>
-<li>从反汇编里收集所有解密函数调用点的密文地址与长度。</li>
-<li>把解密函数用 Unicorn 或 Python 重写，批量计算出明文。</li>
-<li>把明文写回 IDB 的注释，或直接 patch 成可见字符串。</li>
-<li>统计高频明文字符串，反推业务语义（URL、日志、错误信息、类名）。</li>
-</ol>
-<aside class="note"><span class="note-tag">要点</span><div>注意字符编码与结尾符：有的解密函数输出 UTF-8 但不带 <code>\0</code>，有的输出是 UTF-16。批处理时把长度与编码一起记录，避免乱码。</div></aside>
+<p>注意去重与截断，避免超长字符串破坏符号表；保留原始地址映射，方便回溯。</p>
+
 <h2 id="sec-6">P05.6 和 VMP 的边界</h2>
-<p>间接跳转与字符串加密仍然保留了原始函数的结构，只是把“边”和“字面量”藏了起来。VMP 不一样：它把整段函数翻译成自己的字节码，用一个解释器执行，分析者面对的是解释器的上下文无关代码。</p>
-<div class="tbl"><table>
-<thead><tr><th>手法</th><th>原始语义是否以原指令存在</th><th>还原目标</th></tr></thead><tbody>
-<tr><td>间接跳转</td><td>是，只是跳转目标被隐藏</td><td>恢复 CFG 的边</td></tr>
-<tr><td>函数拆分/调用混淆</td><td>是，只是调用关系被改写</td><td>内联与还原调用</td></tr>
-<tr><td>字符串加密</td><td>是，字面量被加密</td><td>批量解密字符串</td></tr>
-<tr><td>VMP</td><td>否，原始指令被转成自定义字节码</td><td>还原解释器语义与字节码</td></tr>
-</tbody></table></div>
-<p>先把前三种清干净，再进 VMP。否则你会在带着一堆假边和假调用的函数里做虚拟化还原，难度翻倍。</p>
+<p>间接跳转与 VMP 容易混淆：OLLVM 的间接跳转通常还是「跳向普通代码块」；VMP 则是把原指令翻译成字节码，由解释器循环查 handler 执行。判断线索：目标块是否只是计算目标地址再跳转，还是包含一套统一的取指—译码—分发循环，以及是否有大块 handler 表。若已进入 VMP，应先按 P07 分析解释器，不要继续用 OLLVM 脚本硬套。</p>
+
 <h2 id="sec-7">P05.7 工程化建议</h2>
-<p>把这三类还原做成脚本库而不是一次性手工操作：跳转表解析、Unicorn 小段模拟、解密函数重写各写成一个可复用模块，输入是反汇编器导出的 JSON，输出是补丁文件或注释脚本。</p>
+<ul>
+<li><strong>脚本与数据分离</strong>：还原规则、映射表、补丁分开存放，便于审计和复用；</li>
+<li><strong>增量处理</strong>：先修关键函数，别一次性全量 patch 导致分析器崩溃；</li>
+<li><strong>验证一致</strong>：每次还原都保留原始副本，抽样对比行为；</li>
+<li><strong>版本意识</strong>：OLLVM 变体多，脚本要注明适用的样本特征与测试记录。</li>
+</ul>
 <figure class="flow" data-key="p05_cleanup">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -323,16 +310,16 @@ def decrypt(cipher: bytes, key: int) -&gt; bytes:
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">用原程序输入输出做语义回归</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>还原的质量标准是“别人拿到你的 IDB 能直接读懂函数”，而不是只有你自己知道脚本怎么跑。</div></aside>
 <h2 id="sec-8">P05.8 本章自测</h2>
 <ul>
-<li>间接跳转的三个常见来源分别怎么还原？</li>
-<li>怎么区分合法的 C++ 虚调用与混淆后的间接调用？</li>
-<li>什么时候该用 Unicorn 模拟一小段代码？</li>
-<li>字符串解密函数的五个识别信号是什么？</li>
-<li>为什么应该先清掉间接跳转和字符串混淆，再做 VMP？</li>
+<li>间接跳转有哪些常见来源？如何区分正常跳转表与混淆？</li>
+<li>间接调用为什么会让交叉引用失效？</li>
+<li>如何用模拟执行求解一个间接跳转目标？</li>
+<li>找字符串解密函数可以看哪些线索？</li>
+<li>字符串还原后如何做批处理与回溯？</li>
+<li>间接跳转混淆与 VMP 的边界在哪里？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>间接跳转与字符串加密都属于“边和字面量被藏起来”，还原它们靠的是重放运行时计算，而不是猜。把这些脏活脚本化，后面 VMP 才有干净的输入。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>间接跳转、调用与字符串混淆的共同目标是隐藏真实目标。先判断目标计算能否静态重放，必要时用模拟/动态 trace 求出映射，再批量回填分析器；批量还原要做成可验证、可复用的脚本。</div></aside>
 </article>
 <div class="pager"><a href="p04-deflat.html"><span class="dir">上一讲</span>P04 去平坦化：符号执行与微码两条路线</a><a href="p06-string-obf.html" style="text-align:right"><span class="dir">下一讲</span>P06 Java 层混淆：字符串、反射与动态加载</a></div>
 </main>

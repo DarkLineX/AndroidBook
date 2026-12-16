@@ -223,72 +223,93 @@
 <div class="ch-head"><span class="ch-no">U04</span><h1>算法还原：从 trace 到纯算移植</h1><p class="ch-en">让模拟器当显微镜，把循环、表和常数一个个看出来</p></div>
 <p class="lead">模拟执行的最终目标通常是把算法移植成脱离 so 的纯代码。这一章讲怎样选 trace、怎样从指令流里识别算法骨架、怎样用差分测试确认“纯算”与原实现完全一致。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>跑通 unidbg 只是说明“能算”，并不说明“看懂了”。纯算移植要求你能在没有 so、没有模拟器的环境里，用几十行 Python 复现同样的输出。这中间的桥，就是 trace 与差分测试。</p>
+<p>「纯算移植」就是把你从 so 里逆出来的算法，用 Python 或 Java 重写一遍，不再依赖那个二进制库。像照着菜谱做菜：先看大厨怎么做（trace），记下火候和配料（常数表），自己做一遍，再请人试吃对比（差分测试）。</p>
+<p>算法还原最怕「看着像就写」。必须用大量输入和原实现逐一对比，才能确定边界条件、字节序、填充方式都一致。</p>
 </div></aside>
+
 <h2 id="sec-1">U04.1 什么叫“纯算”</h2>
-<p>这里的纯算是指：不依赖目标 so、不依赖 Android、不依赖网络，给定同样输入就能得到同样输出的算法实现。它可以是 Python、Go 或 C，关键是要可读、可验证、可批量运行。</p>
-<div class="tbl"><table>
-<thead><tr><th>阶段</th><th>产物</th><th>能力</th></tr></thead><tbody>
-<tr><td>会调用 so</td><td>Frida/unidbg 脚本</td><td>能算，但慢、依赖环境</td></tr>
-<tr><td>会看指令</td><td>trace 记录 + 注释</td><td>能解释每一步</td></tr>
-<tr><td>纯算移植</td><td>独立函数/库</td><td>可批量、可审计、可优化</td></tr>
-</tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>不是所有算法都值得纯算移植：如果包含大量系统调用或每次结果不同，保留模拟执行可能更划算。先评估收益。</div></aside>
-<h2 id="sec-2">U04.2 trace 的类型与选择</h2>
-<p>unidbg/Unicorn 能记录三类 trace：</p>
+<p>一个算法适合纯算移植的前提：</p>
 <ul>
-<li><strong>指令 trace</strong>：每条执行的 PC 与指令（或机器码）。信息最全、体积最大。</li>
-<li><strong>内存 trace</strong>：读写地址、大小与值。适合看表查找、缓冲区操作。</li>
-<li><strong>调用 trace</strong>：函数进入/退出与参数。适合先找关键子函数，再对关键段开指令 trace。</li>
+<li>输入输出明确，给定输入可以独立算出结果；</li>
+<li>不依赖大量外部状态（网络、真实文件、系统属性），或者依赖项可以参数化；</li>
+<li>逻辑主要是算术、查表、循环、哈希/对称加密等确定性操作；</li>
+<li>不依赖未还原的虚拟化代码或硬件密钥。</li>
 </ul>
-<p>实战建议分层：先用调用 trace 找到核心函数，再只对该函数开指令/内存 trace，避免把整个进程跑出几个 GB 的日志。</p>
-<h2 id="sec-3">U04.3 识别算法骨架</h2>
-<p>看 trace 时先找这些结构：</p>
+<p>如果算法每次依赖服务端下发的随机挑战或设备唯一密钥，纯算可以支持部分流程，但输入参数要留出来，不要硬编码一次结果。</p>
+
+<h2 id="sec-2">U04.2 trace 的类型与选择</h2>
 <div class="tbl"><table>
-<thead><tr><th>结构</th><th>特征</th><th>可能算法</th></tr></thead><tbody>
-<tr><td>固定次数循环</td><td>计数器上限是常量，步长固定</td><td>哈希轮函数、Base64、置换</td></tr>
-<tr><td>256 字节表</td><td>读取 256 个字节做替换</td><td>S 盒（AES/SM4）或自定义替换表</td></tr>
-<tr><td>64 项数组</td><td>循环 64 次，每次移位/混合</td><td>SHA-256/512 一类</td></tr>
-<tr><td>大整数乘法/模运算</td><td>连续 mul/adc 或 64 位乘</td><td>RSA/ECC 或校验</td></tr>
-<tr><td>异或链</td><td>滚动 xor 伪随机字节</td><td>RC4/流密码/简单混淆</td></tr>
-<tr><td>魔数常量</td><td>0x9E3779B9、0x5A827999 等</td><td>TEA/XTEA、SHA 常数</td></tr>
+<thead><tr><th>trace 类型</th><th>内容</th><th>用途</th></tr></thead><tbody>
+<tr><td>指令级 trace</td><td>PC、寄存器、内存读写</td><td>看算法细节、查表、循环边界</td></tr>
+<tr><td>函数调用 trace</td><td>调用/返回地址与参数</td><td>快速定位主流程与子函数</td></tr>
+<tr><td>内存访问 trace</td><td>读写了哪些地址、值是什么</td><td>找密钥、S-box、常量表</td></tr>
+<tr><td>符号/污点 trace</td><td>输入如何传播到输出</td><td>找关键路径、跳过无关计算</td></tr>
 </tbody></table></div>
-<p>先猜家族，再找具体参数（初始向量、轮数、密钥、常量），比从第一条指令硬读高效得多。</p>
-<h2 id="sec-4">U04.4 从内存 trace 还原表与常数</h2>
-<p>很多算法把表放在只读数据段或运行时解密到堆。内存 trace 可以告诉你：这张表在什么地址、什么时候被读、表里实际的值是什么。</p>
-<div class="code">
-<div class="code-title">从内存 trace 中提取表（伪代码）</div>
-<pre><code>reads = [e for e in mem_trace if start &lt;= e.addr &lt; start + 0x100]
-for e in reads:
-    print(hex(e.addr - start), hex(e.value), &quot;pc=&quot; + hex(e.pc))</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<p>拿到表后与原函数的输出对照：如果改表能线性影响结果，说明表就是置换/查找表；如果表由密钥派生，再往前追生成表的循环。</p>
-<h2 id="sec-5">U04.5 符号化与公式提取</h2>
-<p>对核心轮函数做符号执行，可以把寄存器里的值变成关于输入的表达式。对小函数这一步很有用：把输入设为符号，执行若干轮，得到输出表达式（可能很大，需要约束求解或代数化简）。</p>
+<p>选择原则：先用粗粒度（函数调用 + 内存访问）建立全局视图，再对关键函数切细到指令级。trace 太大会淹没重点，可以只记录输入相关区域或指定时间窗口。</p>
+
+<h2 id="sec-3">U04.3 识别算法骨架</h2>
+<p>从 trace 里看算法，先找这些模式：</p>
 <ol>
-<li>把输入字节符号化，其余内存按真实值初始化。</li>
-<li>只执行核心轮函数（跳过文件、属性等环境调用）。</li>
-<li>收集输出表达式，必要时用 Z3 化简。</li>
-<li>把表达式翻译成 Python，先对几组输入验证。</li>
-<li>再手工整理成可读结构（循环、轮数、常量表）。</li>
+<li><strong>循环</strong>：同一段 PC 反复执行，配合计数器寄存器递减/递增；</li>
+<li><strong>块操作</strong>：按 4/8/16 字节批量处理，常见于哈希和分组密码；</li>
+<li><strong>查表</strong>：从只读内存或栈上数组读取固定值（S-box、置换表）；</li>
+<li><strong>位运算</strong>：循环移位、异或、与或组合，常见于加密/校验；</li>
+<li><strong>大整数运算</strong>：连续的进位加法/乘法链；</li>
+<li><strong>消息填充</strong>：末尾补 0x80 和长度字段，是哈希类的强烈信号。</li>
 </ol>
-<aside class="note"><span class="note-tag">要点</span><div>符号执行不是所有算法都吃。遇到大量查表与非线性运算时，直接读轮函数 + 用 Python 逐步追更实际。</div></aside>
+<p>把这些模式画成伪代码块，标出数据流向。不要一开始就对应到某个标准算法名——先用 trace 证据说话，最后再比对是否与已知算法一致。</p>
+
+<h2 id="sec-4">U04.4 从内存 trace 还原表与常数</h2>
+<p>算法里的表通常有固定特征：</p>
+<ul>
+<li>大小是 256、16、64 等常见值；</li>
+<li>在只读段/栈上连续存放；</li>
+<li>初始化时通过循环生成，或者直接从 .rodata 复制。</li>
+</ul>
+<p>还原步骤：</p>
+<ol>
+<li>在内存 trace 里找出被读多次的地址范围；</li>
+<li>把该范围 dump 出来，记录基址和长度；</li>
+<li>在多组输入下确认表内容不变（排除动态生成的变表）；</li>
+<li>若是动态生成表，再追初始化函数，用同样的循环重写生成逻辑。</li>
+</ol>
+<p>常数（如初始向量、魔数）同样通过 trace 或反汇编中的立即数提取，注意端序和位宽。</p>
+
+<h2 id="sec-5">U04.5 符号化与公式提取</h2>
+<p>对于纯算术密集的函数，可以把输入符号化，执行一段后收集输出表达式，从而得到公式。适合：</p>
+<ul>
+<li>线性/位运算混合的小函数；</li>
+<li>没有复杂查表和分支的校验函数。</li>
+</ul>
+<p>对带查表和分支的算法，符号执行容易路径爆炸，更适合「跟踪一组具体输入 + 人工归纳 + 差分验证」。可以用符号执行验证某个中间表达式是否等价，不要期望它自动吐出整个算法。</p>
+
 <h2 id="sec-6">U04.6 移植成 Python 与差分测试</h2>
-<p>移植的每一步都要和模拟器的中间值对上。最稳的方法是：用 unidbg 对同一输入在函数出口打印结果，再在 Python 里打印相同的中间状态。</p>
+<ol>
+<li><strong>先写接口</strong>：定义输入类型、输出类型、字节序，边缘输入（空、短、长）；</li>
+<li><strong>逐个模块移植</strong>：每写一段，就用 trace 里的中间值验证；</li>
+<li><strong>差分测试</strong>：准备大量随机和边界输入，分别跑原实现与纯算实现，比较输出；</li>
+<li><strong>失败定位</strong>：从第一处不一致的中间值反推，而不是看最终结果猜原因；</li>
+<li><strong>回归保存</strong>：把失败样例加入测试集，修复后确认全部通过。</li>
+</ol>
 <div class="code">
-<div class="code-title">差分测试的骨架</div>
-<pre><code>def check(impl, ref_cases):
-    bad = 0
-    for x, expected in ref_cases:
-        got = impl(x)
-        if got != expected:
-            bad += 1
-            print(&quot;MISMATCH&quot;, x.hex(), got.hex(), &quot;!=&quot;, expected.hex())
-    print(&quot;passed&quot;, len(ref_cases) - bad, &quot;/&quot;, len(ref_cases))</code></pre>
+<div class="code-title">差分测试骨架</div>
+<pre><code>import random
+for i in range(10000):
+    data = random.randbytes(random.randint(0, 512))
+    a = pure_impl(data)
+    b = original_impl(data)
+    assert a == b, (i, data.hex(), a, b)</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<p>参考样本至少覆盖：空输入、全零、边界长度、随机 100 组。只测一两个样本很容易把巧合当正确。</p>
+<p>只测一组「正确结果」远远不够；真正发现问题的是边界和异常输入。测试用例至少覆盖空输入、长度临界值、全 0/全 FF、随机数据。</p>
+
+<h2 id="sec-7">U04.7 边界与反例</h2>
+<ul>
+<li>算法依赖设备唯一标识/服务端种子时，纯算要保留这些参数，不要装作已还原；</li>
+<li>带反调试/反模拟分支的算法，trace 可能走的是「假路径」，必须和真机结果对拍确认；</li>
+<li>浮点/多线程/随机数可能让结果不可重复，要记录环境和随机种子；</li>
+<li>若目标涉及绕过授权或攻击真实服务，应停止，只做授权范围内的兼容性研究。</li>
+</ul>
 <figure class="flow" data-key="u04_pure">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -309,24 +330,16 @@ for e in reads:
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">跑 100 组以上差分测试通过</span></div>
   </div>
 </figure>
-<h2 id="sec-7">U04.7 边界与反例</h2>
-<p>纯算移植失败的常见原因：</p>
-<ul>
-<li>输入里包含时间戳或随机数，样本不可复现；注入固定值再测。</li>
-<li>算法依赖全局状态（比如在 JNI_OnLoad 里初始化的表）；确认初始化流程被复现。</li>
-<li>字节序/符号扩展问题：ARM64 是小端，注意有无符号转换。</li>
-<li>浮点精度差异：Python float 是 64 位，与原实现 float32 可能不一致；用 <code>struct</code> 模拟 float32。</li>
-</ul>
-<p>把失败样本保存为回归用例，往往比成功样本更有价值。</p>
 <h2 id="sec-8">U04.8 本章自测</h2>
 <ul>
-<li>纯算移植与“调用 so 算”相比有什么优势？</li>
-<li>指令 trace、内存 trace、调用 trace 各自适合什么？</li>
-<li>常见算法在 trace 里有哪些结构特征？</li>
-<li>为什么差分测试至少要覆盖边界与随机样本？</li>
-<li>移植时有哪些常见陷阱？</li>
+<li>什么样的算法适合做纯算移植？边界条件是什么？</li>
+<li>四种 trace 各适合什么用途？为什么先粗后细？</li>
+<li>算法骨架常见的模式有哪些？</li>
+<li>如何判断一张表是固定常量还是动态生成？</li>
+<li>差分测试应该包含哪些输入？如何定位第一处分叉？</li>
+<li>什么时候「模拟跑通」的结果可能是假路径？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>纯算还原就是“看懂 + 重写 + 证明等价”。先用 trace 把结构看清，再用差分测试把错误锁死，最后得到的才是可交付的算法。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>算法还原的可靠路线是：选合适粒度的 trace → 识别循环/查表/位运算骨架 → 还原常量与表 → 分模块移植 → 用大量输入做差分测试，并和真机行为对拍。边界条件和假路径必须显式记录。</div></aside>
 </article>
 <div class="pager"><a href="u03-call.html"><span class="dir">上一讲</span>U03 unidbg 加载 so 与调用导出函数</a><a href="u05-risk.html" style="text-align:right"><span class="dir">下一讲</span>U05 风控 SDK 与签名参数模拟</a></div>
 </main>

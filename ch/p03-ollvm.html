@@ -223,52 +223,87 @@
 <div class="ch-head"><span class="ch-no">P03</span><h1>OLLVM 的 Pass 与识别</h1><p class="ch-en">先认出是哪一种混淆，再谈怎么还原</p></div>
 <p class="lead">OLLVM 把 LLVM 中间表示上的几类变换做成了 pass：指令替换、虚假控制流、控制流平坦化、函数拆分，后来又有间接跳转、字符串加密等扩展。认识每个 pass 留下的“结构指纹”，是反混淆的第一步。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>很多人一看到“混淆”就开始找现成脚本，结果脚本对不上版本。其实混淆器做的事情很套路化：它在 IR 上搭了一层壳，改变的是<strong>控制流与数据流的结构</strong>，不是语义。只要认出是哪一种结构，还原方法就跟着确定了。</p>
+<p>OLLVM 像给代码化了几种固定妆容：有的把一句加法拆成好几步等价运算（指令替换），有的在正常路线上加很多死胡同路牌（虚假控制流），有的把原本按顺序走的流程塞进一个「取号—查表—跳转」的大转盘（控制流平坦化）。</p>
+<p>化妆手法虽然多，但每种都有痕迹。你先判断是哪几种妆容叠在一起，再选对应的卸妆工具，比拿着一个脚本乱跑强。</p>
 </div></aside>
+
 <h2 id="sec-1">P03.1 OLLVM 在编译链里的位置</h2>
-<p>OLLVM 是 LLVM 的 fork 或插件，工作在后端优化阶段之后、代码生成之前。它拿到的是 LLVM IR，经过 pass 变换后交给目标后端生成 ARM64 机器码。因此它保护的是 native so，而不是 Java 字节码。</p>
-<div class="tbl"><table>
-<thead><tr><th>层次</th><th>保护的代码</th><th>代表方案</th></tr></thead><tbody>
-<tr><td>Java 字节码</td><td>dex 方法体</td><td>ProGuard/R8 名称混淆、字符串加密、dex 壳</td></tr>
-<tr><td>LLVM IR</td><td>so 里的函数</td><td>OLLVM、Hikari、商业 LLVM 混淆</td></tr>
-<tr><td>虚拟机字节码</td><td>函数执行语义</td><td>VMP（自解释器/自定义指令集）</td></tr>
-<tr><td>编译为 native</td><td>整个 Java 方法</td><td>Dex2C / 方法转 so</td></tr>
-</tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>OLLVM 只保护 native 层。分析 Java 层的壳时用错工具，会觉得“什么也没找到”——先确认目标函数是不是被编译进了 so。</div></aside>
+<p>OLLVM 是 LLVM 的改动版：C/C++ 源码先被 Clang 编译成 LLVM IR，再经过一系列优化与混淆 pass，最后生成目标平台机器码。理解这一点很重要：</p>
+<ul>
+<li>混淆发生在<strong>中间表示层</strong>，所以不同架构（ARM64/ARM/x86）都会有对应痕迹；</li>
+<li>常见接入方式是自己编译 OLLVM 或用插件在编译时启用 pass；</li>
+<li>分析时看的是最终 <code>.so</code> 里的机器码，但还原思路常常要回到控制流图（CFG）和表达式层面。</li>
+</ul>
+<p>拿到一个疑似混淆的 so，先别急着看某一条指令。先画出函数 CFG，看整体结构属于「顺序块」「大分发器」「大量不可达块」还是「碎片函数」，再下判断。</p>
+
 <h2 id="sec-2">P03.2 五类经典 Pass</h2>
-<p>历代 OLLVM 分支名字略有差异，但核心就下面几类：</p>
 <div class="tbl"><table>
-<thead><tr><th>Pass</th><th>做了什么</th><th>直观特征</th></tr></thead><tbody>
-<tr><td>指令替换（sub）</td><td>把一条算术/逻辑指令替换成等价的多条指令</td><td>大量 xor/add/sub/mul 组合，出现常量噪声</td></tr>
-<tr><td>虚假控制流（bcf）</td><td>插入不透明谓词和永不执行的块</td><td>基本块里出现恒真/恒假条件，跳转互相缠绕</td></tr>
-<tr><td>控制流平坦化（fla）</td><td>把控制流压平成一个 switch 分发器</td><td>一个循环里包着大 switch，靠状态变量选块</td></tr>
-<tr><td>函数拆分（split）</td><td>把大函数拆成多个小函数</td><td>大量看似无关的小函数只被调用一次</td></tr>
-<tr><td>间接跳转/调用（扩展）</td><td>把直接跳转或调用改为查表间接跳转</td><td>ldr/br 或跳转表，目标地址在运行时算</td></tr>
-<tr><td>字符串加密（扩展）</td><td>字符串字面量在运行时解密</td><td>栈上拼字符串、逐字符异或、解密函数反复调用</td></tr>
+<thead><tr><th>Pass</th><th>做什么</th><th>肉眼痕迹</th></tr></thead><tbody>
+<tr><td>指令替换（Sub/And/Or/Add）</td><td>把简单运算改写成等价但更复杂的表达式</td><td>多了很多异或、取反、移位组合</td></tr>
+<tr><td>虚假控制流（Bogus Control Flow）</td><td>插入不透明谓词和永不执行的块</td><td>条件跳转后有一条路永远到不了</td></tr>
+<tr><td>控制流平坦化（Flattening）</td><td>把基本块收进 switch 分发循环</td><td>一个状态变量 + 循环 + 多路分支</td></tr>
+<tr><td>函数拆分（Split）</td><td>把函数切成多个小函数再互相调用</td><td>函数很多、逻辑很碎、调用关系异常</td></tr>
+<tr><td>间接跳转/调用（扩展）</td><td>把直接跳转/调用改成运行时计算地址</td><td>跳转目标不是常量，交叉引用断掉</td></tr>
 </tbody></table></div>
+<p>实际样本通常会叠加两三种，甚至再叠加字符串加密与 VMP。识别顺序建议从外到内：先看平坦化/虚假控制流，再看间接跳转，最后处理表达式与字符串。</p>
+
+<h2 id="sec-3">P03.3 从机器码识别 Pass：看结构而不是看指令</h2>
+<p>初学者容易盯着单条指令，比如看到一个 <code>EOR</code> 就想「这是不是混淆」。更可靠的办法是看结构：</p>
+<ol>
+<li>用 IDA/Ghidra 打开函数，查看图形视图/CFG；</li>
+<li>看函数里有没有一个大的循环，循环头部有多次比较/间接跳转，内部被切成很多 case；</li>
+<li>看是否有大量「计算一个常量条件，然后跳向两块之一」的模式，其中一块很快回到原流程，另一块像死路；</li>
+<li>看跳转目标是否来自寄存器计算而不是固定地址，且前面有查表/解密操作。</li>
+</ol>
 <div class="code">
-<div class="code-title">OLLVM 平坦化后 IR 的典型形状（伪代码）</div>
-<pre><code>int func(int x) {
-    int state = 0x1A3F;
-    while (1) {
-        switch (state) {
-        case 0x1A3F: ...; state = 0x77C2; break;
-        case 0x77C2: ...; state = 0x0B91; break;
-        case 0x0B91: ...; state = 0xE3D4; break;
-        default: return result;
-        }
-    }
-}</code></pre>
+<div class="code-title">识别小技巧（伪代码思路）</div>
+<pre><code># 在 IDA 中先看函数数量与大小分布
+# 再看关键函数 CFG 是否有「分发器 + 状态变量」结构
+# 混淆函数往往：块数很多、边很多、但可执行路径不多
+# 不透明谓词常见形式：恒为真的比较 + 两个分支只走一个</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<h2 id="sec-3">P03.3 从机器码识别 Pass：看结构而不是看指令</h2>
-<p>反编译窗口里全是变量和 goto，但汇编层的结构特征很稳定。以 ARM64 为例：</p>
+<p>推荐同时用 Ghidra 的 decompiler 与 IDA 的 Hex-Rays 对照：不同反编译器对同一混淆的呈现可能不同，能互补发现分发器。</p>
+
+<h2 id="sec-4">P03.4 控制流平坦化的统一结构</h2>
+<p>平坦化后的函数通常长这样：</p>
+<ul>
+<li>函数入口初始化一个「状态变量」，比如 <code>state = 0x1A2B</code>；</li>
+<li>进入一个主循环 <code>while(true)</code>；</li>
+<li>循环里是 <code>switch(state)</code>（可能被改写成跳转表或一串比较）；</li>
+<li>每个 case 对应原函数的一个基本块，执行完把 <code>state</code> 改成下一个块的编号；</li>
+<li>遇到返回时退出循环。</li>
+</ul>
+<p>它之所以能混淆，是因为真实执行顺序被隐藏在状态变量赋值里，静态看每个 case 都「可能连向很多 case」，交叉引用和流程阅读都变困难了。识别到这种结构，就进入去平坦化流程。</p>
+
+<h2 id="sec-5">P03.5 间接跳转与间接调用怎么认</h2>
+<p>间接跳转常见于两种场景：真实编译器生成的跳转表，以及 OLLVM 的间接跳转混淆。区分方法：</p>
+<ul>
+<li>看目标地址计算是否依赖常量表与参数，是否有额外的编码/解码步骤；</li>
+<li>看交叉引用是否明显缺失，反编译器是否提示 <code>jmp rax</code> 之类无法解析的目标；</li>
+<li>看是否有大量形似 <code>BR</code>/<code>BLR</code>（ARM64）或 <code>jmp reg</code>（x86）的指令集中出现。</li>
+</ul>
+<p>并非所有间接跳转都是混淆：C++ 虚函数、switch 跳转表都可能产生。结合函数整体结构判断，避免误伤。</p>
+
+<h2 id="sec-6">P03.6 识别工具与手段</h2>
+<ul>
+<li><strong>IDA/Ghidra 脚本</strong>：统计函数块数、边数、分发器模式；</li>
+<li><strong>D-810 等去混淆插件</strong>：支持部分 OLLVM 模式，可先试跑看效果；</li>
+<li><strong>符号执行/模拟执行</strong>：对不透明谓词和间接跳转求出真实目标；</li>
+<li><strong>动态 trace</strong>：记录实际执行路径，与静态 CFG 对照，能快速识别哪些块是死路。</li>
+</ul>
+<p>工具只是辅助。关键还是先人工看懂一个函数的混淆结构，再把重复判断写成脚本，否则脚本报错时你也不知道哪里不对。</p>
+
+<h2 id="sec-7">P03.7 反混淆的正确顺序</h2>
 <ol>
-<li><strong>找分发循环</strong>：一个循环体内部连续出现 <code>cmp</code> + 多个 <code>b.cond</code>，或者 <code>br xN</code> 跳到计算出的表项；循环头部会从某个变量读状态值。</li>
-<li><strong>看状态变量</strong>：每次 case 末尾给状态变量写一个常量，下一轮用它查表。状态值通常是 32/64 位大常量。</li>
-<li><strong>看虚假块</strong>：某些分支的条件由与前文无关的变量决定，但两个分支最终合并回同一块，或者其中一块从不被真实执行（局部变量被写成常量后再判断）。</li>
-<li><strong>看指令替换</strong>：一段代码里出现大量 <code>eor</code>、<code>add</code>、<code>sub</code>、<code>mov</code> 与常量 <code>0x...</code> 组合，本来一条乘法或位运算被拆成多条。</li>
+<li><strong>先识别</strong>：标出哪些函数被混淆、用了哪些 pass，保留原始样本副本；</li>
+<li><strong>剥离外层</strong>：去掉明显死块、修复间接跳转，让 CFG 可读；</li>
+<li><strong>去平坦化</strong>：恢复基本块之间的真实顺序与分支；</li>
+<li><strong>化简表达式</strong>：清理指令替换带来的冗余运算；</li>
+<li><strong>还原字符串/常量</strong>：最后处理数据层；</li>
+<li><strong>验证</strong>：对同一输入，对比还原前后行为是否一致。</li>
 </ol>
+<p>顺序反了会做很多无用功：表达式都没化简就去做符号执行，状态爆炸；字符串没恢复就硬读逻辑，容易误判。每完成一步都保存中间产物并记录。</p>
 <figure class="flow" data-key="p03_identify">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -289,59 +324,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">对应到具体 pass，再选还原工具</span></div>
   </div>
 </figure>
-<h2 id="sec-4">P03.4 控制流平坦化的统一结构</h2>
-<p>不管哪种 OLLVM 分支，平坦化都能抽象成四件东西：<strong>dispatcher</strong>（分发器，通常是 switch 或跳转表）、<strong>state 变量</strong>（记录下一块）、<strong>副状态/不透明谓词</strong>（增加真实目标识别难度）、<strong>真实基本块</strong>（被压平的业务逻辑）。</p>
-<div class="tbl"><table>
-<thead><tr><th>组成</th><th>作用</th><th>还原时的处理</th></tr></thead><tbody>
-<tr><td>dispatcher</td><td>按 state 选下一块</td><td>先把它识别出来并从 CFG 中去掉</td></tr>
-<tr><td>state 变量</td><td>保存当前状态</td><td>追踪每个赋值，得到块之间的真实边</td></tr>
-<tr><td>不透明谓词</td><td>干扰静态分析</td><td>常量折叠、符号执行判定恒值</td></tr>
-<tr><td>真实块</td><td>原函数逻辑</td><td>按边重新串成顺序 + 条件跳转</td></tr>
-</tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>去平坦化不是把 switch 删掉就完事，关键是<strong>恢复真实块之间的跳转关系</strong>。状态变量赋值算错一次，后面的整个 CFG 都会歪。</div></aside>
-<h2 id="sec-5">P03.5 间接跳转与间接调用怎么认</h2>
-<p>间接跳转的典型形态是先把目标地址算进寄存器，再执行 <code>br reg</code>；跳转表则把多个偏移量放在只读数据段，用 <code>ldr</code> 取出来加到基址上。<code>adr</code>/<code>adrp</code> + <code>add</code> + <code>ldr</code> + <code>br</code> 是最常见的组合。</p>
-<p>识别要点：<code>br xN</code> 前一条不是简单的函数返回用途，且 <code>xN</code> 来自数据表或复杂表达式；<code>blr xN</code> 附近的符号引用被抹掉，调用目标在运行时才确定。ida 的交叉引用会显得“断掉”，这反而是一个提示。</p>
-<div class="code">
-<div class="code-title">ARM64 间接跳转的常见序列</div>
-<pre><code>adrp x8, table@PAGE
-add  x8, x8, table@PAGE_OFF
-ldrb w9, [x8, x10]        ; 取索引/槽位
-ldr  x9, [x8, x9, lsl #3] ; 取目标地址
-br   x9                   ; 间接跳转</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-6">P03.6 识别工具与手段</h2>
-<p>常用工具组合：</p>
-<ul>
-<li><strong>IDA / Ghidra 的 CFG 与反编译</strong>：先看控制流图形态，平坦化最显眼（一个大循环里包着 switch 或跳转表）。</li>
-<li><strong>Miasm / Triton</strong>：做符号执行与污点跟踪，自动算出间接跳转的目标。</li>
-<li><strong>angr</strong>：适合小函数的路径探索与状态变量求解。</li>
-<li><strong>IDAPython / Ghidra Script</strong>：批量识别分发器、提取状态赋值。</li>
-<li><strong>编译器 IR 视角</strong>：如果能拿到中间产物，直接看 LLVM IR 比看汇编简单得多。</li>
-</ul>
-<p>不要执着一个工具从头跑到尾。常见分工是 IDA 负责定位与可视化，Python 脚本负责批量提取结构，符号执行只用来处理那几个最烦人的间接跳转。</p>
-<h2 id="sec-7">P03.7 反混淆的正确顺序</h2>
-<p>好的反混淆流程是“由粗到细”：先让代码结构回到能读的状态，再处理局部噪声。</p>
-<ol>
-<li>**归一化 CFG**：标记并合并分发器，得到函数的基本块图。</li>
-<li>**识别平坦化**：抽取 state 赋值与真实块，重建块间边。</li>
-<li>**消除不透明谓词**：用常量折叠或符号执行把恒真/恒假条件替换掉。</li>
-<li>**处理间接跳转/调用**：求解目标地址，把间接边变成直接边。</li>
-<li>**指令替换还原**：把等价的多条算术指令折叠回原操作。</li>
-<li>**字符串解密**：收集解密函数调用点，批量还原字面量。</li>
-<li>**人工复核**：反编译结果能对照原程序的输入输出验证。</li>
-</ol>
-<aside class="note"><span class="note-tag">要点</span><div>反混淆的目标不是“看起来像源码”，而是<strong>语义等价且可验证</strong>。如果还原后的函数算不出与原 so 相同的输出，前面的结构变漂亮也只是自我安慰。</div></aside>
 <h2 id="sec-8">P03.8 本章自测</h2>
 <ul>
-<li>OLLVM 工作在编译链的哪一层？它保护 Java 代码还是 native 代码？</li>
-<li>列出五类经典 OLLVM pass 及其结构特征。</li>
-<li>控制流平坦化的四个组成是什么？</li>
-<li>ARM64 间接跳转最典型的前置指令序列是什么？</li>
-<li>为什么反混淆最后一定要做语义验证？</li>
+<li>OLLVM 的五类经典 pass 分别会留下什么结构痕迹？</li>
+<li>为什么识别混淆要看 CFG 而不是单条指令？</li>
+<li>控制流平坦化的基本结构是什么？状态变量起什么作用？</li>
+<li>如何区分编译器正常生成的间接跳转与混淆引入的间接跳转？</li>
+<li>反混淆为什么要按「识别—去死块—去平坦化—化简—字符串—验证」的顺序？</li>
+<li>动态 trace 在识别中能帮什么忙？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>OLLVM 反混淆是结构化工程：先识别 pass，再恢复 CFG，最后才做局部化简。把顺序做反了，会在错误的图上浪费大量时间。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>OLLVM 通过固定几类 pass 改变控制流与表达式，每种都有可辨认的结构指纹。先识别叠加了哪些 pass，再按从控制流到数据层的顺序还原，并用动态 trace 与行为对比验证。</div></aside>
 </article>
 <div class="pager"><a href="p02.html"><span class="dir">上一讲</span>P02 混淆与反混淆的基本盘</a><a href="p04-deflat.html" style="text-align:right"><span class="dir">下一讲</span>P04 去平坦化：符号执行与微码两条路线</a></div>
 </main>

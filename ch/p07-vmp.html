@@ -223,28 +223,83 @@
 <div class="ch-head"><span class="ch-no">P07</span><h1>VMP 的 Handler 表与字节码还原</h1><p class="ch-en">虚拟机没有变，变的是寄存器放在哪、指令长什么样</p></div>
 <p class="lead">VMP 把原始函数编译成一套自定义字节码，用一个解释器循环执行。要还原它，关键是找到解释器的分发器、handler 表与字节码存储区，并把每个 handler 的语义识别出来。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>VMP 听起来很高级，结构却相当固定：一段字节码、一个取指循环、一张 handler 表、一个虚拟寄存器/栈。分析者要做的就是三件事：<strong>找到字节码在哪、认全 handler 在干嘛、把执行序列翻译回原语义</strong>。</p>
+<p>普通 CPU 执行机器码：取指令、翻译、执行。VMP 相当于在 CPU 里面又塞了一个「小 CPU」：原函数被翻译成小 CPU 才懂的字节码，运行时由一段解释器逐条取出来，查表找到对应的处理函数（handler）执行。</p>
+<p>所以你看不到原始指令，只看到解释器循环。还原的思路就是：先找到这个循环和它的处理器表，再把每条 handler 认出来，就能把字节码反编译回接近原程序的逻辑。</p>
 </div></aside>
+
 <h2 id="sec-1">P07.1 VMP 的分层模型</h2>
-<p>可以把 VMP 看成一台“迷你 CPU”：</p>
 <div class="tbl"><table>
-<thead><tr><th>组件</th><th>类比</th><th>作用</th></tr></thead><tbody>
-<tr><td>字节码区</td><td>程序内存</td><td>原始函数的虚拟化指令流</td></tr>
-<tr><td>VIP / PC</td><td>程序计数器</td><td>指向当前虚拟指令</td></tr>
-<tr><td>虚拟寄存器 / VSP</td><td>通用寄存器 / 栈</td><td>保存操作数、上下文</td></tr>
-<tr><td>dispatcher</td><td>取指译码</td><td>从字节码读出操作码，跳到 handler</td></tr>
-<tr><td>handler 表</td><td>指令集实现</td><td>每个 opcode 对应的执行代码段</td></tr>
-<tr><td>VM 上下文</td><td>CPU 状态</td><td>真实寄存器、虚拟寄存器、密钥、调度信息</td></tr>
+<thead><tr><th>层</th><th>作用</th><th>分析目标</th></tr></thead><tbody>
+<tr><td>字节码存储</td><td>保存加密/编码后的虚拟指令流</td><td>找到字节码区、解密方式与入口偏移</td></tr>
+<tr><td>虚拟机上下文</td><td>保存虚拟寄存器、栈、程序计数器</td><td>确认寄存器映射与栈布局</td></tr>
+<tr><td>分发器（dispatcher）</td><td>取指、译码、查表跳转到 handler</td><td>找到主循环、opcode 提取方式与跳转表</td></tr>
+<tr><td>Handler 集合</td><td>每个 handler 实现一类虚拟指令</td><td>识别语义（加减、跳转、调用、返回等）</td></tr>
 </tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>VMP 的第一道门槛不是某个具体 handler，而是<strong>VM 上下文结构体</strong>：找到它，就同时找到了虚拟寄存器与字节码指针。</div></aside>
+<p>不同 VMP 的复杂度差别很大：简单版只有一个解释器循环，复杂版会嵌套解释、动态解密 handler、插入垃圾指令和栈混淆。先用小样本（自己编译一个函数）理解标准模型，再挑战商业 VMP。</p>
+
 <h2 id="sec-2">P07.2 找 dispatcher</h2>
-<p>解释器的核心是一个循环：读 opcode → 查 handler → 跳转 → handler 执行完回循环。<code>dispatcher</code> 通常表现为一个间接跳转或一个大 switch，且被大量 handler 块作为回边指向。</p>
+<p>分发器通常有这些特征：</p>
 <ul>
-<li>在 IDA 里找被很多块跳回的同一个块，且该块里有 <code>br</code> 或 switch。</li>
-<li>找跳转表：<code>adrp/add/ldr/br</code> 组合指向 rodata 里的连续 32 位/64 位表项。</li>
-<li>找 opcode 解析：<code>ldrb</code> 读 <code>[VIP]</code>，然后 <code>and</code>/<code>mul</code>/<code>lsr</code> 解码出索引，再到表里取 handler 地址。</li>
-<li>用 Frida Stalker 或 QBDI 记录执行轨迹，统计每个 handler 块的命中次数与跳转关系，自动把 dispatcher 和 handler 表聚类出来。</li>
+<li>一个被频繁执行的大循环，结尾跳到多个 handler 之一；</li>
+<li>循环开头从虚拟 PC 读取 opcode，做减法/异或/查表后索引函数表；</li>
+<li>虚拟 PC 在 handler 执行后递增或跳转；</li>
+<li>函数被虚拟化后，入口处会跳到解释器，而不是直接执行原始逻辑。</li>
 </ul>
+<p>找法：</p>
+<ol>
+<li>从被保护函数的导出/调用入口进入，跟着第一个跳转看落到哪里；</li>
+<li>在 IDA/Ghidra 里找「计算表索引 + 间接跳转」且被多处跳回的循环；</li>
+<li>用动态 trace 记录高频地址，分发器往往是执行次数最多的几个块之一；</li>
+<li>结合交叉引用找 handler 表：一个连续地址数组，里面是各 handler 的入口。</li>
+</ol>
+
+<h2 id="sec-3">P07.3 handler 语义识别</h2>
+<p>识别 handler 时，不要试图一次性理解全部。可以分三步：</p>
+<ol>
+<li><strong>聚类</strong>：按指令形态给 handler 分组，例如「读上下文 + 加法 + 写回」「更新虚拟 PC」「调用外部函数」「条件跳转」；</li>
+<li><strong>单步对拍</strong>：选一个简单虚拟指令，让解释器执行一步，观察虚拟寄存器/内存变化，对应到已知语义；</li>
+<li><strong>批量验证</strong>：把同一语义的 handler 用输入输出样例测试，确认无遗漏。</li>
+</ol>
+<p>一个实用方法是修改/记录上下文：在执行前后打印虚拟寄存器数组，对比哪个寄存器变了、值怎么算出来的。遇到被混淆的 handler（内联了垃圾代码），先做表达式化简或动态切片，别硬读。</p>
+
+<h2 id="sec-4">P07.4 字节码抽取</h2>
+<p>找到字节码区后，需要确认：</p>
+<ul>
+<li>起始地址与长度，是否按函数分段；</li>
+<li>opcode 是一字节还是变长编码，操作数怎么存；</li>
+<li>是否加密/压缩，解密发生在加载时还是每次取指时；</li>
+<li>是否有多份字节码或运行时动态生成。</li>
+</ul>
+<p>抽取时可以结合静态内存 dump 与动态 trace：用分发器读取虚拟 PC 的路径确定真实字节流；把 trace 里的 opcode 序列与内存字节对照，验证解码规则。抽取结果要保存为结构化文件（每条指令的地址、原始字节、opcode、操作数），方便后续反编译与复查。</p>
+
+<h2 id="sec-5">P07.5 从字节码到 IR / 反编译</h2>
+<p>有了 handler 语义表后，可以把虚拟字节码转成自定义 IR：</p>
+<ol>
+<li>按函数入口切分字节码；</li>
+<li>逐条映射 opcode → IR 操作（如 <code>vreg3 = op_add(vreg3, imm)</code>、<code>vpc = target</code>）；</li>
+<li>还原基本块与条件跳转，重建 CFG；</li>
+<li>做常量传播、死代码消除，输出伪代码或 DSL。</li>
+</ol>
+<p>这一步的目标不是「一键还原成 C 代码」，而是让逻辑人能读、能验证。对只关心某个算法函数的任务，输出可读伪代码或 Python 模拟就够用。</p>
+
+<h2 id="sec-6">P07.6 不同 VMP 的差异</h2>
+<ul>
+<li><strong>寄存器映射不同</strong>：虚拟寄存器与真实寄存器对应关系需逐个确认；</li>
+<li><strong>调用约定不同</strong>：虚拟调用如何传参、如何处理返回值；</li>
+<li><strong>嵌套/动态 handler</strong>：部分 VMP 会动态生成或自修改 handler，需结合内存写入监控；</li>
+<li><strong>线程与异常</strong>：有些 VMP 依赖 TLS 或异常分发，静态分析时容易卡住。</li>
+</ul>
+<p>建议建立自己的分析笔记模板：样本版本、handler 数量、已识别语义、未识别项、验证样例。每分析一个新样本，只需要补差异部分。</p>
+
+<h2 id="sec-7">P07.7 还原完整性的判断</h2>
+<ul>
+<li>所有被虚拟化的函数入口是否都已定位；</li>
+<li>每个函数用到的 opcode 是否都能在 handler 表中找到对应语义；</li>
+<li>translator 后的逻辑在样例输入下是否与原样本输出一致；</li>
+<li>是否存在未覆盖的异常/边界分支；</li>
+<li>是否明确记录未还原部分与原因。</li>
+</ul>
+<p>完整性不是「100% 全还原」才算成功，而是你知道自己还原了哪些、还缺哪些、置信度如何。把不可还原部分标出来，比给出一个看似完整实际错误的结论更有价值。</p>
 <figure class="flow" data-key="p07_dispatcher">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -265,71 +320,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">对 handler 聚类，按行为分组</span></div>
   </div>
 </figure>
-<h2 id="sec-3">P07.3 handler 语义识别</h2>
-<p>每个 handler 通常只做一件小事：寄存器加减、内存读写、条件跳转、调用外部函数、退出解释器。识别方法有三种：</p>
-<ol>
-<li>**静态读汇编**：ARM64 handler 一般十几到几十条指令，看它读写虚拟寄存器的偏移，再看真实操作（<code>add</code>、<code>eor</code>、<code>ldr</code>、<code>str</code>）。</li>
-<li>**动态 trace**：把同一个 handler 在不同输入下跑几次，记录虚拟寄存器与内存的变化，反推语义。</li>
-<li>**符号执行**：对单个 handler 做小范围符号执行，得到输入输出关系，再匹配到常见指令。</li>
-</ol>
-<div class="tbl"><table>
-<thead><tr><th>handler 类型</th><th>常见特征</th><th>语义</th></tr></thead><tbody>
-<tr><td>算术类</td><td>add/sub/mul/eor/and 作用于虚拟寄存器</td><td>ADD/SUB/XOR/AND/SHL…</td></tr>
-<tr><td>内存类</td><td>ldr/str 使用“虚拟基址 + 偏移”</td><td>LOAD/STORE</td></tr>
-<tr><td>分支类</td><td>比较后改写 VIP，不一定退出字典</td><td>JMP/JCC</td></tr>
-<tr><td>调用类</td><td>blr 到真实函数或退出解释器</td><td>CALL/RET</td></tr>
-<tr><td>搬移类</td><td>在两个虚拟寄存器间 mov 或栈操作</td><td>MOV/PUSH/POP</td></tr>
-</tbody></table></div>
-<h2 id="sec-4">P07.4 字节码抽取</h2>
-<p>字节码可能直接存在 so 的只读段里，也可能是加密后放在数据段、运行时才解密到堆上。判断方法是看 dispatcher 读取 <code>VIP</code> 指向的内存区域：静态能读到的就是明文段；只有运行时才出现的就是动态解密。</p>
-<p>抽取时要做三件事：记录起始地址与长度、确认字节码的编码方式（定长 opcode + 变长立即数？）、把 VIP 的每一条取值记录成序列。用 trace 得到的“执行流”往往比静态 dump 更可靠，因为混淆字节码里可能夹杂无效数据。</p>
-<div class="code">
-<div class="code-title">从 trace 恢复字节码序列（伪代码）</div>
-<pre><code>events = load_trace(&quot;vmp_trace.log&quot;)   # [(vip, opcode, handler_id, vregs...), ...]
-bytecode = b&quot;&quot;
-for e in events:
-    if e.vip == last_vip: continue        # 同一个 VIP 重复执行
-    bytecode += bytes([e.opcode])
-print(&quot;unique virtual instructions:&quot;, len(bytecode))</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-5">P07.5 从字节码到 IR / 反编译</h2>
-<p>拿到 handler 语义表与字节码后，就可以把虚拟机指令逐条翻译成中间表示（IR）。这一步的做法类似写一个反汇编器：每条虚拟指令 → 一条或几条 IR 指令 → 再做常量传播、死代码消除、控制流化简。</p>
-<ol>
-<li>为每个 handler 建一张语义模板：输入虚拟寄存器、输出虚拟寄存器、副作用。</li>
-<li>按 VIP 线性扫描字节码，遇到分支 handler 就建立跳转关系。</li>
-<li>生成 LLVM IR 或简单的三地址码 IR。</li>
-<li>用标准优化 pass 做常量折叠、复制传播与死代码消除。</li>
-<li>输出伪代码或 C，再与原程序对照。</li>
-</ol>
-<aside class="note"><span class="note-tag">要点</span><div>不要在 handler 级别纠结“能不能完全自动化”。先把常见 20% 的 handler 认出来，通常就能覆盖 80% 的虚拟指令。</div></aside>
-<h2 id="sec-6">P07.6 不同 VMP 的差异</h2>
-<p>商业壳与开源方案的 VMP 差异很大：有的基于寄存器式虚拟机（每条指令几个虚拟寄存器），有的基于栈式虚拟机（push/pop 操作数栈）；有的每个函数一个解释器，有的所有函数共用一个解释器；有的在字节码里插花指令，有的周期性重排 handler 表。</p>
-<div class="tbl"><table>
-<thead><tr><th>差异点</th><th>识别信号</th><th>对还原的影响</th></tr></thead><tbody>
-<tr><td>寄存器机 / 栈机</td><td>handler 读写固定偏移还是操作 VSP</td><td>决定 IR 的形态</td></tr>
-<tr><td>独立/共享解释器</td><td>dispatcher 数量与调用点</td><td>影响批量处理方式</td></tr>
-<tr><td>handler 表是否加密</td><td>表项地址是否在运行期被解密</td><td>需要先 dump 解密后的表</td></tr>
-<tr><td>字节码是否加密</td><td>VIP 区是否运行时才可读</td><td>必须动态 trace</td></tr>
-<tr><td>花指令/无效字节码</td><td>trace 中出现从未执行的 VIP</td><td>以动态执行流为准</td></tr>
-</tbody></table></div>
-<h2 id="sec-7">P07.7 还原完整性的判断</h2>
-<p>VMP 还原最怕“看起来翻译完了，其实漏了分支”。验证方法有三层：</p>
-<ul>
-<li>**覆盖率**：统计 trace 中出现的 handler 是否都有语义映射；未映射 handler 有多少次命中。</li>
-<li>**语义回归**：选若干组输入，对比原 so 执行结果与还原后伪代码的执行结果。</li>
-<li>**人工抽查**：随机抽几个虚拟函数，手工推演几条字节码，确认与 IR 一致。</li>
-</ul>
-<aside class="note"><span class="note-tag">要点</span><div>如果某个关键函数一直没被 trace 到，先确认是否走了另一条解释器路径或被动调用，而不是假设它没执行。</div></aside>
 <h2 id="sec-8">P07.8 本章自测</h2>
 <ul>
-<li>VMP 的六个核心组件是什么？</li>
-<li>如何在 IDA 中找到 dispatcher 与 handler 表？</li>
-<li>handler 语义识别有哪三种方法？</li>
-<li>为什么 trace 得到的字节码比静态 dump 更可靠？</li>
-<li>判断 VMP 还原是否完整的三层标准是什么？</li>
+<li>VMP 的四个层次分别负责什么？</li>
+<li>分发器通常有哪些识别特征？</li>
+<li>如何确定一个 handler 的语义？为什么不能只靠静态阅读？</li>
+<li>抽取字节码时要确认哪些信息？</li>
+<li>如何判断 VMP 还原的完整性？</li>
+<li>VMP 和 OLLVM 的间接跳转混淆有什么本质区别？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>VMP 不是魔法，它是解释器。找到上下文、表、字节码三样东西，再把 handler 语义一条条补全，剩下的就是写反汇编器的耐心活。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>VMP 的分析主线是「找分发器 → 定位 handler 表 → 识别 handler 语义 → 抽取并解码字节码 → 转 IR 重建 CFG」。从简单样本起步，用上下文对比与动态 trace 验证语义，最后用行为对比评估还原完整性。</div></aside>
 </article>
 <div class="pager"><a href="p06-string-obf.html"><span class="dir">上一讲</span>P06 Java 层混淆：字符串、反射与动态加载</a><a href="u01-unicorn.html" style="text-align:right"><span class="dir">下一讲</span>U01 Unicorn 与 unidbg：把 so 放进沙盒里跑</a></div>
 </main>
