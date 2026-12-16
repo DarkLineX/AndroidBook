@@ -223,57 +223,72 @@
 <div class="ch-head"><span class="ch-no">EV05</span><h1>ART 内存特征与 LSPosed / 分身检测</h1><p class="ch-en">不读 maps、不扫文件，直接看运行时结构</p></div>
 <p class="lead">现代检测越来越避开容易被 hook 的文件与进程名，转向 ART 内部：类加载器、ArtMethod 入口、DEX 内存、线程结构、异常栈。它们从“文件痕迹”升级为“内存结构一致性”。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>以前查 Xposed 搜 <code>de.robv.android.xposed</code> 字符串，现在查 ART 的方法入口是否落在合法区域、类加载器是否出现异常类、进程里是不是有分身容器的内存特征。要绕过，得理解 ART 的正常与异常长什么样。</p>
+<p>以前检测像在门口查身份证（文件/进程/端口），容易改；现在检测走进屋里，看家具摆放和骨架结构是否和原来一致（ArtMethod 指向哪里、方法代码是否被改、类加载器是不是原装）。这些东西程序运行必须用，不好随便藏。</p>
+<p>理解 ART 结构才能看懂这类检测；同时在评估或写检测时要注意兼容性，避免把正常框架或性能优化误判为篡改。</p>
 </div></aside>
+
 <h2 id="sec-1">EV05.1 ART 内存特征检测点</h2>
-<div class="tbl"><table>
-<thead><tr><th>检测点</th><th>正常状态</th><th>异常痕迹</th></tr></thead><tbody>
-<tr><td>ArtMethod 入口</td><td>指向解释器、JIT 代码缓存或 OAT</td><td>指向匿名可执行页或 hook 模块地址</td></tr>
-<tr><td>方法代码指针</td><td>在所属 dex 的 code_item 或 OAT 中</td><td>指向外部 so / 代理函数</td></tr>
-<tr><td>ClassLoader 链</td><td>BootClassLoader → PathClassLoader</td><td>额外出现 Xposed/模块/容器类加载器</td></tr>
-<tr><td>DEX 内存</td><td>dex 文件映射或内存 dex（合法 API）</td><td>匿名 rwx 段、来源不明的 dex</td></tr>
-<tr><td>异常调用栈</td><td>调用的类都在已知 APK</td><td>栈中出现未知模块或反射代理</td></tr>
-<tr><td>线程结构</td><td>线程名与栈结构正常</td><td>出现模块注入线程或异常 TLS</td></tr>
-</tbody></table></div>
-<h2 id="sec-2">EV05.2 为什么直接扫内存难检测</h2>
-<p>扫内存字符串（如 frida、xposed）依赖特征名字，改个名字就失效；而结构检测看的是“这个指针是否落在合法区间”“调用链是否来自已知模块”，更难通过改名绕过。</p>
-<p>典型实现是在 native 层读取 <code>ArtMethod</code> 的 <code>entry_point_from_quick_compiled_code</code> 指针，检查它是否落在 <code>.oat</code>、<code>app-dex</code> 或解释器区间内；如果落在匿名可执行段或 hooks 库，就判定被 Hook。</p>
-<h2 id="sec-3">EV05.3 LSPosed / Xposed 的痕迹</h2>
-<p>LSPosed 基于 Zygisk 注入，本身会在进程里留下一些痕迹：额外的类加载器、加载的模块 dex、Hook 后的 ArtMethod 入口改变、Zygisk 注入时的内存布局变化，以及模块列表文件等。</p>
 <ul>
-<li>在 Java 层遍历 <code>ClassLoader</code> 的父链，看是否有异常加载器。</li>
-<li>检查 <code>ArtMethod</code> 入口是否指向被 hook 的桥接函数。</li>
-<li>检测 <code>init</code>/<code>zygote</code> 阶段的特殊文件、 socket 与挂载。</li>
-<li>查看 <code>maps</code> 里的模块 dex 与不常见 so，但这个方式已经被较好地隐藏。</li>
+<li><strong>ArtMethod 入口</strong>：检查 <code>entry_point_from_quick_compiled_code_</code>（不同版本字段名不同）是否指向预期区域或是否为可疑 trampoline；</li>
+<li><strong>代码与 dex 一致性</strong>：比较内存中方法代码/指令与磁盘 dex 是否匹配，检测内存回填、inline hook；</li>
+<li><strong>ClassLoader 结构</strong>：检查 <code>PathClassLoader</code> 的 <code>dexElements</code> 是否被替换或插入异常 dex；</li>
+<li><strong>异常栈/调用栈</strong>：观察栈帧是否出现非预期的桥接/代理方法；</li>
+<li><strong>线程与 TLS</strong>：检查是否有可疑线程或 TLS 中保存了注入框架指针。</li>
 </ul>
+<p>这些点对 Android 版本和 ART 实现非常敏感，检测代码往往需要按 SDK 版本适配；写检测前先确认目标版本的结构体布局。</p>
+
+<h2 id="sec-2">EV05.2 为什么直接扫内存难检测</h2>
+<ul>
+<li>ART 运行时自己就会修改对象头、JIT 代码、内联缓存，正常状态就很复杂；</li>
+<li>不同 ROM/厂商会定制 ART，字段布局和优化策略不同；</li>
+<li>很多值在运行时合法变化（JIT 编译后入口会变），不能简单「不等于某值就报异常」；</li>
+<li>扫描需要读取自身内存，可能被 Hook 或受限于性能。</li>
+</ul>
+<p>更靠谱的做法是「基线 + 差分」：在已知干净环境采集正常特征，检测时看是否出现明显偏离基线的结构，如未知可执行模块、入口指向非代码区、类加载器出现多余条目等。检测逻辑要可解释、可降级，减少误报。</p>
+
+<h2 id="sec-3">EV05.3 LSPosed / Xposed 的痕迹</h2>
+<p>Xposed 类框架通过替换/注入 ART 方法实现 Hook，常见痕迹包括：</p>
+<ul>
+<li>模块管理器/框架类或属性、特定文件路径、包名；</li>
+<li>方法入口被改成桥接/分发逻辑，而不是直接指向原代码；</li>
+<li>maps 或线程中出现框架相关模块；</li>
+<li>系统属性、环境变量或异常栈中的特定标记。</li>
+</ul>
+<p>现代 LSPosed 会尽量隐藏文件与包名痕迹，因此检测方更关注 ART 结构的一致性，比如检查 <code>ArtMethod</code> 是否被修改、方法是否被备份/替换。评估这类框架的可见性，需要在不同版本与不同隐藏配置下做回归。</p>
+
 <h2 id="sec-4">EV05.4 分身/多开环境检测</h2>
-<p>分身框架（如 VirtualApp 类产品）通过 Hook 系统服务、重定向文件系统与类加载器来运行多实例。检测点：</p>
-<ol>
-<li>**进程与 UID**：<code>/proc/self/status</code> 中的 Uid 与包名不匹配，或者多个包共享同一 uid。</li>
-<li>**路径**：<code>getFilesDir()</code>、<code>getPackageCodePath()</code> 指向宿主目录或被重定向。</li>
-<li>**包管理**：<code>getPackageInfo</code> 返回的 <code>applicationInfo.sourceDir</code> 异常。</li>
-<li>**类加载器与堆栈**：栈里出现容器类，或者自身类来自陌生的 dex。</li>
-<li>**系统服务**：<code>ActivityManager.getRunningAppProcesses</code> 与真实 pid/包名对不上。</li>
-</ol>
+<p>分身/多开（工作资料、厂商双开、VirtualApp 类容器）会在运行时留下结构差异：</p>
+<ul>
+<li>应用的数据目录/UID/进程名与常规安装不同；</li>
+<li>容器框架的类加载器、Stub 组件、代理 Activity 出现在栈或类列表中；</li>
+<li>多个实例共享同一设备，但本地状态/文件隔离，可能出现异常路径；</li>
+<li>系统服务返回的包信息与真实安装状态不一致。</li>
+</ul>
+<p>测试多开兼容性时，可以观察这些差异是否会破坏正常功能；安全评估则关注多开是否绕过设备限制、是否泄漏其他实例数据。</p>
+
 <h2 id="sec-5">EV05.5 绕过思路与边界</h2>
-<p>针对结构检测，简单 hook 返回值往往不够，需要更底层地保持“正常结构”：</p>
-<div class="tbl"><table>
-<thead><tr><th>检测点</th><th>可选应对</th></tr></thead><tbody>
-<tr><td>ArtMethod 入口检查</td><td>隐藏模块入口、把 hook 指针改回合法区域（需要非常小心）</td></tr>
-<tr><td>类加载器链</td><td>隐藏模块类加载器，清理父链或合并加载器</td></tr>
-<tr><td>异常栈</td><td>过滤栈帧，避免出现外部模块</td></tr>
-<tr><td>匿名可执行段</td><td>减少匿名映射或让 Hook 位于已有模块之中</td></tr>
-<tr><td>多开路径</td><td>修改路径重定向返回，使其指向真实应用目录</td></tr>
-</tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>这些改动深度越大，稳定性风险越高。研究阶段建议先自己写一个小检测 Demo，确认能检测到目标方案，再谈隐藏。</div></aside>
-<h2 id="sec-6">EV05.6 自建检测与回归</h2>
-<p>最好的学习方法是对照实验：</p>
+<p>在授权评估中，面对 ART 层检测通常的思路是：</p>
 <ol>
-<li>写一个最小 App，在 native 层读取某个 Java 方法的 ArtMethod 入口指针并打印范围。</li>
-<li>分别在没有 Hook、Frida hook Java 方法、LSPosed 模块 hook 三种状态下观察入口指针变化。</li>
-<li>同样对比类加载器链、maps、线程列表。</li>
-<li>形成自己的检测库与回归样本，记录每种隐藏方案的可见特征。</li>
+<li>先确认检测读取的具体结构以及判断条件（Hook 读取函数或日志）；</li>
+<li>选择最小侵入方式，让运行时结构保持一致，而不是粗暴改返回值；</li>
+<li>评估修改是否会引发其他检测（完整性、异常、时序）；</li>
+<li>记录副作用并做回归。</li>
 </ol>
+<p>但必须明确：这类技术不要用于绕过真实金融、支付、账号安全等业务的风控，也不要用于隐藏恶意行为。研究的目标是评估检测强度、发现误报、为防护方提供改进建议。</p>
+
+<h2 id="sec-6">EV05.6 自建检测与回归</h2>
+<p>如果要做防御性检测原型，建议：</p>
+<ul>
+<li>先列出检测项与依据（读哪个结构、判断条件、误报风险）；</li>
+<li>在干净设备、模拟器、不同 Android 版本上建立基线；</li>
+<li>测试正常框架/性能优化场景是否误报；</li>
+<li>检测结果分级：强信号才升级处理，弱信号仅记录；</li>
+<li>提供可配置开关和版本适配，避免系统升级直接失效。</li>
+</ul>
+<p>回归集应包含正例（正常应用）与负例（已知 Hook 环境），统计误报率与漏报率，定期更新。</p>
+
+<h2 id="sec-7">EV05.7 对抗与伦理</h2>
+<p>ART 内存检测本质上是在检查「运行时是否被修改」。这会与用户对设备的控制权、辅助功能、无障碍工具产生冲突，因此产品设计要平衡安全与可访问性：尽量检测后降级/提示而不是直接封禁，给出申诉路径，避免收集与安全无关的隐私数据。研究者也应只分析授权样本，不公开针对具体商业应用的有效绕过步骤，不参与黑产工具开发。</p>
 <figure class="flow" data-key="ev05_detect">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -294,17 +309,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">记录方案版本与兼容性</span></div>
   </div>
 </figure>
-<h2 id="sec-7">EV05.7 对抗与伦理</h2>
-<p>这类检测与对抗技术主要服务于加固、反作弊、反外挂与安全评估。做研究时请限定在自有应用与测试环境，不要用于规避他人的安全机制或进行非法操控。</p>
 <h2 id="sec-8">EV05.8 本章自测</h2>
 <ul>
-<li>ART 内存特征检测通常看哪些结构？</li>
-<li>为什么结构检测比字符串扫描更难绕过？</li>
-<li>分身环境有哪些典型检测点？</li>
-<li>针对 ArtMethod 入口检测，隐藏的难点是什么？</li>
-<li>如何用对照实验构建自己的检测库？</li>
+<li>ART 内存检测通常关注哪些结构？</li>
+<li>为什么直接扫描 ArtMethod 入口容易出现误报？</li>
+<li>Xposed/LSPosed 的常见运行时痕迹有哪些？</li>
+<li>分身/多开环境会在哪些地方留下差异？</li>
+<li>面对 ART 检测，评估绕过的基本步骤是什么？</li>
+<li>设计检测原型时如何降低误报并兼顾用户权益？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>检测从名字走向结构，绕过也就从改名走向维护结构一致性。理解 ART 正常状态是前提，最小化 Hook 痕迹是关键。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>ART 检测从文件痕迹转向运行时结构一致性，关注 ArtMethod、dex/代码、ClassLoader、线程与异常栈。检测与绕过都要面对版本差异和误报问题；用基线、分级和回归集评估，并严守授权与伦理边界。</div></aside>
 </article>
 <div class="pager"><a href="ev04-frida-hide.html"><span class="dir">上一讲</span>EV04 Frida 魔改、Gadget 与无 Root 持久化</a><a href="ev06-kernel.html" style="text-align:right"><span class="dir">下一讲</span>EV06 内核态检测与侧信道</a></div>
 </main>

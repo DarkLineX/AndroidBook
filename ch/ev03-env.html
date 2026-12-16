@@ -223,39 +223,74 @@
 <div class="ch-head"><span class="ch-no">EV03</span><h1>模拟器、多开、云手机与虚拟定位</h1><p class="ch-en">环境本身就是风控的输入：让它相信这是一台普通真机</p></div>
 <p class="lead">应用和风控 SDK 会从硬件、系统、传感器、进程、属性等多个维度判断运行环境。模拟器、多开、云手机、虚拟定位都会留下一致性或特征上的破绽。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>设备环境是一个整体：型号、芯片、传感器、网络、安装的应用、位置服务之间要自洽。单独补一个属性容易，难的是让几十个采集点看起来像同一台真实设备。</p>
+<p>检测环境不是只看「是不是模拟器」，而是像查户口：你说自己是一台某型号手机，那传感器、屏幕、系统属性、电量变化、网络信息、定位轨迹都得对得上。一个地方对不上，就露馅了。</p>
+<p>做安全测试时，理解这些破绽有助于搭建可信的测试环境、评估风控误报；但不要用它来批量伪造身份或绕过真实业务风控。</p>
 </div></aside>
+
 <h2 id="sec-1">EV03.1 常见环境检测项</h2>
 <div class="tbl"><table>
-<thead><tr><th>维度</th><th>检测信号</th><th>常见实现</th></tr></thead><tbody>
-<tr><td>属性</td><td>ro.kernel.qemu、ro.product.model、品牌、硬件</td><td>SystemProperties/Build 字段</td></tr>
-<tr><td>文件</td><td>/dev/qemu_*、goldfish 设备、模拟器专属文件</td><td>open/access</td></tr>
-<tr><td>CPU/硬件</td><td>CPU 型号、核数、GPU 渲染器、传感器列表</td><td>读 /proc、SensorManager</td></tr>
-<tr><td>网络</td><td>运营商、IP、Wi-Fi 名称、代理/VPN 状态</td><td>TelephonyManager/ConnectivityManager</td></tr>
-<tr><td>进程/用户</td><td>多开进程、多用户、VirtualApp 包名</td><td>ActivityManager、uid、/proc</td></tr>
-<tr><td>位置</td><td>Mock Location 标志、位置更新频率</td><td>LocationManager.isFromMockProvider</td></tr>
-<tr><td>时间/性能</td><td>启动耗时、传感器频率异常</td><td>计时与统计</td></tr>
+<thead><tr><th>维度</th><th>检测内容</th><th>典型观察方式</th></tr></thead><tbody>
+<tr><td>硬件/传感器</td><td>型号、CPU、传感器列表与数据变化</td><td>SensorManager、属性、文件</td></tr>
+<tr><td>系统属性</td><td>品牌、指纹、SDK、ABI、构建类型</td><td>system_property、Build 字段</td></tr>
+<tr><td>进程与文件</td><td>模拟器特征文件、特殊进程、端口、驱动</td><td>文件存在性、进程枚举、maps</td></tr>
+<tr><td>运行时行为</td><td>性能特征、指令行为、时序、渲染差异</td><td>计时、异常、GPU 信息</td></tr>
+<tr><td>多开/容器</td><td>应用数据隔离、多实例痕迹、虚拟化路径</td><td>私有目录、进程名、属性</td></tr>
+<tr><td>定位</td><td>Mock 标志、位置来源、轨迹合理性</td><td>LocationManager、系统设置</td></tr>
 </tbody></table></div>
+<p>检测通常组合多个弱信号，而不是依赖单一特征。评估时要看它对正常设备的误报情况。</p>
+
 <h2 id="sec-2">EV03.2 模拟器检测的常见破绽</h2>
-<p>模拟器通常由 AOSP/Goldfish/AVD 或第三方厂商提供，属性与硬件特征明显：<code>ro.kernel.qemu=1</code>、<code>ro.hardware=goldfish</code>、型号含 sdk、传感器不全、GPU 渲染器是 SwiftShader、没有真实基站信息、存储与 IMEI 特征异常。</p>
-<p>应对不是把一堆属性改成真机值就完事，而是整体一致性：Build 字段、CPU 信息、传感器列表、运营商、时区、语言、屏幕参数要互相匹配。很多检测会把多个字段交叉验证。</p>
-<h2 id="sec-3">EV03.3 多开与分身环境检测</h2>
-<p>多开/应用虚拟化（如 VirtualApp 类方案）会在同一用户下运行多个 App 实例，使用重定向的路径与伪造的设备信息。检测点包括：</p>
 <ul>
-<li>进程列表里出现容器宿主或异常进程名；</li>
-<li><code>/proc/self/uid</code> 与包名/数据目录不匹配；</li>
-<li>数据目录路径被重定向到宿主 App 私有目录；</li>
-<li>同一设备上多个实例的 Android ID/IMEI 异常重复或随机；</li>
-<li>ART 内部类加载器与堆栈中出现容器特征；</li>
-<li>包管理器中查询自身包返回了异常结果。</li>
+<li><strong>特征文件/属性</strong>：构建指纹、硬件名、驱动或特定文件暴露虚拟化环境；</li>
+<li><strong>硬件信息不完整</strong>：没有真实传感器、GPU 信息异常、电池状态不变；</li>
+<li><strong>系统行为差异</strong>：某些系统调用返回值、CPU 指令支持、渲染性能与真机不同；</li>
+<li><strong>网络与运营商信息</strong>：Wi-Fi/基站信息过于简单或缺失；</li>
+<li><strong>时间与状态</strong>：开机时间、电量、温度长期不变。</li>
 </ul>
-<p>云手机将真机环境放在云端，本机只是远程画面；它天然有真机属性，但可能暴露远程调试、长时间在线、IP 集中等特征。</p>
+<p>在研究环境中，可以选择信息更完整的真机作为基准，或使用官方模拟器并接受它可能被识别的事实。不要为了「骗过」检测去修改面向线上服务的风控逻辑。</p>
+
+<h2 id="sec-3">EV03.3 多开与分身环境检测</h2>
+<p>多开/双开通过不同机制实现：系统级工作资料、厂商自带分身、虚拟化容器（如 VirtualApp 类方案）。常见检测点：</p>
+<ul>
+<li>应用数据目录/路径是否位于非常规位置；</li>
+<li>进程名、UID、包名关系是否异常；</li>
+<li>运行环境里是否存在容器框架的特征类、so、文件或服务；</li>
+<li>多实例共享硬件标识时，服务端看到的行为是否矛盾。</li>
+</ul>
+<p>从测试角度，多开环境很适合验证应用的隔离性与数据残留问题；从合规角度，应用有权对多开做限制，研究应避免用于刷量、薅羊毛或多账号作弊。</p>
+
 <h2 id="sec-4">EV03.4 虚拟定位与 Mock Location</h2>
-<p>Android 允许开发者在调试时设置模拟位置，系统会标记 <code>Location.isFromMockProvider()</code>。风控会检测：是否开启开发者选项中的模拟位置应用、位置是否跳跃、基站/Wi-Fi 位置与 GPS 位置是否矛盾、速度轨迹是否物理合理。</p>
-<p>虚拟定位 App 的实现通常是调用 Mock Location API 或 Hook <code>LocationManager</code>；检测方可以看系统服务里的 mock 标志，也可以交叉验证多来源位置数据。</p>
+<p>Android 提供开发者选项中的模拟位置功能，应用可通过 <code>Location.isFromMockProvider()</code> 等接口识别（不同版本 API 有差异）。风控还可能关注：</p>
+<ul>
+<li>定位权限与位置来源（GPS/网络/基站）；</li>
+<li>移动轨迹的连续性、速度是否合理；</li>
+<li>Mock 标志、开发者选项状态、相关应用记录。</li>
+</ul>
+<p>研究虚拟定位主要服务于位置类功能的测试与隐私评估。不要用它伪造位置欺骗网约车、外卖、打卡、签到或金融风控；这类用途可能违法或违反服务协议。</p>
+
 <h2 id="sec-5">EV03.5 真机化与隐藏方案</h2>
-<p>常见做法有两类：使用真实设备（最稳）或在模拟器上做“真机化”。真机化包括：修改 Build 属性和系统文件、补齐传感器与硬件信息、配置与目标一致的网络环境、隐藏模拟器相关文件/进程、处理检测返回值。</p>
-<p>但真机化是持续维护的：App 更新后检测项会变，系统升级后属性名会变。建议先用真机确定业务逻辑与基准，再评估是否有必要投入模拟器环境。</p>
+<p>在授权测试中，如果需要更接近真机的环境，通常从「减少差异」而非「强行隐藏」入手：</p>
+<ol>
+<li>优先使用真实设备与接近用户常见配置的系统版本；</li>
+<li>保证系统属性、传感器、网络、时间等数据自然一致；</li>
+<li>使用快照/隔离设备，测试结束恢复，避免污染个人环境；</li>
+<li>对必须使用的模拟器，记录它已知的差异与检测结果，在报告中注明。</li>
+</ol>
+<p>任何修改系统/框架的行为都要评估稳定性、兼容性和法律风险，并在自己拥有或获授权的设备上进行。</p>
+
+<h2 id="sec-6">EV03.6 测试与评估</h2>
+<p>评估环境检测方案时，建议建立一个小型矩阵：</p>
+<div class="tbl"><table>
+<thead><tr><th>环境</th><th>预期判定</th><th>实际结果</th><th>备注</th></tr></thead><tbody>
+<tr><td>主流真机 A</td><td>正常</td><td>待填</td><td>记录系统版本</td></tr>
+<tr><td>小众/老旧真机 B</td><td>正常</td><td>待填</td><td>检查误报</td></tr>
+<tr><td>官方模拟器</td><td>可识别</td><td>待填</td><td>记录镜像信息</td></tr>
+<tr><td>工作资料/分身</td><td>按策略</td><td>待填</td><td>验证隔离性</td></tr>
+</tbody></table></div>
+<p>重点观察误报：无障碍用户、企业设备、云手机用户都可能被错误拦截。好的检测方案会提供申诉/降级路径，而不是直接拒绝服务。</p>
+
+<h2 id="sec-7">EV03.7 合规与风险</h2>
+<p>环境检测涉及设备信息采集，必须遵守个人信息保护与最小必要原则：只采集与安全风险直接相关的信息，不强制收集无关硬件标识，不长期留存可识别个人的数据。研究者在分析风控 SDK 时也要注意不要泄露真实用户数据。禁止利用环境伪造技术实施欺诈、绕过实名/支付/风控或干扰他人服务。</p>
 <figure class="flow" data-key="ev03_env">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -276,20 +311,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">跑业务流程回归并观察是否触发风控</span></div>
   </div>
 </figure>
-<h2 id="sec-6">EV03.6 测试与评估</h2>
-<p>评估环境伪装效果不能只看“没弹窗”，要看服务端是否把请求判为高风险：查看关键接口返回是否降级、是否要求二次验证、是否出现风控字段变化。</p>
-<p>建议用自己的测试账号与测试环境，记录每项修改对风控结果的影响。不要对第三方平台做规模化绕过测试。</p>
-<h2 id="sec-7">EV03.7 合规与风险</h2>
-<p>模拟器、多开与虚拟定位技术被大量用于测试自动化，也被用于灰产。技术研究应围绕自有应用测试、风控评估与安全加固，不用于伪造位置实施欺诈、刷单或规避监管。</p>
 <h2 id="sec-8">EV03.8 本章自测</h2>
 <ul>
-<li>模拟器通常有哪些明显特征？</li>
-<li>多开/分身环境会被从哪些维度检测？</li>
-<li>虚拟定位为什么容易被多源数据交叉识破？</li>
-<li>模拟器真机化为什么要强调一致性？</li>
-<li>评估环境伪装效果应该看什么？</li>
+<li>环境检测通常从哪些维度收集信息？为什么要组合判断？</li>
+<li>模拟器常见的破绽有哪些？</li>
+<li>多开/分身环境的检测点有哪些？测试时应注意什么？</li>
+<li>虚拟定位会被哪些信号识别？合法研究用途是什么？</li>
+<li>为什么说「减少差异」比「强行隐藏」更适合授权测试？</li>
+<li>评估环境检测方案时，为什么要特别关注误报？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>环境检测看的是整体一致性。先弄清 App 实际读了哪些字段，再对照真机逐项补齐；能用真机就别死磕模拟器。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>模拟器、多开、云手机和虚拟定位都会在硬件、属性、进程、行为与定位上留下可被交叉验证的差异。评估检测方案要建立环境矩阵、关注误报与隐私合规；授权测试优先使用真实设备与隔离环境。</div></aside>
 </article>
 <div class="pager"><a href="ev01-surface.html"><span class="dir">上一讲</span>EV01 检测面全景与对抗方法论</a><a href="ev04-frida-hide.html" style="text-align:right"><span class="dir">下一讲</span>EV04 Frida 魔改、Gadget 与无 Root 持久化</a></div>
 </main>

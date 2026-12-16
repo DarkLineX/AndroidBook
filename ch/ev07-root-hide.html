@@ -223,41 +223,74 @@
 <div class="ch-head"><span class="ch-no">EV07</span><h1>Root 隐藏：Magisk、Zygisk、KernelSU 与 SUSFS</h1><p class="ch-en">Root 之后如何减少暴露面，以及检测方如何看这些痕迹</p></div>
 <p class="lead">拿到 root 只是第一步，很多 App 会检测 root、Zygisk、模块、挂载和内核修改。Root 隐藏方案（Magisk DenyList、Shamiko、KernelSU/APatch 的隐藏、SUSFS 等）试图把痕迹藏起来。理解它们的原理与边界，才能评估检测与对抗。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-Root 隐藏像在房间里做暗格：检测方会翻抽屉（挂载表）、看脚印（进程/属性）、摸墙缝（SELinux/内核符号）。隐藏方案就是把暗格做得更像普通墙，但不可能完全无痕，只能降低被发现概率。
+<p>Root 像给手机配了一把万能钥匙。有些 App 看到钥匙就不肯开门（安全策略），于是有人做了「钥匙套」：平时把钥匙藏起来，需要时再拿出来。不同的套子藏的位置不同——有的在用户态拦截查询（Magisk 模块），有的在内核层处理挂载与路径（KernelSU/SUSFS）。</p>
+<p>但藏起来不等于不存在。检测方会看行为、时序、内核结构和一致性。对安全研究来说，理解隐藏与检测的边界，比追求「百分之百过检测」更重要。</p>
 </div></aside>
+
 <h2 id="sec-1">EV07.1 Root 检测面回顾</h2>
-<p>第 04 讲已覆盖基础检测：su 二进制、magisk 路径、危险属性、挂载异常、SELinux 状态、系统分区可写、包管理器中的 root 管理 App。进阶检测还会看 Zygote 注入痕迹、模块目录、内核符号/版本、bootloader 锁状态、设备证明（Key Attestation）等。</p>
-<p>不同检测的强度不同：查文件和属性的容易隐藏；查内核/硬件证明的很难通过用户态隐藏绕过。做隐藏前先分清目标是“骗过普通文件检测”还是“通过硬件级完整性校验”。</p>
-<h2 id="sec-2">EV07.2 Magisk 与 Zygisk</h2>
-<p>Magisk 通过 patch boot 镜像、在启动早期挂载/注入，提供 su、模块和 Zygisk。DenyList 可以把指定 App 的进程排除在 Zygisk 注入和挂载之外；Shamiko 等模块进一步隐藏 Zygisk/模块痕迹、恢复挂载视图。Zygisk 模块运行在 zygote 注入环境，适合 Java/native Hook。</p>
-<p>常见隐藏维度：卸载/隐藏 Magisk Manager 包名、对目标 App 启用 DenyList、隐藏 Zygisk 模块列表、处理属性与挂载命名空间。注意每次 Magisk 版本更新和检测规则更新都会影响效果，需要回归验证。</p>
-<h2 id="sec-3">EV07.3 KernelSU、APatch 与 SUSFS</h2>
-<p>KernelSU 通过内核模块/内核补丁提供 root，管理器与内核通信，支持按包授权 root（类似白名单），减少全局 su 暴露；APatch 采用内核 patch（KernelPatch）思路，支持模块与 su。相较 Magisk 的用户态挂载，内核方案更隐蔽，但会改变内核内存/符号，也有自己的检测特征。</p>
-<p>SUSFS 是内核侧文件系统隐藏方案（常见于 KernelSU/APatch 社区），可以隐藏挂载点、文件、内存映射等痕迹；但它需要内核支持与正确配置，配置不当仍会留下异常。检测方可能通过内核版本、符号、/proc 异常、时序等发现。</p>
-<h2 id="sec-4">EV07.4 隐藏的维度清单</h2>
 <div class="tbl"><table>
-<thead><tr><th>维度</th><th>常见痕迹</th><th>常见隐藏思路</th></tr></thead><tbody>
-<tr><td>文件/挂载</td><td>su、Magisk 目录、magisk 挂载</td><td>DenyList、命名空间隔离、SUSFS</td></tr>
-<tr><td>进程/属性</td><td>magiskd、残留进程、ro.debuggable</td><td>重命名/隐藏、按包隔离、属性过滤</td></tr>
-<tr><td>包管理</td><td>Manager 包名、模块列表</td><td>隐藏 Manager、禁用模块对本 App 可见</td></tr>
-<tr><td>SELinux</td><td>su domain、策略修改</td><td>按包切换上下文、内核侧策略</td></tr>
-<tr><td>硬件/系统</td><td>bootloader 解锁、Key Attestation、自定义内核</td><td>通常难以用户态隐藏，需系统级方案</td></tr>
+<thead><tr><th>层面</th><th>检测线索</th></tr></thead><tbody>
+<tr><td>文件/应用</td><td>su 二进制、管理器包名、常见 root 应用路径</td></tr>
+<tr><td>系统属性</td><td>调试/root 相关属性、构建标签异常</td></tr>
+<tr><td>挂载/文件系统</td><td>异常挂载点、overlay、被替换的系统文件</td></tr>
+<tr><td>进程/端口</td><td>守护进程、监听端口、异常父进程</td></tr>
+<tr><td>内核/运行时</td><td>内核模块、符号变化、ART Hook 痕迹、时序差异</td></tr>
+<tr><td>安全 API</td><td>Play Integrity 等完整性判定结果</td></tr>
 </tbody></table></div>
-<h2 id="sec-5">EV07.5 评估与回归</h2>
-<p>隐藏是否有效要用检测 App（如自写检测器或授权工具）逐项验证：文件、属性、maps、挂载、ptrace、包列表、Key Attestation。注意目标 App 可能在 native 层直接读 syscall/文件，绕过 Java Hook；所以隐藏要在更底层做，或者只针对研究目标选择合适手段。</p>
-<p>不要把“通过某个检测”当成永久有效：系统更新、Root 方案更新、检测规则更新都可能破坏隐藏。记录环境（Android 版本、内核、Magisk/KernelSU 版本、模块列表）和检测结果，便于复现。</p>
-<h2 id="sec-6">EV07.6 风险与稳定性</h2>
-<p>改内核/刷机可能导致无法开机、数据丢失、保修问题；隐藏方案与安全补丁、银行/支付/游戏反作弊可能冲突。研究时用备用机或模拟器，备份分区；不要在日常主力机/工作机上随意尝试内核级修改。</p>
-<h2 id="sec-7">EV07.7 合规边界</h2>
-<p>Root 隐藏仅用于自有设备上的学习、兼容性测试与授权安全评估。不得用于绕过金融、支付、版权或游戏授权；涉及检测与对抗的讨论以防御和教学为目的。</p>
-<h2 id="sec-8">EV07.8 本章自测</h2>
+<p>检测方最好组合多个弱信号，并对正常厂商系统、开发者选项、无障碍应用等场景做误报测试。</p>
+
+<h2 id="sec-2">EV07.2 Magisk 与 Zygisk</h2>
+<p>Magisk 通过修改 boot 分区加载、提供 su、模块系统与挂载管理，是较早普及的 root 方案。后来加入的 Zygisk 在应用进程的 zygote 阶段注入，用于模块功能（也包括隐藏模块）。常见隐藏思路包括：</p>
 <ul>
-<li>Magisk DenyList 与 Shamiko 分别解决什么问题？</li>
-<li>KernelSU/APatch 与 Magisk 的实现思路有什么不同？</li>
-<li>Root 隐藏通常要覆盖哪些痕迹维度？</li>
-<li>为什么硬件级 Key Attestation 很难用用户态隐藏绕过？</li>
-<li>验证隐藏效果时为什么要考虑 native 层检测？</li>
+<li><strong>DenyList</strong>：对指定应用不提供 Magisk 的挂载/su 可见性；</li>
+<li><strong>模块方案</strong>（如 Shamiko 等）：进一步处理属性、挂载与检测面；</li>
+<li><strong>改名/随机包名</strong>：减少管理器应用本身的显眼程度；</li>
+<li><strong>关闭调试与清理痕迹</strong>：减少额外信号。</li>
 </ul>
+<p>这些手段主要作用于用户态/挂载层，内核与硬件证明层仍可能留下信息。维护成本也不低：系统升级、Magisk 版本变化、模块冲突都可能导致启动失败或应用闪退。</p>
+
+<h2 id="sec-3">EV07.3 KernelSU、APatch 与 SUSFS</h2>
+<p>KernelSU 采用内核模块方式提供 root 能力，在权限管理与隐藏上与前两者思路不同；APatch 也基于内核 patch。SUSFS 是一套内核侧文件系统相关功能/补丁，常用于路径与挂载信息的隐藏。它们的共同点是更靠近内核，因而能影响一些用户态看不到的视图；但也带来：</p>
+<ul>
+<li>强依赖内核版本与设备适配，刷入风险高；</li>
+<li>需要自行编译内核或使用第三方内核，安全边界变复杂；</li>
+<li>内核修改本身可能被内核检测/时序侧信道发现；</li>
+<li>与系统更新、OTA、安全补丁存在冲突。</li>
+</ul>
+<p>学习时应先理解「用户态拦截 vs 内核态修改」的区别：前者主要影响 libc/文件视图，后者能影响更底层，但成本和风险显著更高。</p>
+
+<h2 id="sec-4">EV07.4 隐藏的维度清单</h2>
+<ol>
+<li><strong>文件/路径</strong>：su、管理器、模块目录是否对目标进程可见；</li>
+<li><strong>挂载视图</strong>：是否出现异常挂载、overlay、magisk 路径；</li>
+<li><strong>属性与包信息</strong>：ro 属性、包管理器输出是否一致；</li>
+<li><strong>进程/端口</strong>：守护进程、socket 是否暴露；</li>
+<li><strong>内核结构</strong>：符号、模块列表、内核日志、时序；</li>
+<li><strong>运行时结构</strong>：Zygisk/Xposed/ART Hook 痕迹；</li>
+<li><strong>硬件/完整性证明</strong>：安全启动、Key Attestation、Play Integrity 等无法靠隐藏完全伪造。</li>
+</ol>
+<p>每评估一个隐藏方案，就在清单上标注它覆盖了哪些维度、没覆盖哪些，以及可能的副作用。不要相信「一键全局隐藏」的宣传。</p>
+
+<h2 id="sec-5">EV07.5 评估与回归</h2>
+<p>评估检测与隐藏效果时，建议创建测试矩阵：设备型号/系统版本 × 隐藏方案配置 × 检测项，记录通过/失败与现象。重点看：</p>
+<ul>
+<li>检测误报：干净的开发者设备是否被误伤；</li>
+<li>稳定性：是否出现开机循环、应用闪退、指纹/支付不可用；</li>
+<li>可维护性：系统更新后方案是否仍可用；</li>
+<li>一致性：同一个检测在不同 ROM 上结论是否一致。</li>
+</ul>
+<p>测试完成后恢复设备到干净状态，保留日志与结论即可。</p>
+
+<h2 id="sec-6">EV07.6 风险与稳定性</h2>
+<ul>
+<li>解锁 Bootloader/刷入修改内核会降低设备安全等级，可能导致银行/支付应用无法使用；</li>
+<li>错误的内核模块或补丁可能让设备无法启动，务必先备份并了解恢复方式；</li>
+<li>第三方模块来源不明可能包含恶意代码，不要随意安装；</li>
+<li>隐藏方案会随系统和检测升级失效，不适合作为长期安全依赖。</li>
+</ul>
+
+<h2 id="sec-7">EV07.7 合规边界</h2>
+<p>Root 与隐藏技术应仅用于自己拥有或获授权的测试设备与学习样本。不要用它绕过真实业务的支付、身份验证、风控或访问他人资源，也不要帮助他人规避设备管理或考试/办公监控。安全评估中发现的问题应通过正当渠道反馈。对应用开发者而言，检测 root 是合理的风控手段，但应避免过度拦截正常用户并遵守隐私最小化原则。</p>
 <figure class="flow" data-key="ev07_root">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -276,7 +309,16 @@ Root 隐藏像在房间里做暗格：检测方会翻抽屉（挂载表）、看
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">记录环境并在更新后回归</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>Root 隐藏是“减少暴露面”而不是“绝对隐身”。先分清检测层，从文件/挂载/属性到内核/硬件逐层评估；用户态方案能骗过普通检测，但硬件证明与内核痕迹仍可能暴露，且升级后需重新回归。</div></aside>
+<h2 id="sec-8">EV07.8 本章自测</h2>
+<ul>
+<li>Root 检测通常覆盖哪些层面？</li>
+<li>Magisk/Zygisk 的隐藏思路主要作用在哪一层？</li>
+<li>KernelSU、APatch、SUSFS 与用户态方案有什么区别？</li>
+<li>隐藏维度清单包括哪几项？为什么硬件完整性证明很难被隐藏？</li>
+<li>评估隐藏/检测方案时应记录哪些指标？</li>
+<li>Root 与隐藏技术的合规边界是什么？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>Root 隐藏在用户态（Magisk/Zygisk）与内核态（KernelSU/APatch/SUSFS）各有实现，覆盖文件、挂载、属性、进程、内核结构与运行时痕迹等维度。但硬件证明与时序等信号仍可能存在；评估要关注误报、稳定性和合规风险。</div></aside>
 </article>
 <div class="pager"><a href="ev06-kernel.html"><span class="dir">上一讲</span>EV06 内核态检测与侧信道</a><a href="ev08-integrity.html" style="text-align:right"><span class="dir">下一讲</span>EV08 Play Integrity、Key Attestation 与设备完整性</a></div>
 </main>

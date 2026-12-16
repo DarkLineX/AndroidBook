@@ -223,79 +223,83 @@
 <div class="ch-head"><span class="ch-no">EV04</span><h1>Frida 魔改、Gadget 与无 Root 持久化</h1><p class="ch-en">从“端口一开就被发现”到“藏进普通模块里”</p></div>
 <p class="lead">Frida 是最常用的动态分析工具，也是被检测最多的目标：端口、进程名、线程名、maps 里的 frida-agent、TLS 特征、管道与文件都能被扫描。魔改编译、gadget 注入与持久化，是让 Frida 更难被认出来的几条路线。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>默认的 frida-server 像一个穿着荧光衣的人：它要监听端口、起线程、加载 agent，这些都会留下名字。要让壳看不见，要么改掉这些名字和特征，要么不用 server 而用 gadget 或注入模块。</p>
+<p>默认 Frida 像一个背着大喇叭进场的摄影师：名字写在衣服上，还开着固定频道喊话。检测方很远就能发现。所谓「魔改/改造」本质上是减少显眼标识、改变加载方式，但要明白：<strong>只要有代码注入，就一定会在运行时留下某种痕迹</strong>，没有真正隐形。</p>
+<p>这一章从检测与评估视角讲这些路线的原理和代价，方便安全研究者判断工具可行性，也提醒大家：只在授权设备和样本上使用，别用于绕过真实业务风控。</p>
 </div></aside>
+
 <h2 id="sec-1">EV04.1 Frida 的默认痕迹</h2>
-<div class="tbl"><table>
-<thead><tr><th>痕迹</th><th>检查方式</th><th>说明</th></tr></thead><tbody>
-<tr><td>端口 27042/27043</td><td>扫描本地监听端口</td><td>frida-server 默认端口</td></tr>
-<tr><td>进程名 frida-server</td><td>枚举 /proc 进程</td><td>root 方式最明显</td></tr>
-<tr><td>线程名 gum-js-loop / gmain</td><td>读 /proc/pid/task/*/comm</td><td>Frida 线程名特征</td></tr>
-<tr><td>maps 中的 frida-agent</td><td>读 /proc/pid/maps</td><td>agent 库名与路径</td></tr>
-<tr><td>Frida 管道与文件</td><td>检查 /data/local/tmp、匿名 inode</td><td>server 通信与临时文件</td></tr>
-<tr><td>代码/字符串特征</td><td>扫内存中的 frida 字符串</td><td>符号与常量特征</td></tr>
-</tbody></table></div>
-<h2 id="sec-2">EV04.2 魔改 Frida：编译与反检测</h2>
-<p>最彻底的方式是从源码编译 Frida，改掉容易被扫描的标识：服务名、端口、agent 库名与符号、线程名、默认路径、部分字符串。编译前需要准备 Android NDK 与目标架构工具链，按 Frida 官方构建流程生成 server 与 gadget。</p>
-<ol>
-<li>拉取 Frida 源码，确认目标版本与 Android 支持。</li>
-<li>定位 server 端口、进程/线程命名、agent 路径与文件名等常量并修改。</li>
-<li>裁剪或混淆不需要的符号与字符串。</li>
-<li>交叉编译 android-arm64 等目标架构。</li>
-<li>在测试设备上验证功能，再对照检测脚本检查痕迹是否消失。</li>
-</ol>
-<aside class="note"><span class="note-tag">要点</span><div>魔改只解决“名字和端口”的检测，解决不了内存扫描、时序检测、行为检测。它是降低特征，不是隐身斗篷。</div></aside>
-<h2 id="sec-3">EV04.3 Gadget 注入</h2>
-<p>frida-gadget 是一个可被加载的 so，不需要在设备上运行 frida-server。它可以：</p>
+<p>常见的可检测点包括：</p>
 <ul>
-<li>随应用启动配置加载：修改 APK 的 <code>AndroidManifest.xml</code>、<code>android:extractNativeLibs</code> 或入口加载逻辑，让应用加载 gadget。</li>
-<li>通过修改 <code>Application</code> 或 <code>System.loadLibrary</code> 的调用加载 gadget，配置脚本路径。</li>
-<li>作为 so 被注入到已运行进程（需要 root 或调试/注入能力）。</li>
+<li><strong>网络端口</strong>：默认的通信端口监听或被连接；</li>
+<li><strong>进程与线程名</strong>：agent 线程、deamon 进程命名；</li>
+<li><strong>内存映射</strong>：maps 中出现 frida-agent/gum 相关模块或匿名可执行段；</li>
+<li><strong>文件与管道</strong>：临时文件、Unix socket、命名管道；</li>
+<li><strong>代码特征</strong>：Hook trampoline、异常栈、TLS 数据中的特定结构；</li>
+<li><strong>行为特征</strong>：注入时机、线程创建、系统调用模式。</li>
 </ul>
-<p>Gadget 的优点是不需要 server 端口与进程；缺点是会被 maps 里的 so 名、库文件、或加载行为检测，需要重命名与隐藏。</p>
+<p>理解这些痕迹有助于写检测方案和兼容性测试，也解释了为什么改个名字并不能真正隐身——检测方可以组合多个弱信号。</p>
+
+<h2 id="sec-2">EV04.2 魔改 Frida：编译与反检测</h2>
+<p>「魔改」通常指自己编译 Frida 组件，调整可识别的字符串、符号、线程名、协议特征或加载方式。原理层面可以理解为：</p>
+<ol>
+<li>修改编译期常量与符号命名，降低静态特征匹配概率；</li>
+<li>改变通信方式或连接建立方式；</li>
+<li>调整注入模块的加载与清理流程；</li>
+<li>去除或替换明显的标志字符串。</li>
+</ol>
+<p>但这会带来明显代价：版本维护困难、脚本兼容性下降、崩溃风险增加，而且不能消除运行时结构痕迹。对大多数学习与测试场景，官方版本 + 明确的测试环境已经够用；需要魔改时，也应记录改动内容并仅在授权范围使用。</p>
+
+<h2 id="sec-3">EV04.3 Gadget 注入</h2>
+<p>Frida Gadget 是嵌入 App 进程的组件，适合无 root 场景：把 gadget 作为 so 打包进 APK 或通过加载器加载，App 启动时由 <code>frida-gadget</code> 按配置启动会话。要点：</p>
+<ul>
+<li><strong>加载方式</strong>：可以放在 <code>lib/</code> 由应用加载，或通过其他 Native 入口加载；</li>
+<li><strong>配置文件</strong>：gadget 通常读取配置文件决定监听方式、脚本路径、等待时机；</li>
+<li><strong>时机</strong>：太晚启动会错过早期初始化；太早可能与壳/加固冲突；</li>
+<li><strong>重打包</strong>：修改 APK 会改变签名，带签名校验的应用会启动失败，需要评估目标是否允许测试重打包。</li>
+</ul>
+<p>Gadget 适合在没有 root 的设备上分析自己开发的 App 或授权的测试包，也是自动化测试框架的常见方案。</p>
+
 <h2 id="sec-4">EV04.4 无 Root 持久化方案</h2>
-<div class="tbl"><table>
-<thead><tr><th>方案</th><th>原理</th><th>优点</th><th>缺点</th></tr></thead><tbody>
-<tr><td>Xposed/LSPosed 模块</td><td>在 Zygote 层加载模块，启动时 hook</td><td>不需要 root server，稳定</td><td>需要可用的 Xposed 环境，本身会被检测</td></tr>
-<tr><td>改包内嵌 gadget</td><td>把 gadget 打进 APK 并加载</td><td>无需 root，随应用启动</td><td>破坏签名，需要重签与过签名校验</td></tr>
-<tr><td>so 注入 / ptrace 注入</td><td>通过调试或进程注入加载自定义 so</td><td>灵活</td><td>需要 root 或调试权限，易被检测</td></tr>
-<tr><td>静态 hook 补丁</td><td>直接改 so/dex 代码或加入自己的代理层</td><td>无注入痕迹</td><td>工作量大，版本相关</td></tr>
-</tbody></table></div>
+<p>「持久化」指让注入/分析组件在 App 重启后仍能自动加载，而不依赖每次手工 attach。常见思路：</p>
+<ul>
+<li><strong>重打包 Gadget</strong>：把加载逻辑嵌入 APK，适合授权测试包；</li>
+<li><strong>VirtualApp/容器类方案</strong>：宿主进程加载目标应用并注入，复杂度高；</li>
+<li><strong>系统级/调试固件</strong>：在测试设备上修改系统镜像或使用可调试系统，适合实验室；</li>
+<li><strong>启动脚本/自动化**：配合 root 与守护脚本，在目标启动时自动 attach。</li>
+</ul>
+<p>持久化会改变应用完整性，可能触发签名校验与反篡改，也会影响稳定性。选择前先明确测试目标：一次性分析用临时 attach 即可；需要反复回归时再考虑持久化，并保留原始 APK 与恢复方式。</p>
+
 <h2 id="sec-5">EV04.5 检测自动定位：trace 一把嗦</h2>
-<p>高级壳会用多种方式检测 Frida，并只在一个隐藏点触发。定位方法是对检测相关 API 做全局 trace：读 <code>/proc/self/status</code>、<code>/proc/self/maps</code>、<code>openat</code>、<code>readlinkat</code>、<code>pthread_create</code>、<code>connect</code>、<code>kill</code> 等，打印调用栈，就能看到是谁在查、查了什么。</p>
-<div class="code">
-<div class="code-title">用 Frida 打印读取 maps/status 的调用栈</div>
-<pre><code>[&quot;fopen&quot;, &quot;openat&quot;].forEach(function (name) {
-  var p = Module.findExportByName(null, name);
-  if (!p) return;
-  Interceptor.attach(p, {
-    onEnter(args) {
-      var path = args[1].isNull() ? &quot;&quot; : args[1].readCString();
-      if (path &amp;&amp; (path.indexOf(&quot;/proc/self/&quot;) === 0 || path.indexOf(&quot;frida&quot;) &gt;= 0)) {
-        console.log(&quot;[&quot; + name + &quot;] &quot; + path);
-        console.log(Thread.backtrace(this.context, Backtracer.ACCURATE)
-          .map(DebugSymbol.fromAddress).join(&quot;\n&quot;));
-      }
-    }
-  });
-});</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<p>找到检测函数后，再判断它是直接退出、置标志还是上报。只改一个函数往往够用，但没有 trace 你很难知道该改哪里。</p>
+<p>遇到 App 检测到 Frida 就退出时，可以用 trace 思路定位检测点：</p>
+<ol>
+<li>记录启动阶段的文件读取、属性查询、系统调用与线程枚举；</li>
+<li>对比「正常设备」与「注入环境」的差异，找出异常读取（如 maps、端口、特定路径）；</li>
+<li>观察检测结果如何影响流程：直接退出、修改配置还是上报；</li>
+<li>在授权测试样本里验证因果，只改一个变量确认检测点。</li>
+</ol>
+<p>定位的目的是理解检测机制、改进测试方案与防护评估，而不是构建通用绕过工具。</p>
+
 <h2 id="sec-6">EV04.6 稳定性与兼容</h2>
-<p>隐藏方案越复杂越容易崩：魔改 Frida 版本与脚本 API 不匹配、gadget 注入导致启动变慢、LSPosed 模块与壳类加载冲突。建议固定工具版本、每次只改一个因素，并保留可回退配置。</p>
-<p>另外，Android 版本升级会让线程名、ART 内部结构、SELinux 规则变化，隐藏脚本需要跟着维护。</p>
+<ul>
+<li>Frida 版本、Android 版本、CPU 架构不匹配会导致崩溃；先在小范围验证；</li>
+<li>注入过早可能与壳初始化竞争；注入过晚业务已执行完；</li>
+<li>Hook 高频函数会影响性能与时序，可能引发 ANR 或触发检测；</li>
+<li>保留原始日志与崩溃栈，区分「工具问题」与「应用检测」。 </li>
+</ul>
+<p>做自动化时给每次运行固定脚本、固定版本、固定设备状态，并保存结果，便于排查波动。</p>
+
 <h2 id="sec-7">EV04.7 合规与研究边界</h2>
-<p>Frida 及其魔改版是安全研究、测试与逆向工程工具。使用时应针对自有应用、授权测试环境或学习靶场，不应对未经授权的第三方服务进行攻击或绕过其安全控制。</p>
+<p>Frida 相关技术只能用于自己拥有或获得明确授权的设备、应用和测试环境。禁止用于绕过他人应用的安全控制、窃取数据、破坏服务或规避真实业务风控。发布研究时，建议描述检测面与防护建议，而不是提供针对具体线上应用的绕过脚本。对涉及个人信息的数据要脱敏，对第三方 SDK 的分析要遵守其许可与法律要求。</p>
 <h2 id="sec-8">EV04.8 本章自测</h2>
 <ul>
-<li>Frida 默认有哪些可被检测的痕迹？</li>
-<li>魔改 Frida 通常改哪些标识？</li>
-<li>gadget 注入与 frida-server 方式有什么区别？</li>
-<li>无 Root 持久化有哪些方案？</li>
-<li>如何用 trace 定位检测点？</li>
+<li>Frida 默认有哪些可被检测的痕迹？为什么改名字无法真正隐身？</li>
+<li>魔改 Frida 的原理与代价是什么？</li>
+<li>Gadget 注入有哪些加载方式与时序问题？</li>
+<li>无 Root 持久化有哪些常见思路？各适合什么场景？</li>
+<li>如何定位一个 Frida 检测点？</li>
+<li>Frida 研究的合规边界是什么？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>Frida 隐藏分为改特征、换形态、改注入方式三个层次。没有一种方案能隐身所有检测，关键是知道壳在查什么，再针对性地降低痕迹。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>Frida 的可见痕迹来自端口、模块、线程、文件与运行时结构，魔改只能降低部分特征而不能消除。Gadget 与持久化适合授权的无 Root 测试场景，但会带来签名、时机和稳定性问题；研究应围绕检测理解与防护评估展开。</div></aside>
 </article>
 <div class="pager"><a href="ev03-env.html"><span class="dir">上一讲</span>EV03 模拟器、多开、云手机与虚拟定位</a><a href="ev05-art-detect.html" style="text-align:right"><span class="dir">下一讲</span>EV05 ART 内存特征与 LSPosed / 分身检测</a></div>
 </main>
