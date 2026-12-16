@@ -223,52 +223,73 @@
 <div class="ch-head"><span class="ch-no">SH06</span><h1>壳的自动化识别、批量处理与评估</h1><p class="ch-en">从手工分析到流水线：给一批样本打分和分级</p></div>
 <p class="lead">安全研究、样本分析或应用合规检查常面对成百上千个 APK。逐个打开 IDA/jadx 不现实，需要一套自动化流程：先静态打标签，再对可疑样本做动态验证，最后给出壳类型、保护强度和推荐分析路线。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-批量分析像分拣中心：先过 X 光（静态扫描）看形状，再对可疑包裹开箱抽检（动态验证），最后按类别贴上处理标签，而不是每个包裹都拆到底。
+<p>自动化检测像医院体检：先量身高体重抽血（静态采集），指标异常再拍片做专项（动态验证），最后医生给分级建议（报告）。不要一上来对每个样本都做全套深度检查，那样又慢又容易把环境搞乱。</p>
+<p>流水线的目标不是「百分百准确说出某厂商某版本」，而是把样本分成「普通、疑似加固、强保护、无法判断」几档，让有限的人力花在最需要看的样本上。</p>
 </div></aside>
+
 <h2 id="sec-1">SH06.1 流水线目标与输入</h2>
-<p>目标不是“全自动脱壳”，而是“快速判断每个样本值不值得深入、该走哪条路线”。输入包括 APK、拆分 APK、so 库和可选的运行环境；输出包括壳类型、dex 完整性、so 加固线索、反调试/完整性检测线索、推荐路线和置信度。</p>
-<p>流水线要可重复、可追溯：保存每个样本的 SHA256、工具版本、规则版本和判断依据（例如命中的字符串、缺失的节表、运行时加载日志）。</p>
+<p>先明确输入输出：输入是 APK 文件及其哈希，输出是一份结构化报告（JSON/CSV），至少包含：</p>
+<ul>
+<li>基本信息：包名、版本、签名指纹、文件大小、SHA-256；</li>
+<li>结构特征：dex 数量与大小分布、native 库、assets 可疑文件；</li>
+<li>标签：疑似整体加密/类抽取/so 保护/未加固/未知；</li>
+<li>置信度与证据：命中了哪条规则、哪些现象；</li>
+<li>建议路线：静态分析、内存 dump、回填采集、人工复核。</li>
+</ul>
+<p>流水线要可重跑、可解释：同一批样本在不同时间跑，核心字段稳定；每条结论能追溯到具体证据。</p>
+
 <h2 id="sec-2">SH06.2 静态特征采集</h2>
-<p>先解析 APK 元信息：Manifest 的 application/provider、权限、ABI、dex 数量与大小、assets 中异常大文件、native 库列表与导出符号。再检查 dex：用 dexdump/jadx API 看类/方法体是否完整、是否大量 native/空实现。so 用 readelf 看节表、符号、段权限和是否加壳。</p>
-<div class="code">
-<div class="code-title">批量采集字段示例</div>
-<pre><code>sample_sha256, package, app_class, dex_count, dex_size,
-method_empty_ratio, suspicious_assets, native_libs,
-elf_stripped, wx_segments, shell_tag, confidence</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-3">SH06.3 规则与特征库</h2>
-<p>用 YARA/字符串规则匹配壳特征（so 名前缀、类名、资产命名、错误提示），但规则要版本化并定期更新；同时结合结构特征（方法体缺失比例、PT_LOAD 权限、节表异常）降低单一字符串误报。对于商业壳，建议维护“厂商/版本/特征/建议路线”的表格。</p>
 <div class="tbl"><table>
-<thead><tr><th>信号</th><th>可能含义</th><th>下一步</th></tr></thead><tbody>
-<tr><td>application 为陌生类 + 壳 so</td><td>整体加固</td><td>动态 hook DexFile 加载</td></tr>
-<tr><td>业务方法体大面积为空/native</td><td>类抽取</td><td>准备 CodeItem 收集</td></tr>
-<tr><td>多个 so 节表缺失/W+X</td><td>so 加固</td><td>动态加载后评估 dump 修复</td></tr>
-<tr><td>运行时匿名可执行页 + 反调试字符串</td><td>强对抗</td><td>隔离环境最小化 Hook</td></tr>
+<thead><tr><th>维度</th><th>采集方法</th><th>加固线索示例</th></tr></thead><tbody>
+<tr><td>APK 结构</td><td>zip 列表、dex 大小</td><td>classes.dex 极小，业务代码不在主 dex</td></tr>
+<tr><td>Manifest</td><td>aapt2 dump / androguard 解析</td><td>Application 类名异常、组件很少</td></tr>
+<tr><td>native 库</td><td>lib 目录、导出符号、字符串</td><td>非业务常规 so、含 protect/loader 线索</td></tr>
+<tr><td>assets/资源</td><td>文件名、熵值、magic</td><td>高熵加密数据、非标准扩展名</td></tr>
+<tr><td>字符串/常量</td><td>dex 字符串、类名统计</td><td>壳入口类、反射/ClassLoader 关键词</td></tr>
 </tbody></table></div>
+<p>采集脚本尽量使用成熟解析库，避免自己手写 AXML/dex 解析器导致误判。对异常文件（损坏、非标准 zip）要单独归类。</p>
+
+<h2 id="sec-3">SH06.3 规则与特征库</h2>
+<p>规则可以分层：</p>
+<ol>
+<li><strong>结构规则</strong>：dex 数量/大小比例、是否存在非常规 assets 文件、lib 列表；</li>
+<li><strong>特征规则</strong>：已知壳类名/so 名/字符串、签名规则库（如社区维护的加固识别特征）；</li>
+<li><strong>行为规则</strong>（动态阶段）：是否出现新 dex 加载、类回填、环境检测日志；</li>
+<li><strong>组合评分</strong>：多个弱证据累加，而不是单条字符串就下结论。</li>
+</ol>
+<p>规则要带版本号和更新时间。对同一个特征，区分「厂商线索」和「保护类型线索」：字符串可能被混淆或误命中，而 dex 大小分布、加载行为更难伪装。</p>
+
 <h2 id="sec-4">SH06.4 动态验证与沙箱</h2>
-<p>对高分样本在隔离模拟器/设备中运行：spawn 启动，hook ClassLoader.loadClass、DexClassLoader/InMemoryDexClassLoader、System.loadLibrary、RegisterNatives，记录加载的 dex/so、线程、maps 和异常。沙箱要禁用/隔离网络，避免触发上报或下载，但注意某些壳断网会改变行为，需要单独标注。</p>
-<p>自动获取候选 dex：hook 到字节数组或文件路径时保存，并用 dexdump 验证；验证失败的放入待人工队列，不要直接丢弃。动态日志中的调用栈能帮助判断壳的核心类和方法。</p>
+<p>静态初筛后，只对疑似加固或高价值样本做动态验证：</p>
+<ul>
+<li>在隔离的测试设备/模拟器上安装运行，记录 logcat、进程 maps、加载的 so/dex；</li>
+<li>观察是否触发反调试/反注入，必要时调整采集方式；</li>
+<li>尝试内存 dump 并检查产物是否有效，形成「静态标签 + 动态结果」双重证据；</li>
+<li>记录设备型号、Android 版本、是否 root，因为这些会显著影响结果。</li>
+</ul>
+<p>沙箱环境要注意隔离和清理：样本只做观察、不连接真实账号与生产网络，测试后恢复快照，避免样本残留或相互污染。</p>
+
 <h2 id="sec-5">SH06.5 质量指标与分级</h2>
-<ul>
-<li><strong>可解析率</strong>：自动提取的 dex 能否被 dexdump/jadx 解析，关键类方法体是否非空。</li>
-<li><strong>覆盖率</strong>：成功加载/恢复的类占预期类的比例（可从原 dex 类表或运行时类枚举估算）。</li>
-<li><strong>稳定性</strong>：样本在无工具/有工具下的启动成功率、崩溃率。</li>
-<li><strong>置信度</strong>：静态特征与动态行为是否一致，规则是否命中多个独立信号。</li>
-<li><strong>分级</strong>：可直接分析 / 需轻量 Hook / 需完整脱壳 / 强对抗需人工。</li>
-</ul>
+<div class="tbl"><table>
+<thead><tr><th>等级</th><th>判定参考</th><th>后续动作</th></tr></thead><tbody>
+<tr><td>L0 未加固</td><td>结构正常、jadx 可直接读、无壳特征</td><td>常规静态分析</td></tr>
+<tr><td>L1 疑似轻度</td><td>只有少量弱线索，业务代码可读</td><td>人工抽检</td></tr>
+<tr><td>L2 整体加密</td><td>壳入口 + 加密数据 + 可内存 dump</td><td>自动化 dump 验证</td></tr>
+<tr><td>L3 抽取/组合保护</td><td>方法体为空/桩、需要回填</td><td>人工动态分析</td></tr>
+<tr><td>L4 强保护/未知</td><td>VMP、强反调试、多次检测失败</td><td>深度人工或黑盒分析</td></tr>
+</tbody></table></div>
+<p>质量指标可包括：规则命中覆盖率、人工复核一致率、动态验证成功率、误报/漏报统计。不要只追求「识别出厂商名」，更要关注「是否给出可执行的下一步」。</p>
+
 <h2 id="sec-6">SH06.6 误报、版本与维护</h2>
-<p>壳特征会随版本变化，安全 SDK 也可能包含类似字符串导致误报。定期用已知样本集做回归，把误报样本加入负例；对每个规则记录命中证据而不是只给标签。对 Android 版本升级带来的 ART/DexFile 变化，动态 hook 点要做版本适配矩阵。</p>
-<h2 id="sec-7">SH06.7 合规与样本管理</h2>
-<p>只处理获得授权的样本或公开教学样本；样本、内存 dump、日志可能包含个人信息或商业秘密，应加密存储、限制访问、按保留期限清理。不要自动分发脱壳产物或绕过商业授权的补丁。</p>
-<h2 id="sec-8">SH06.8 本章自测</h2>
 <ul>
-<li>批量壳识别流水线的输入和输出应该包含什么？</li>
-<li>为什么不能只靠字符串规则判断壳类型？</li>
-<li>动态沙箱验证时应该 hook 哪些关键入口？</li>
-<li>如何衡量自动脱壳流水线的质量？</li>
-<li>样本与日志管理需要注意什么？</li>
+<li><strong>误报来源</strong>：字符串偶然命中、业务本身使用 ClassLoader/加密库、混淆导致类名相似；</li>
+<li><strong>漏报来源</strong>：新版本改了壳名、拆分 dex、把特征藏进 so 或动态下发；</li>
+<li><strong>维护办法</strong>：保留规则版本、建立回归样本集，每次规则变更都跑一遍历史样本对比；</li>
+<li><strong>版本意识</strong>：报告里必须写样本版本与规则库版本，避免把旧结论套到新版本上。</li>
 </ul>
+
+<h2 id="sec-7">SH06.7 合规与样本管理</h2>
+<p>批量分析涉及样本存储与传播，必须遵守法律法规和授权范围：样本加密存放、限制访问、记录来源；分析结果中不要泄露用户隐私数据；不要将样本或脱壳产物上传到公开网络。自动化工具也可能产生网络请求，运行前确认样本行为和沙箱网络策略，避免意外外联。保留操作日志，方便追溯与销毁。</p>
 <figure class="flow" data-key="sh06_auto">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -287,7 +308,16 @@ elf_stripped, wx_segments, shell_tag, confidence</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">按置信度分级并人工复核疑难样本</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>批量分析的目标是分级和路由，不是全自动完美脱壳。静态结构特征减少误报，动态加载行为确认壳类型，再用可解析率、覆盖率和稳定性评估结果，最后把不确定样本交人工处理。</div></aside>
+<h2 id="sec-8">SH06.8 本章自测</h2>
+<ul>
+<li>壳识别流水线的输入和输出应该包含哪些字段？</li>
+<li>静态采集通常看哪几个维度？为什么 dex 大小分布比单个字符串更可靠？</li>
+<li>规则评分为什么要多证据组合？</li>
+<li>动态验证阶段需要注意哪些环境与隔离问题？</li>
+<li>误报和漏报的常见原因是什么？如何维护规则库？</li>
+<li>批量样本管理有哪些合规要求？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>自动化识别应做成「静态采集 → 规则评分 → 动态验证 → 分级报告」的流水线，结论带证据和置信度，规则带版本和回归测试。目标是高效分诊并给出下一步，而不是追求一次性猜中厂商。</div></aside>
 </article>
 <div class="pager"><a href="sh05-anti-unpack.html"><span class="dir">上一讲</span>SH05 反脱壳与反 dump：检测面、守护与应对</a><a href="p01-cfg.html" style="text-align:right"><span class="dir">下一讲</span>P01 二期主线：从编译原理到 VMP</a></div>
 </main>

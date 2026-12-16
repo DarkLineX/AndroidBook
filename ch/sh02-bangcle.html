@@ -223,55 +223,76 @@
 <div class="ch-head"><span class="ch-no">SH02</span><h1>梆梆加固：类抽取与运行时回填</h1><p class="ch-en">当 disk 上没有完整方法体，怎么在运行时把它找回来</p></div>
 <p class="lead">梆梆加固（Bangcle）是另一类典型方案，早期以整体加密/Dex 抽取闻名，后续版本叠加 so 保护、VMP 与反调试。类抽取壳的特点是：磁盘 dex 里类结构还在，但方法体被清空或替换，真实 CodeItem 在运行时才解密并挂到 ArtMethod 上。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-类抽取像把书的内容拆成一页页锁进抽屉：目录和标题还在（类定义），正文（方法体）要去运行时开抽屉拿。你要找的是抽屉钥匙和放回去的时机。
+<p>普通整体加密是整本书被锁起来，壳运行时临时打开；类抽取更像书有目录和标题，但每章正文被换成「待补」。App 运行到某个类时，壳才从加密数据里把这一章的正文解密出来，填回内存里的方法结构。</p>
+<p>这也是为什么你直接 dump 磁盘或过早 dump 内存，会看到一堆 <code>native</code> 方法、空方法体或跳转桩：真代码还没回填。</p>
 </div></aside>
+
 <h2 id="sec-1">SH02.1 壳的演化与形态</h2>
-<p>早期梆梆加固以整体加固为主，后来演进到 Dex 抽取、方法体加密、so 保护、VMP 等组合，不同版本对应不同的壳 so 与资产格式。静态看 APK 时，壳 dex 可能很小，原 dex 的类被保留声明但方法 <code>code_off</code> 指向空或异常，运行时由 native 层恢复。</p>
-<p>这类壳脱壳的难点不在“找不到 dex”，而在“拿到 dex 后方法体还是空的”。因此观察重点要从 DexFile 加载转向 ArtMethod/CodeItem 的运行时填充。</p>
+<p>加固方案往往分层演进：</p>
+<ul>
+<li><strong>一代整体加密</strong>：整个 dex 加密，启动时全量解密加载；</li>
+<li><strong>类抽取/指令抽取</strong>：dex 中保留类与字段声明，方法 <code>CodeItem</code> 指令被抽取，运行时按需恢复；</li>
+<li><strong>方法体转换/VMP</strong>：关键方法被转成自定义字节码由壳解释器执行，甚至不还原成标准 dex 代码；</li>
+<li><strong>叠层保护</strong>：再叠加 so 加密、反调试、完整性校验与 RASP。</li>
+</ul>
+<p>分析前先判断属于哪一层：如果 dump 下来类结构完整但方法体是桩/native，说明要做运行时回填采集；如果连类都看不到，则先按整体加密处理。</p>
+
 <h2 id="sec-2">SH02.2 类抽取的结构特征</h2>
-<p>在磁盘 dex 中，class_defs 仍然存在，每个方法的 code_item 可能被置空、指向壳的自定义区域，或被替换成只包含返回默认值的桩。类加载时壳拦截/接管 ClassLoader 或直接修改内存中的 DexFile/ArtMethod，使方法调用能进入壳的转发逻辑，再跳转到真实代码。</p>
-<p>判断是否类抽取：用 jadx 打开原 dex，若大量业务方法显示 <code>native</code>、空方法体或 <code>throw new RuntimeException("Stub!")</code>，而类/字段仍在，基本可确认；再看运行时 ArtMethod 的入口是否指向壳 so。</p>
+<p>用 jadx 打开样本常见现象：</p>
+<ul>
+<li>业务类数量很多，但每个方法只有一两行或显示 <code>native</code>；</li>
+<li>类里存在壳的接口/回调，如统一的方法调用入口或 <code>StubApp</code>；</li>
+<li>Manifest 被改，assets 里有加密的 bin/dat 数据；</li>
+<li>运行后日志里可见类加载时触发壳的 native 方法，真正代码在内存里被写回。</li>
+</ul>
+<p>注意：不是所有「方法体很少」都是正常业务或者没反编译成功。先排除 jadx 反编译失败、混淆、抽象方法、接口方法，再结合 native 库和运行时行为判断是不是类抽取。</p>
+
 <h2 id="sec-3">SH02.3 脱壳思路：主动调用与内存收集</h2>
-<p>常见思路有三类：一是让 App 自己运行到方法被调用，触发壳解密并回填 CodeItem，再用 Frida/自定义 hook 在调用前后收集 ArtMethod 的代码偏移与指令；二是 hook ART 解释器/编译入口，在方法执行时抓取当前 dex pc 与代码；三是用 FART/JDex 类工具遍历所有类和方法，主动构造调用以触发回填，最后把收集到的 CodeItem 写回 dex 副本。</p>
-<p>采集时需要记录：方法所属类、dex 方法索引、寄存器数、insns 大小、try/catch、调试信息，以及 CodeItem 在内存中的地址。回填时按 dex 格式写回对应偏移，重新计算 file_size/checksum/signature，否则 jadx 可能拒绝或解析错位。</p>
+<ol>
+<li><strong>被动等待</strong>：让 App 正常走到业务页面，使目标类被加载并完成回填，再 dump 内存；优点是简单，缺点是未触达的类可能还是桩；</li>
+<li><strong>主动调用/遍历</strong>：用 Frida 枚举 DexFile/ClassLoader 里的类，触发加载与初始化，推动壳回填方法；遍历时注意只针对测试样本，避免产生真实业务副作用；</li>
+<li><strong>按需回填验证</strong>：抽查几个关键方法，从内存里读方法体或反汇编结果，确认已经不是空/native；</li>
+<li><strong>统一收集</strong>：把多个 dex/类数据保存下来，逐个用 jadx 检查，对未回填的类单独记录。</li>
+</ol>
+<p>不同版本壳的回填入口不同，可能挂在 <code>ClassLoader.loadClass</code>、<code>DexFile</code> 打开、JNI 调用或 ART 内部结构上。对初学者来说，先把「让类加载」和「按时机 dump」两件事做稳，比追具体函数名更重要。</p>
+
+<h2 id="sec-4">SH02.4 特征识别与版本差异</h2>
 <div class="code">
-<div class="code-title">ArtMethod 相关观察点（伪代码）</div>
-<pre><code>// 运行时遍历类方法，读取入口与代码偏移
-// 具体字段偏移随 Android 版本变化，需用符号/版本适配
-for (Method m : clazz.getDeclaredMethods()) {
-    // hook 或 JNI 打印 ArtMethod*、dex_method_index、code_item_offset
-}</code></pre>
+<div class="code-title">样例检查清单</div>
+<pre><code># 看方法是否大量 native / 空实现（仅作线索）
+jadx -d out app.apk
+grep -rn "native " out/sources | head
+
+# 看壳 so 与 assets 可疑文件
+unzip -l app.apk | grep -E "lib/.*\.so|assets/"
+
+# 运行期看进程加载了哪些 dex/so（示例，需 root/工具）
+adb shell "cat /proc/$(pidof 包名)/maps" | grep -E "\.dex|\.so" | head</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<h2 id="sec-4">SH02.4 特征识别与版本差异</h2>
-<ul>
-<li><strong>壳 so</strong>：常见 <code>libsecexe.so</code>、<code>libsecmain.so</code>、<code>libDexHelper.so</code> 一类命名，新版本会改名或合并。</li>
-<li><strong>Manifest</strong>：自定义 Application/壳组件，可能存在加固 meta-data。</li>
-<li><strong>dex</strong>：类声明完整但方法体为空/异常，原业务代码不在磁盘。</li>
-<li><strong>运行时</strong>：启动后出现 dex 解密/类修复，native 线程执行解密与反调试。</li>
-</ul>
-<aside class="note"><span class="note-tag">要点</span><div>不同年份的梆梆壳差异很大，不要死记 so 名；用“磁盘方法体缺失 + 运行时 ArtMethod 被改写”这个行为特征识别更稳。</div></aside>
+<p>梆梆不同版本、不同产品线的包名、so 名和入口类都会变化，公开资料中的旧特征可能已失效。把静态特征只当作「疑似」线索，最终以运行时是否发生回填、dump 是否得到有效代码为准。</p>
+
 <h2 id="sec-5">SH02.5 反脱壳与稳定性问题</h2>
-<p>类抽取壳会检测 Frida/Xposed、调试器、常见脱壳框架的特征（如遍历所有类、频繁反射调用），并对 dex/so 做校验。主动调用所有方法可能触发壳的异常逻辑或业务副作用，导致崩溃/卡死或触发上报。建议在隔离设备上运行，限制并发与调用范围，优先收集被实际调用的方法。</p>
-<p>回填后的 dex 在不同 Android 版本上可能因指令格式/字段布局变化无法运行，但静态分析（jadx）通常可用；如果目标是重打包运行，还需同步处理壳的签名校验、反调试与入口逻辑，难度明显更高。</p>
-<h2 id="sec-6">SH02.6 操作流程</h2>
-<ol>
-<li>确认壳类型：静态看方法体是否为空，动态看 ArtMethod 入口。</li>
-<li>准备隔离环境：可调试测试机/模拟器，关闭不必要网络。</li>
-<li>Hook ClassLoader/DexFile 获取原始 dex 或内存镜像。</li>
-<li>遍历类与方法，触发解密并收集 CodeItem。</li>
-<li>回填 dex，校验解析结果，再进入业务分析。</li>
-</ol>
-<h2 id="sec-7">SH02.7 边界与替代方案</h2>
-<p>如果只需要分析少量关键方法，不必完整脱壳：通过 Frida hook 目标方法、打印参数与返回值、trace 调用链，往往更省时间。完整回填适合批量研究或离线分析，但投入大、稳定性差，且要遵守授权与法律边界。</p>
-<h2 id="sec-8">SH02.8 本章自测</h2>
 <ul>
-<li>类抽取壳在磁盘 dex 上有什么典型特征？</li>
-<li>主动调用脱壳的基本原理是什么？有什么风险？</li>
-<li>CodeItem 回填需要记录哪些信息？</li>
-<li>为什么不要只靠 so 文件名识别梆梆壳？</li>
-<li>如果只分析几个关键方法，有没有更轻量的路线？</li>
+<li><strong>反调试/反注入</strong>：壳可能在回填前后检查 TracerPid、Frida 端口、maps；被检测后可能不触发回填或直接退出；</li>
+<li><strong>时序问题</strong>：dump 太早方法体还没回来；dump 太晚某些临时 buffer 已释放；需要多时点采样对比；</li>
+<li><strong>进程稳定性</strong>：主动遍历大量类可能触发异常、崩溃或业务副作用，建议分小批并记录类名；</li>
+<li><strong>假象</strong>：可能 dump 到壳构造的诱饵 dex 或未修复的残缺数据，必须用 jadx/dexdump 校验并和运行时行为交叉验证。</li>
 </ul>
+
+<h2 id="sec-6">SH02.6 操作流程</h2>
+<div class="tbl"><table>
+<thead><tr><th>步骤</th><th>动作</th><th>检查点</th></tr></thead><tbody>
+<tr><td>1. 静态摸底</td><td>解包、看 Manifest、dex、so、assets</td><td>记录包名/版本/疑似壳</td></tr>
+<tr><td>2. 正常启动</td><td>确认无 root 检测/无模拟器拦截</td><td>App 能进入主界面</td></tr>
+<tr><td>3. 加载观察</td><td>Hook ClassLoader/DexFile 记录加载事件</td><td>能看到业务类被加载</td></tr>
+<tr><td>4. 触发回填</td><td>进入关键业务页或主动调用目标类</td><td>目标方法不再是空/native</td></tr>
+<tr><td>5. 采集与修复</td><td>dump dex、去重、修复头部</td><td>jadx 可打开且类完整</td></tr>
+<tr><td>6. 归档</td><td>记录不可回填的类与原因</td><td>分析报告</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-7">SH02.7 边界与替代方案</h2>
+<p>遇到 VMP/指令转换时，即使 dump 到方法也可能不是标准 Dalvik 指令，而是壳自定义字节码。这时不要强行把 dump 当普通 dex 逆向，可以转向：分析壳解释器、记录运行时调用参数与返回值、在授权范围内做黑盒测试。任何跳过授权、破解付费或窃取数据的行为都越界。若无法完成回填，可诚实记录边界，而不是伪造「完美脱壳」。先写明样本版本与保护强度，再给出可复现的局部结果。</p>
 <figure class="flow" data-key="sh02_sec">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -290,7 +311,16 @@ for (Method m : clazz.getDeclaredMethods()) {
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">用 jadx 与运行时行为交叉验证</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>类抽取壳的核心是“磁盘不完整、运行时才回填”。先确认方法体是否缺失，再围绕 ArtMethod/CodeItem 做动态收集；完整脱壳成本高，按目标选轻量 Hook 或批量回填。</div></aside>
+<h2 id="sec-8">SH02.8 本章自测</h2>
+<ul>
+<li>类抽取壳和整体加密壳在磁盘 dex 上有什么区别？</li>
+<li>为什么直接 dump 可能只看到空方法或 native 方法？</li>
+<li>怎么判断一个方法是否已经在运行时被回填？</li>
+<li>主动遍历类可能带来哪些风险？</li>
+<li>遇到 VMP 时为什么 dump 出来的 dex 不一定可正常反编译？</li>
+<li>分析时如何区分「反编译失败」和「壳没回填」？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>类抽取壳的突破点是让目标类先加载并触发回填，再在正确时机从内存采集。dump 后用 jadx/dexdump 验证，区分未回填、VMP 和假数据；版本差异大，静态特征只作线索，过程要可复现、可解释。</div></aside>
 </article>
 <div class="pager"><a href="sh01-360.html"><span class="dir">上一讲</span>SH01 360 加固：整体加密、壳加载与脱壳路径</a><a href="sh03-vendors.html" style="text-align:right"><span class="dir">下一讲</span>SH03 爱加密、腾讯乐固与网易易盾路线对比</a></div>
 </main>

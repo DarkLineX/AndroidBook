@@ -223,53 +223,66 @@
 <div class="ch-head"><span class="ch-no">SH03</span><h1>爱加密、腾讯乐固与网易易盾路线对比</h1><p class="ch-en">不同厂商壳的特征、难点与选型判断</p></div>
 <p class="lead">国内商业加固不止一两家，爱加密、腾讯乐固、网易易盾、梆梆、360 等各有产品线和技术侧重。与其为每个版本背特征，不如建立一套对比框架：壳类型、dex 处理方式、so 保护、反调试强度、推荐分析路线。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-不同加固像不同品牌的保险柜：有的只换外壳，有的把文件抽走，有的给关键部件再加一层密码。先判断它用了哪几种锁，再决定从哪个缝下手。
+<p>各家加固就像不同品牌的防盗门：有的门厚（整体加密），有的门锁复杂（类抽取/VMP），有的还装监控（反调试/RASP）。你不需要背每把锁的螺丝位置，先看它「属于哪类结构、有几层防护」，再选最小侵入的验证办法。</p>
+<p>厂商升级很快，固定包名、so 名可能几个月就变。学会一套通用的识别流程，比收藏一堆过期特征表更有用。</p>
 </div></aside>
+
 <h2 id="sec-1">SH03.1 厂商与产品线概览</h2>
-<p>商业加固通常覆盖：APK 整体加固（防反编译/二次打包）、Dex 抽取/方法加密、so 加固（符号剥离、段加密、OLLVM/VMP）、运行时保护（反调试、反注入、完整性校验）、风控 SDK 与环境检测。不同客户购买的套餐不同，所以同一个厂商的样本也可能差异很大。</p>
 <div class="tbl"><table>
-<thead><tr><th>厂商</th><th>常见侧重</th><th>静态特征线索</th><th>分析难点</th></tr></thead><tbody>
-<tr><td>360 加固</td><td>整体加密、类抽取、so 保护</td><td>壳 Application、assets 加密体、jiagu/protect 类 so</td><td>版本变化快，反调试与自校验多</td></tr>
-<tr><td>梆梆加固</td><td>Dex 抽取、方法体加密、so 保护</td><td>方法体为空/桩、libsec*/DexHelper 类 so</td><td>需运行时回填 CodeItem</td></tr>
-<tr><td>爱加密</td><td>整体加固、so 加固、VMP</td><td>壳 dex 小、加密资产、保护 so</td><td>组合保护多，需分阶段分析</td></tr>
-<tr><td>腾讯乐固（乐固/御安全）</td><td>整体加固、抽取、so 保护</td><td>壳入口、加密 dex、保护库</td><td>与腾讯系 SDK/检测组合</td></tr>
-<tr><td>网易易盾</td><td>加固 + 风控/反作弊组合</td><td>壳入口、加密资产、风控库</td><td>常与业务风控联动，检测点多</td></tr>
+<thead><tr><th>厂商/产品</th><th>常见保护形态</th><th>分析上容易遇到的点</th></tr></thead><tbody>
+<tr><td>360 加固</td><td>整体加密、dex 抽取、so 保护组合</td><td>壳入口替换、native 解密、环境检测</td></tr>
+<tr><td>梆梆加固</td><td>早期整体/抽取，后续 VMP、so 保护</td><td>方法体回填时机、自定义字节码</td></tr>
+<tr><td>爱加密</td><td>多种保护组合，随产品线变化</td><td>需先判断是哪类壳，别一套脚本硬套</td></tr>
+<tr><td>腾讯乐固</td><td>整体与抽取方案并存，配套 SO 保护</td><td>版本差异大，重点看运行时加载链</td></tr>
+<tr><td>网易易盾</td><td>加固与风控/检测能力结合</td><td>环境检测、完整性校验、运行期行为监控</td></tr>
 </tbody></table></div>
+<p>上表只是学习时的分类参考，不是版本对照表。真实样本要先解包、看 Manifest、dex 与 so，再结合运行时观察确定，不能仅凭文件名下结论。</p>
+
 <h2 id="sec-2">SH03.2 爱加密：组合保护与分阶段分析</h2>
-<p>爱加密的加固方案常包含 Dex 整体/抽取保护、so 加固与运行时反调试，部分高阶产品带 VMP。分析时先判断 dex 属于整体加密还是抽取：整体加密可优先从内存 dump/加载点获取完整 dex；抽取则需要 ArtMethod/CodeItem 回填。so 加固则结合 NE07 的 dump 修复与符号恢复处理。</p>
-<p>如果遇到 VMP 保护的关键函数，不必强求还原全部 dex：先定位保护边界（哪些方法是 native/壳转发），再对关键 native 函数做动态 trace 与符号执行，减少无效工作。</p>
+<p>遇到疑似爱加密的样本，建议先把「组合」拆开看：</p>
+<ol>
+<li><strong>入口层</strong>：Manifest 的 Application 是否被替换，入口类做了哪些初始化；</li>
+<li><strong>dex 层</strong>：是整体加密还是抽取，dump 后类和方法是否完整；</li>
+<li><strong>so 层</strong>：壳 so 负责哪些工作，是否有额外检测与加密资产；</li>
+<li><strong>运行层</strong>：App 启动后是否主动触发风控、签名校验或反调试。</li>
+</ol>
+<p>分阶段记录每一层的现象和证据。如果某一步看不到结果，先确认是样本没走到该流程，还是被检测拦住了，再决定要不要更深入。</p>
+
 <h2 id="sec-3">SH03.3 腾讯乐固：整体与抽取并存</h2>
-<p>腾讯乐固（历史上也称乐固加固，后续并入腾讯安全产品线）常见于游戏、金融和工具类 App。其方案同样包含整体加密、类抽取、so 保护与反调试，部分版本会与腾讯系 SDK、反作弊或风控组件一起出现。分析时注意区分“加固壳本身”和“业务 SDK 的检测”，不要把所有检测都归因于壳。</p>
-<p>对整体加密样本，优先 hook DexFile/ClassLoader 抓解密后的 dex；对抽取样本，参考 SH02 的主动调用/CodeItem 收集。若发现壳 so 也被加固或 VMP 保护，先尝试动态观测而不是静态硬啃。</p>
+<p>乐固不同版本的方案不完全一致，可能整体加密，也可能结合抽取/so 保护。分析时要避免先入为主：先做静态解包确认 dex 形态，再通过运行日志看 ClassLoader 加载与内存 dex 出现时间。若发现方法体为空或统一桩，按类抽取思路让目标类加载后再采样；若 dump 出的类完整，则按整体加密处理并验证完整性。</p>
+
 <h2 id="sec-4">SH03.4 网易易盾：加固与风控联动</h2>
-<p>网易易盾提供加固、风控、反作弊等组合能力，样本中可能同时存在壳、设备指纹、网络请求签名与行为检测。分析策略应分层：先脱壳拿到业务代码，再分析网络协议与风控参数；不要在壳层就把所有对抗做完，否则会陷入无休止的猫鼠游戏。</p>
-<p>如果目标是学习壳技术，可选“仅加固”或自建样本；如果目标是分析业务协议，优先通过 Frida hook 业务层方法/网络库，绕过对壳的完整还原。</p>
+<p>易盾类产品常把加固与运行环境检测、风控能力结合。这对分析的影响是：即便壳本身可以脱，App 可能因环境异常限制功能或上报风险。学习时重点观察：启动阶段触发了哪些检测（调试、root、注入、模拟器、签名校验），这些检测是否影响业务路径。不要试图绕过真实业务风控，使用官方测试包或在授权环境里做兼容性验证即可。</p>
+
 <h2 id="sec-5">SH03.5 通用识别流程</h2>
 <ol>
-<li>静态：看 Manifest 的 Application/组件、dex 数量与大小、assets 异常文件、native 库命名与符号。</li>
-<li>静态：用 jadx 检查业务类的方法体是否完整，判断整体加密还是抽取。</li>
-<li>动态：spawn 启动，hook ClassLoader/DexFile/System.loadLibrary，记录加载顺序与解密产物。</li>
-<li>动态：检查 maps 中的匿名可执行区域、已加载模块与线程，判断 so 保护与反调试。</li>
-<li>行为：观察启动耗时、崩溃点、网络请求与设备指纹上报，区分壳行为与业务行为。</li>
+<li><strong>基本信息</strong>：包名、版本、签名、大小、加固厂商线索；</li>
+<li><strong>文件结构</strong>：dex 数量与大小、assets 可疑文件、native 库列表、Manifest 入口；</li>
+<li><strong>静态标签</strong>：疑似整体加密 / 类抽取 / VMP / 仅 so 保护 / 检测加强；</li>
+<li><strong>运行验证</strong>：能否启动、加载链日志、内存 dump 质量、是否触发检测；</li>
+<li><strong>结论归档</strong>：壳类型、已确认证据、未解决问题、推荐下一步。</li>
 </ol>
+<div class="code">
+<div class="code-title">静态信息采集示例</div>
+<pre><code>aapt2 dump badging app.apk | head
+unzip -l app.apk | grep -E "classes.*dex|assets/|lib/"
+jadx -d out app.apk --show-bad-code 2&gt;&amp;1 | tail -n 20</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
 <h2 id="sec-6">SH03.6 选型与投入评估</h2>
 <div class="tbl"><table>
-<thead><tr><th>目标</th><th>优先路线</th><th>避免</th></tr></thead><tbody>
-<tr><td>只分析业务算法</td><td>Frida hook 业务层 + 协议分析</td><td>一上来完整脱壳</td></tr>
-<tr><td>学习壳机制</td><td>自建/公开样本，按壳类型分阶段</td><td>拿商业生产包硬改</td></tr>
-<tr><td>批量样本筛查</td><td>静态特征 + 少量动态验证</td><td>每个样本都手工调试</td></tr>
-<tr><td>安全评估/授权测试</td><td>按合同授权范围，保留证据链</td><td>越权测试或分发修改包</td></tr>
+<thead><tr><th>情况</th><th>建议路线</th><th>投入</th></tr></thead><tbody>
+<tr><td>整体加密、能正常启动</td><td>内存 dump + 验证</td><td>低</td></tr>
+<tr><td>类抽取、方法为桩</td><td>加载观察 + 触发回填 + 多时点 dump</td><td>中</td></tr>
+<tr><td>VMP/自定义字节码</td><td>分析解释器或黑盒行为分析</td><td>高</td></tr>
+<tr><td>强反调试/反注入</td><td>先排查检测面，改最小采集方案</td><td>中高</td></tr>
+<tr><td>仅 so 保护</td><td>转向 Native 分析与算法复现</td><td>按目标而定</td></tr>
 </tbody></table></div>
+<p>投入评估的目标是「够用就好」：如果只做兼容性测试或安全评估，拿到可读业务逻辑即可，不必执着于完美还原所有保护。</p>
+
 <h2 id="sec-7">SH03.7 边界与合规</h2>
-<p>不同厂商的壳和检测组件受版权与合同保护。本章的对比仅用于授权安全测试、兼容性研究和教学；不要绕过商业授权、二次打包分发或对未授权系统进行测试。</p>
-<h2 id="sec-8">SH03.8 本章自测</h2>
-<ul>
-<li>为什么同一厂商的不同样本可能差异很大？</li>
-<li>爱加密/乐固/易盾的分析思路有什么共性？</li>
-<li>加固壳检测与业务 SDK 的风控检测如何区分？</li>
-<li>如果目标只是分析业务协议，是否一定要完整脱壳？</li>
-<li>批量样本识别应先做哪些静态与动态检查？</li>
-</ul>
+<p>对比不同厂商壳时，只分析自己拥有或获得授权的样本。不要公开传播他人的商业加固源码、破解工具或脱壳产物，也不要利用分析结果绕过授权、支付或访问控制。把研究结论写成可复现的方法和防护建议，是更合适的分享方式。</p>
 <figure class="flow" data-key="sh03_vendor">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -288,7 +301,16 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">按分析目标选择轻量 Hook 或完整脱壳</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>厂商只是起点，真正决定路线的是“dex 是否完整、so 是否加固、检测在哪一层”。用统一的识别流程判断保护组合，再按目标选择轻量 Hook 或完整脱壳，避免为厂商名字做无用功。</div></aside>
+<h2 id="sec-8">SH03.8 本章自测</h2>
+<ul>
+<li>为什么不能靠固定 so 文件名判断加固厂商？</li>
+<li>爱加密、乐固、易盾的分析侧重点分别是什么？</li>
+<li>通用识别流程的五个步骤是什么？</li>
+<li>遇到「整体加密」和「类抽取」时，分析路线有什么不同？</li>
+<li>风控联动对脱壳分析有什么影响？</li>
+<li>什么情况下应该停止深入，改用黑盒或兼容性测试？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>厂商对比的重点不是记特征，而是建立「入口替换—dex 形态—so/检测—运行时验证」的框架。先判断壳类型，再选择内存 dump、回填采集或 Native 分析，并记录证据和边界。</div></aside>
 </article>
 <div class="pager"><a href="sh02-bangcle.html"><span class="dir">上一讲</span>SH02 梆梆加固：类抽取与运行时回填</a><a href="sh04-app-hijack.html" style="text-align:right"><span class="dir">下一讲</span>SH04 壳的 Application 替换与初始化还原</a></div>
 </main>

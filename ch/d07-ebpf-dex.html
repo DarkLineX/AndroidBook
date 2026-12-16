@@ -223,43 +223,68 @@
 <div class="ch-head"><span class="ch-no">D07</span><h1>eBPF 观测：ART DEX 采集与字节码回填</h1><p class="ch-en">把观测点放进内核，DEX 从哪来、写到哪去一目了然</p></div>
 <p class="lead">eBPF 让分析者可以在内核里挂探针：文件打开、内存映射、系统调用、ART 函数执行都能被记录。对加固与脱壳来说，它提供了一条不依赖注入目标进程的观测通道。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>Frida 在进程里跑，壳能看见它；内核里的 eBPF 探针在另一个视角看同一个进程，壳通常看不见。用 eBPF 记录 DEX 文件的加载、mmap 的区间、ART 关键函数的调用，就能把“壳把 DEX 藏在哪、什么时候回填”画出来。</p>
+<p>注入 Frida 像「进到房间里装摄像头」，目标程序可能发现你。eBPF 更像「在门口马路装交通摄像头」：它跑在内核里，记录谁开了哪个文件、把哪段内存映射进来、调用了哪些系统调用，目标进程本身不一定要被你改代码。</p>
+<p>不过 eBPF 权限要求高、平台支持差异大，而且它看到的是系统调用/内核事件层面的数据。要把它用明白，前提是知道 ART 加载 dex 会经过哪些文件与内存操作。</p>
 </div></aside>
+
 <h2 id="sec-1">D07.1 eBPF 在 Android 上能挂什么</h2>
-<p>Android 内核基于 Linux，支持 <code>kprobe</code>、<code>uprobe</code>、<code>tracepoint</code>、<code>perf_event</code> 等 eBPF 程序类型。受 GKI 与厂商内核裁剪影响，可用性因设备而异，需要 root 或可加载模块的调试环境。</p>
+<p>eBPF 是 Linux 内核里的可编程虚拟机：把校验过的字节码挂到内核事件上，事件触发时执行并上报数据。Android 内核（尤其是 4.9+ / 5.x 的 GKI 内核）通常支持部分 eBPF 能力，但可用性取决于内核配置、SELinux、是否 root 以及厂商裁剪。</p>
 <div class="tbl"><table>
-<thead><tr><th>探针类型</th><th>观测对象</th><th>典型用途</th></tr></thead><tbody>
-<tr><td>kprobe</td><td>内核函数入口</td><td>拦截 openat、mmap、mprotect、ptrace 等系统调用</td></tr>
-<tr><td>kretprobe</td><td>内核函数返回</td><td>拿返回值、统计大小</td></tr>
-<tr><td>uprobe</td><td>用户态 so 函数 / 偏移</td><td>挂 ART 的 DexFile、ClassLinker、ArtMethod 相关函数</td></tr>
-<tr><td>tracepoint</td><td>内核静态追踪点</td><td>syscalls、sched、binder</td></tr>
-<tr><td>ringbuf/perf</td><td>事件回传</td><td>把采集到的事件送到用户态分析程序</td></tr>
+<thead><tr><th>探针类型</th><th>能观察什么</th><th>在脱壳里的典型用途</th></tr></thead><tbody>
+<tr><td>tracepoint / kprobe</td><td>系统调用、内核函数、进程/文件事件</td><td>openat、read、mmap、mprotect、execve</td></tr>
+<tr><td>uprobe</td><td>用户态进程里的函数/地址</td><td>挂到 linker/ART 符号上观察 dex 打开与函数调用</td></tr>
+<tr><td>perf event / ring buffer</td><td>采样与事件上报</td><td>收集时间线、调用计数、内存范围</td></tr>
 </tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>eBPF 不是万能的：内核符号受限、BTF 不一定齐全、Android 上有 SELinux 与 GKI 符号导出限制。工程上通常先在可调试的 AOSP/GKI 设备上做，再考虑量产机。</div></aside>
+<p>注意 Android 上普通 App 没有权限加载 eBPF 程序，通常需要 root/系统权限或 kernel 侧模块；学习阶段可以先用 <code>adb shell</code> 确认内核版本（<code>uname -a</code>）、是否有 <code>/sys/kernel/btf/vmlinux</code>、工具链是否可用，再决定是否投入。</p>
+
 <h2 id="sec-2">D07.2 为什么盯 ART 的加载链</h2>
-<p>壳可以改 Manifest、改 ClassLoader、改 so 名，但最终要把 DEX 变成可执行代码，绕不开 ART 的几个入口：<code>DexFile::Open</code> / <code>DexFile::OpenMemory</code>、<code>ClassLinker::DefineClass</code>、<code>ArtMethod::RegisterNative</code> 等。</p>
-<p>对脱壳最有用的是：记录每次 DEX 被打开/映射的地址与大小、记录类被定义时方法体的来源、记录 <code>mprotect</code> 把某段改成可执行。三者合起来，等价于一张“壳加载时间线”。</p>
-<div class="code">
-<div class="code-title">用户态配合 eBPF 的事件格式（示意）</div>
-<pre><code>struct dex_event {
-    __u32 pid;
-    __u32 tid;
-    __u64 timestamp_ns;
-    __u64 addr;
-    __u64 size;
-    __u32 kind;   // 1=openat 2=mmap 3=mprotect 4=uprobe
-    char  comm[16];
-    char  path[128];
-};</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
+<p>壳的常见流程是：启动早期由壳 so 解密数据 → 把 dex 写到文件或直接创建内存 buffer → 交给 <code>DexFile</code>/<code>InMemoryDexClassLoader</code> 加载 → ART 映射/解析。只要盯住「文件打开 + mmap + ART 加载函数」这几个环节，就能回答三个问题：</p>
+<ol>
+<li><strong>dex 从哪来</strong>：是 <code>/data/data/...</code> 里的临时文件、匿名内存，还是从 APK/assets 解密出来的？</li>
+<li><strong>什么时候准备好</strong>：在 <code>attachBaseContext</code> 前、<code>JNI_OnLoad</code> 里，还是业务首次调用时？</li>
+<li><strong>写到了哪</strong>：哪个 fd、哪段地址范围、大小多少，方便后续 dump。</li>
+</ol>
+<p>相比一上来注入 Frida，eBPF 观测更「安静」，适合先摸清流程，再决定是否需要动态 Hook。</p>
+
 <h2 id="sec-3">D07.3 挂点设计：从系统调用到 ART 符号</h2>
-<p>一套可用的观测方案分两层：系统调用层与 ART 层。</p>
+<p>一条实用的观测链可以这样设计：</p>
+<ol>
+<li>在目标 App 启动前挂上 <code>openat</code>/<code>mmap</code>/<code>read</code> 等 kprobe，按 pid 过滤目标进程；</li>
+<li>记录打开的可疑路径（APK、assets、<code>/data/local/tmp</code>、<code>/proc/self/fd</code>）和 mmap 的区间、权限、fd；</li>
+<li>如果内核/符号允许，再对 linker/ART 的加载相关符号下 uprobe（例如 dex 打开/类加载相关函数，具体符号名随版本不同）；</li>
+<li>事件带上时间戳、pid/tid、参数与返回值，输出到 ring buffer 或日志。</li>
+</ol>
+<p>实践时不要一次挂太多点：先挂文件打开和 mmap，确认能看到 dex 相关路径；再逐步增加 ART 函数探针。Android 的 ART 函数可能是内联/隐藏符号，uprobe 需要准确符号或地址，找不到时不要硬猜。</p>
+
+<h2 id="sec-4">D07.4 从 mmap 区间到可读 DEX</h2>
+<p>观察到加载后，通常有两种情况：</p>
 <ul>
-<li><strong>系统调用层</strong>：<code>openat</code> 看它打开了哪个 dex/so/assets；<code>mmap</code> 记录映射的 fd、offset、prot；<code>mprotect</code> 记录权限变化，尤其是 <code>PROT_EXEC</code>；<code>readlinkat</code> 验证 <code>/proc/self/exe</code> 一类路径。</li>
-<li><strong>ART 层</strong>：通过 <code>/proc/kallsyms</code> 或符号表找到 <code>DexFile::OpenMemory</code> 一类函数偏移，挂 uprobe 打印参数里的 base/size；或者在 <code>ArtMethod</code> 入口处统计调用次数与 <code>entry_point_from_quick_compiled_code</code> 是否被壳改过。</li>
-<li><strong>绑定层</strong>：用 pid、tid 与时间戳把两层事件对齐，得到“文件被读入 → 被 mmap → 被 mprotect 成可执行 → 被 ART 定义类”的因果链。</li>
+<li><strong>文件映射</strong>：能定位到某个 fd 对应的文件路径，直接用 root 权限拉取该文件，先验证 magic 和 file_size；</li>
+<li><strong>匿名内存/临时 buffer</strong>：需要在该进程的地址空间读取内存。可以在事件回调里记录区间，再由用户态工具（如 root shell 下的 <code>/proc/&lt;pid&gt;/mem</code> 读取或 Frida 辅助）按区间 dump。</li>
 </ul>
+<p>eBPF 本身通常不直接完成大块内存拷贝（受 verifier 和性能限制），更适合做「发现与指引」，真正的 dump 交给用户态工具完成。dump 后按 RT08 的方法检查 DEX 头、校验和、类表和方法体是否完整。</p>
+
+<h2 id="sec-5">D07.5 回填验证：用事件证明「哪里填了」</h2>
+<p>类抽取壳的关键动作是：运行时把真实方法代码写到内存中的 ArtMethod/CodeItem 结构里。eBPF 可以记录 <code>mmap</code> 权限变化和内存写入相关的系统调用，但用户态内部的内存拷贝不一定经过系统调用，因此仅靠 eBPF 无法看见每次 memcpy。</p>
+<p>更实际的验证方法是组合观测：eBPF 先告诉你 dex/内存区域和时机，再用 Frida 或调试器在目标函数/内存页上确认内容是否变化；或者定时 dump 同一段内存，对比前后差异。用「事件时间线 + 前后快照」证明哪一步触发了回填，比只截一张内存图更可靠。</p>
+
+<h2 id="sec-6">D07.6 权限、稳定性与工程边界</h2>
+<ul>
+<li><strong>权限</strong>：加载 eBPF 程序、读 kallsyms/BTF、attach uprobe 通常需要 root 或系统特权；不同厂商内核对 eBPF 支持不同；</li>
+<li><strong>SELinux</strong>：即使 root，也要处理 SELinux 策略限制；可能需要在测试机/调试固件上操作；</li>
+<li><strong>性能</strong>：高频系统调用（open/read/mmap）大量触发会让缓冲区暴涨，必须按 pid 和路径过滤并控制事件量；</li>
+<li><strong>稳定性</strong>：错误的内核探针/程序可能导致内核崩溃或设备重启，先在模拟器或备用机验证；</li>
+<li><strong>合规</strong>：只对自己拥有授权的设备、应用和样本使用。</li>
+</ul>
+
+<h2 id="sec-7">D07.7 eBPF、KPM、Frida 怎么分工</h2>
+<div class="tbl"><table>
+<thead><tr><th>工具</th><th>运行位置</th><th>优势</th><th>适合场景</th></tr></thead><tbody>
+<tr><td>eBPF</td><td>内核</td><td>低侵入地观测系统调用/内核/用户函数事件</td><td>先摸清加载流程、文件/内存事件时间线</td></tr>
+<tr><td>KPM/内核模块</td><td>内核</td><td>可以修改/拦截内核行为，能力更强</td><td>研究内核层隐藏/检测对抗（风险高）</td></tr>
+<tr><td>Frida</td><td>用户态进程</td><td>能读参数、改返回值、Hook Java/Native 方法</td><td>交互式验证、算法分析、快速迭代</td></tr>
+</tbody></table></div>
+<p>初学者建议先用 Frida 验证普通样本，再学内核观测；直接上 eBPF 很容易把时间耗在环境适配上，而不是理解壳。</p>
 <figure class="flow" data-key="d07_pipeline">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -280,46 +305,15 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">用 jadx 验证并回流到壳分析结论</span></div>
   </div>
 </figure>
-<h2 id="sec-4">D07.4 从 mmap 区间到可读 DEX</h2>
-<p>拿到匿名可执行映射或保护为读写的映射后，可以在分析机上按区间读取（例如通过 pidfd 或内核模块的读内存接口）并保存成文件。壳可能把一个 DEX 拆成很多段，也可能在内存里对头部做临时修改。</p>
-<p>落盘后要做三件事：验证魔数、修 <code>file_size</code> 与 <code>map_off</code>、检查 class_def 与 method 的 <code>code_off</code>。如果是被抽取的 DEX，还会看到方法体为空，需要结合回填事件确认哪些类已经补齐。</p>
-<div class="tbl"><table>
-<thead><tr><th>事件</th><th>含义</th><th>下一步</th></tr></thead><tbody>
-<tr><td>mmap PROT_READ|PROT_WRITE</td><td>DEX 被解密或读入内存</td><td>记录区间，稍后 dump</td></tr>
-<tr><td>mprotect PROT_READ|PROT_EXEC</td><td>REGION 变成可执行（可能是 JIT 或 VMP）</td><td>判断是否是自定义 linker 的代码段</td></tr>
-<tr><td>DexFile::OpenMemory</td><td>ART 开始定义类</td><td>抓 base/size 与来源调用栈</td></tr>
-<tr><td>方法调用命中空 code_off</td><td>抽取方法未回填</td><td>检查是否被主动调用或等待业务触发</td></tr>
-</tbody></table></div>
-<h2 id="sec-5">D07.5 回填验证：用事件证明“哪里填了”</h2>
-<p>想知道某个方法有没有回填，最直接的信号是 <code>ArtMethod</code> 的 <code>entry_point_from_quick_compiled_code()</code> 或 <code>DexFile</code> 中对应 <code>code_item.insns_size</code> 的变化。eBPF 的 uprobe 可以在方法被调用前记录一次、返回后再记录一次，对比 <code>code_off</code> 是否从 0 变成有效值。</p>
-<p>这比“dump 完用 jadx 看”更确定，因为它给出了<strong>时间与触发源</strong>：是被哪个方法调用触发的、第一次触发发生在启动后多少毫秒、是否与某个线程有关。</p>
-<aside class="note"><span class="note-tag">要点</span><div>研究 eBPF 观测时，最好在可控的测试 App 上先做对照：自己写一个带空方法体的小 App，再逐步加上抽取与壳，确认探针能稳定区分“原始、被抽取、已回填”三种状态。</div></aside>
-<h2 id="sec-6">D07.6 权限、稳定性与工程边界</h2>
-<p>eBPF 观测的工程难点不在写探针，而在部署：内核版本差异、符号名裁剪、结构体偏移变化、事件量大、以及 Android 的 SELinux 策略。</p>
-<ol>
-<li>**先解决权限与加载**：需要 root 或可加载内核模块；加载失败先看内核日志里的 verifier 拒绝原因。</li>
-<li>**控制事件量**：只对目标 pid 过滤，避免 system-wide 的 open/mmap 淹没 ringbuf。</li>
-<li>**版本适配**：ART 函数符号可能被 stripped 或内联，准备多套偏移并做签名校验。</li>
-<li>**数据落地**：事件写二进制日志，解析放到离线完成，避免在设备上做重计算。</li>
-</ol>
-<h2 id="sec-7">D07.7 eBPF、KPM、Frida 怎么分工</h2>
-<p>三种工具在同一项任务里各有位置：</p>
-<div class="tbl"><table>
-<thead><tr><th>工具</th><th>运行位置</th><th>优势</th><th>劣势</th></tr></thead><tbody>
-<tr><td>Frida</td><td>目标进程内</td><td>交互快、Java/native 都能 hook</td><td>壳能检测到</td></tr>
-<tr><td>KPM</td><td>内核模块</td><td>深度观测、可改内核行为</td><td>需要适配内核、门槛高</td></tr>
-<tr><td>eBPF</td><td>内核探针</td><td>观测面广、对目标进程透明</td><td>依赖内核能力、结构体偏移要适配</td></tr>
-</tbody></table></div>
-<p>实战里常见组合是：eBPF 负责“记录壳与系统的交互”，Frida 负责“在应用层验证具体类与方法”，KPM 负责“必须在内核解决的问题”。</p>
 <h2 id="sec-8">D07.8 本章自测</h2>
 <ul>
-<li>eBPF 的 kprobe、uprobe、tracepoint 分别挂在哪？</li>
-<li>为什么观察 ART 加载链比只看 maps 更可靠？</li>
-<li>要把系统调用事件与 ART 事件对齐，需要哪几个字段？</li>
-<li>拿到内存映射区间后，如何判断它是 DEX？</li>
-<li>eBPF 观测在量产 Android 设备上会遇到哪些限制？</li>
+<li>eBPF 的 kprobe/tracepoint/uprobe 分别能观察什么？</li>
+<li>为什么 eBPF 适合用来观察壳的 dex 加载流程？它能看到进程内所有 memcpy 吗？</li>
+<li>如果观测到 dex 来自匿名内存而非文件，下一步该怎么 dump？</li>
+<li>eBPF 在 Android 上有哪些权限和环境限制？</li>
+<li>eBPF、KPM、Frida 在脱壳分析里各自适合什么分工？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>eBPF 给脱壳带来的是“时间线”而不是“一个文件”。知道 DEX 什么时候被谁映射、哪段内存被改成可执行、方法体什么时候被填回来，比多 dump 几个文件更有价值。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>eBPF 的价值在于内核态低侵入观测：盯文件、mmap、系统调用和部分用户函数，先摸清 dex 来源与时机，再由用户态工具 dump 并按 RT08 修复。它不替代动态 Hook，且受 root/内核/SELinux 限制，使用时要控制事件量并在测试设备上验证。</div></aside>
 </article>
 <div class="pager"><a href="d06-custom-linker.html"><span class="dir">上一讲</span>D06 自定义 linker 壳与 soinfo 还原</a><a href="sh01-360.html" style="text-align:right"><span class="dir">下一讲</span>SH01 360 加固：整体加密、壳加载与脱壳路径</a></div>
 </main>

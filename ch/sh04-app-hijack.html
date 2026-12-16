@@ -223,53 +223,81 @@
 <div class="ch-head"><span class="ch-no">SH04</span><h1>壳的 Application 替换与初始化还原</h1><p class="ch-en">attachBaseContext 前后发生了什么，原 Application 怎么被接管</p></div>
 <p class="lead">很多壳的第一反应是改 AndroidManifest，把 application 换成自己的 StubApp，然后在 <code>attachBaseContext</code> 里完成解密、加载原 dex、再创建原 Application。理解这段接管流程，既能用来脱壳，也能用来排查加固包启动异常。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-壳 Application 像临时管家：主人还没进门，管家先拿着钥匙开门、把真正的主人（原 Application）从加密箱里请出来，再把家里的钥匙交还。谁在什么时候拿钥匙，就是分析重点。
+<p>Android 启动 App 时会先创建 <code>Application</code>，再创建界面。壳的做法相当于：把自己的「总管家」填进 Manifest，系统叫醒总管家；总管家在自己刚起床时（<code>attachBaseContext</code>）悄悄把真团队和真经理（原 dex 与原 Application）从箱子里放出来，再接上工作。</p>
+<p>所以你在 Manifest 里看到的 Application 可能不是业务代码里的那个；调试启动顺序时，要同时看壳入口和原入口。</p>
 </div></aside>
+
 <h2 id="sec-1">SH04.1 Manifest 与壳入口</h2>
-<p>加固工具会修改 AndroidManifest，把 <code>&lt;application android:name&gt;</code> 替换成壳的 Application（常见 <code>com.stub.StubApp</code> 一类，但可自定义）。壳 Application 继承 <code>Application</code>，在 <code>attachBaseContext</code> 或 <code>onCreate</code> 中负责初始化。原 Application 的类名可能被保存在 meta-data、assets 配置或壳 dex 的字符串里。</p>
-<p>有的壳不改 application，而是通过自定义 Instrumentation 或 Zygote hook 介入；还有的通过 <code>ContentProvider</code> 提前初始化。判断入口时先看 Manifest 中所有提前初始化的组件（Application、ContentProvider、首屏 Activity）。</p>
-<h2 id="sec-2">SH04.2 attachBaseContext 阶段</h2>
-<p><code>attachBaseContext</code> 是 Application 创建后、<code>onCreate</code> 前调用，此时可以访问 Base Context，但很多资源/类还没准备好。壳通常在这里：加载 native 库、解密 assets 中的 dex/配置、创建自定义 ClassLoader、安装原始 dex、修改 ClassLoader 的 parent 或替换当前进程的 ClassLoader。</p>
-<p>因为 <code>attachBaseContext</code> 在 <code>onCreate</code> 之前，很多全局 Hook/加载逻辑也放在这里；但此时调用某些系统 API 可能失败，壳代码通常做大量 try/catch 与反射。逆向时可在这个方法下断，单步观察它创建了哪些对象。</p>
-<h2 id="sec-3">SH04.3 原 Application 的加载与替换</h2>
-<p>加载完原 dex 后，壳通过反射实例化原 Application（可能使用 <code>LoadedApk.makeApplication</code> 或直接 <code>Class.newInstance</code>），把原 Context 的 base 指向当前 base，再调用原 Application 的 <code>attachBaseContext</code>/<code>onCreate</code>。有些壳会把当前 Application 实例替换成原 Application，有些则用壳 Application 代理转发生命周期。</p>
-<p>从分析角度看，要找到“原 Application 类名”和“实例化点”：hook <code>ActivityThread.currentApplication</code>、<code>Application.attachBaseContext</code>、<code>ClassLoader.loadClass</code>，或直接看壳 Application 的字段。拿到原 Application 后，后续业务初始化就回到正常链路。</p>
-<h2 id="sec-4">SH04.4 ClassLoader 的替换方式</h2>
+<p>先看 <code>AndroidManifest.xml</code> 的 <code>&lt;application&gt;</code> 标签：</p>
 <ul>
-<li><strong>直接替换</strong>：把 ActivityThread 中 LoadedApk 的 ClassLoader 换成包含原 dex 的自定义 ClassLoader。</li>
-<li><strong>合并 dexElements</strong>：通过反射把原 dex 的 Element 插到宿主 PathClassLoader 的数组前面/后面。</li>
-<li><strong>自定义 ClassLoader 委托</strong>：覆写 loadClass/findClass，先查原 dex 再查壳。</li>
-<li><strong>多个 ClassLoader 并存</strong>：插件化风格，原 Application 与壳类分属不同加载器，通过反射桥接。</li>
+<li>普通应用会写业务 Application；加固后可能变成壳类（如 <code>com.stub.StubApp</code> 或混淆后的名字）；</li>
+<li>原 Application 的类名通常被壳记录在资源、assets 配置或壳代码常量里；</li>
+<li>有些壳不改 Application，而是在首个 Activity/ContentProvider 中完成初始化（看清初始化时机很重要）。</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>替换 ClassLoader 会影响资源查找、so 路径和类冲突。加固包启动异常时，先确认 ClassLoader 是否包含原 dex、parent 是否被改坏，以及同名类来自哪一份。</div></aside>
+<div class="code">
+<div class="code-title">查看 Manifest 中的 Application</div>
+<pre><code>aapt2 dump xmltree app.apk --file AndroidManifest.xml | grep -n -A4 "E: application"
+jadx -d out app.apk
+grep -rn "StubApp\|Application" out/sources | head -n 30</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
+<h2 id="sec-2">SH04.2 attachBaseContext 阶段</h2>
+<p>Android 创建 Application 的简化调用链如下：</p>
+<ol>
+<li><code>ActivityThread.handleBindApplication</code> 创建 <code>LoadedApk</code> 与 <code>ContextImpl</code>；</li>
+<li><code>LoadedApk.makeApplication</code> 通过 <code>Instrumentation.newApplication</code> 反射构造 Application；</li>
+<li>系统调用 <code>Application.attach(context)</code>，其中先执行 <code>attachBaseContext(context)</code>；</li>
+<li>返回后调用 <code>Application.onCreate()</code>，然后才是 Activity 的创建与启动。</li>
+</ol>
+<p>壳把解密和加载逻辑放在 <code>attachBaseContext</code>，是因为此时进程已起来、有 Context 可用，但业务代码和界面还没开始执行，正是接管类加载器和 Application 的窗口期。</p>
+
+<h2 id="sec-3">SH04.3 原 Application 的加载与替换</h2>
+<p>壳常见的还原步骤：</p>
+<ol>
+<li>读取加密数据，解密出原 dex，写入临时目录或直接在内存中构造 <code>DexFile</code>；</li>
+<li>把新 dex 加入当前 ClassLoader 的加载路径（或替换 mClassLoader）；</li>
+<li>通过反射/Instrumentation 等方式创建原 Application 实例；</li>
+<li>把原 Application 挂到 <code>LoadedApk.mApplication</code>、<code>ActivityThread.mInitialApplication</code> 以及相关 Context 上，并调用其 <code>attachBaseContext</code>、<code>onCreate</code>；</li>
+<li>有的壳会让 StubApp 继承或持有原 Application，把生命周期转发给它。</li>
+</ol>
+<p>不同壳版本实现细节不同，有的直接替换 <code>LoadedApk</code> 中的字段，有的通过代理转发。分析时可用 <code>rovo89</code> 风格的 Java Hook 或 Frida 观察 <code>Instrumentation.newApplication</code>、<code>LoadedApk.makeApplication</code>、<code>Application.attach</code> 的调用与参数。</p>
+
+<h2 id="sec-4">SH04.4 ClassLoader 的替换方式</h2>
+<p>Android 应用的类由 <code>PathClassLoader</code> 加载，其父加载器通常是 <code>BootClassLoader</code>，自身带一个 <code>DexPathList</code>，里面是 <code>dexElements</code> 数组。壳常用的两种做法：</p>
+<ul>
+<li><strong>合并 dexElements</strong>：反射取出新旧 <code>DexPathList.dexElements</code>，拼接成数组再写回，让原 ClassLoader 能加载新 dex 的类；</li>
+<li><strong>替换 ClassLoader</strong>：新建 <code>DexClassLoader</code>/<code>InMemoryDexClassLoader</code>，把父加载器设为原加载器或把 <code>LoadedApk.mClassLoader</code>、<code>ContextImpl.mClassLoader</code> 替换掉。</li>
+</ul>
+<p>Hook <code>DexPathList</code> 的 <code>makeDexElements</code>/<code>dexElements</code> 变更、<code>BaseDexClassLoader.findClass</code>，可以清楚地看到类到底从哪个 dex 来。Android 版本越高，隐藏 API 限制越严，壳常用 JNI 或绕过反射限制的方式，分析时要注意版本差异。</p>
+
 <h2 id="sec-5">SH04.5 还原与排查思路</h2>
 <ol>
-<li>静态看 Manifest 确认壳 Application 与提前初始化组件。</li>
-<li>启动时 hook <code>Application.attachBaseContext</code>，打印实际类名与调用顺序。</li>
-<li>跟踪 DexFile/ClassLoader 创建与替换，记录原 dex 来源和大小。</li>
-<li>定位原 Application 类名及其实例化位置，确认是否被代理/替换。</li>
-<li>若启动崩溃，比较壳前后的 ClassLoader、Resources 与 Application 实例状态。</li>
+<li><strong>确认原 Application 名</strong>：从壳配置、资源常量或运行时 Hook <code>newApplication</code> 的参数中找；</li>
+<li><strong>确认加载完成时机</strong>：在 <code>attachBaseContext</code> 返回后、<code>onCreate</code> 前后分别 dump/检查类是否已可加载；</li>
+<li><strong>验证类来源</strong>：用 Frida 枚举 ClassLoader，打印 <code>dexElements</code> 中的 path/zip，确认新增了哪些 dex；</li>
+<li><strong>整理脱壳产物</strong>：按类加载完成后的内存状态采集，不要只取磁盘上的壳 dex。</li>
 </ol>
+<p>如果只是要分析业务逻辑，也可以在 Hook 到原 Application 初始化后，直接从内存 dump 业务 dex，通常比研究每个壳字段替换细节更高效。</p>
+
 <h2 id="sec-6">SH04.6 常见问题与修复思路</h2>
-<p>加固包在修改包名、重签名、切换系统版本后容易启动失败：常见原因包括壳校验签名/包名失败、ClassLoader 找不到原 dex、资源 ID 不匹配、Application 被重复初始化、native 库 ABI 不匹配。研究时先 logcat 定位异常栈，再判断是完整性校验、加载失败还是业务自身逻辑。</p>
-<p>如果是自有应用升级加固后出问题，优先检查壳版本与目标 Android 版本的兼容性、MultiDex 配置、Provider 初始化顺序和混淆规则，不要直接修改壳逻辑。</p>
-<h2 id="sec-7">SH04.7 Hook 点总结</h2>
 <div class="tbl"><table>
-<thead><tr><th>Hook 点</th><th>能观察到什么</th><th>注意事项</th></tr></thead><tbody>
-<tr><td>Application.attachBaseContext</td><td>壳入口、加载顺序</td><td>此时资源/类可能未就绪</td></tr>
-<tr><td>ClassLoader.loadClass</td><td>原 dex 类由谁加载</td><td>调用频繁，需过滤包名</td></tr>
-<tr><td>DexClassLoader/InMemoryDexClassLoader</td><td>解密后的 dex 路径/字节</td><td>不同版本构造参数可能变化</td></tr>
-<tr><td>Application.onCreate</td><td>原 Application 是否接管</td><td>区分壳代理与原实例</td></tr>
-<tr><td>LoadedApk.mClassLoader 字段</td><td>ClassLoader 替换结果</td><td>字段名/权限随版本变化</td></tr>
+<thead><tr><th>现象</th><th>可能原因</th><th>排查方向</th></tr></thead><tbody>
+<tr><td>启动闪退，无业务日志</td><td>壳初始化/解密失败、检测到环境异常</td><td>logcat 过滤壳标签，检查 Frida/root 检测</td></tr>
+<tr><td>找不到原 Application 类</td><td>dex 未成功加入 ClassLoader</td><td>Hook DexPathList，检查 dex 是否解密成功</td></tr>
+<tr><td>App 能开但页面白屏</td><td>原 Application 生命周期未正确转发</td><td>检查 onCreate 是否被调用、异常是否被吞</td></tr>
+<tr><td>dump 的 dex 缺类</td><td>采集太早或多 dex 未合并</td><td>延后采集时机，检查所有 dexElements</td></tr>
+<tr><td>高阶系统反射失败</td><td>隐藏 API 限制或字段名变化</td><td>查对应 Android 版本源码与壳适配方式</td></tr>
 </tbody></table></div>
-<h2 id="sec-8">SH04.8 本章自测</h2>
+
+<h2 id="sec-7">SH04.7 Hook 点总结</h2>
 <ul>
-<li>壳为什么通常修改 AndroidManifest 的 application？</li>
-<li>attachBaseContext 阶段通常完成哪些工作？</li>
-<li>ClassLoader 替换有哪些常见方式？各有什么副作用？</li>
-<li>如何确认原 Application 的类名和实例化时机？</li>
-<li>加固包启动失败时应该先看哪些线索？</li>
+<li>Java 层：<code>Instrumentation.newApplication</code>、<code>LoadedApk.makeApplication</code>、<code>Application.attachBaseContext</code>、<code>Application.onCreate</code>、<code>BaseDexClassLoader.findClass</code>；</li>
+<li>字段观察：<code>LoadedApk.mApplication</code>、<code>mClassLoader</code>、<code>ContextImpl.mClassLoader</code>、<code>DexPathList.dexElements</code>；</li>
+<li>Native 层：壳 so 的 <code>JNI_OnLoad</code>、<code>init_array</code>，以及解密/加载相关调用；</li>
+<li>系统调用层：<code>openat</code>、<code>mmap</code>，用于确认解密产物与加载时机。</li>
 </ul>
+<p>Hook 前先想清楚要看什么现象，不要把所有点一次性打满；Hook 点过多会改变时序，也可能触发壳的检测。每加一个点，记录一条可验证的结论。调试完成后关闭无关 Hook，保留最小复现脚本。</p>
 <figure class="flow" data-key="sh04_init">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -288,7 +316,16 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">验证原 Application 是否接管生命周期</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>壳的初始化本质是“接管 Application 并替换 ClassLoader”。抓住 Manifest 入口、attachBaseContext、DexFile 加载和原 Application 实例化四个点，就能还原加固包的启动过程并定位大部分启动问题。</div></aside>
+<h2 id="sec-8">SH04.8 本章自测</h2>
+<ul>
+<li>Android 启动时 Application 的创建顺序是什么？<code>attachBaseContext</code> 为什么是关键窗口？</li>
+<li>壳通常怎样让原 dex 被当前 ClassLoader 加载？</li>
+<li>如何找到被壳隐藏的原 Application 类名？</li>
+<li>如果 dump 的 dex 缺类，应从哪些方向排查？</li>
+<li>壳替换 Application 后可能出现哪些启动异常？</li>
+<li>列出至少四个与 Application 替换相关的 Hook 点。</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>壳通过替换 Manifest 中的 Application，在 <code>attachBaseContext</code> 阶段完成 dex 解密、ClassLoader 扩展和原 Application 重建。分析时抓住「入口类—加载链—ClassLoader 变化—原 Application 生命周期」四条线，既能定位脱壳时机，也能解释加固包启动异常。</div></aside>
 </article>
 <div class="pager"><a href="sh03-vendors.html"><span class="dir">上一讲</span>SH03 爱加密、腾讯乐固与网易易盾路线对比</a><a href="sh05-anti-unpack.html" style="text-align:right"><span class="dir">下一讲</span>SH05 反脱壳与反 dump：检测面、守护与应对</a></div>
 </main>

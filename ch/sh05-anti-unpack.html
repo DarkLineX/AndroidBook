@@ -223,52 +223,81 @@
 <div class="ch-head"><span class="ch-no">SH05</span><h1>反脱壳与反 dump：检测面、守护与应对</h1><p class="ch-en">壳怎么发现你在 dump，怎么让壳“看不见”</p></div>
 <p class="lead">脱壳工具越来越多，壳的反制也从“检测调试器”扩展到反注入、反 dump、反遍历、反重打包和完整性校验。理解这些检测面，可以选择更小侵入的采集方式，避免一启动就被壳识别。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-反脱壳像商场保安：有的看监控（调试器/Hook），有的查小票（完整性校验），有的盯异常动作（扫描内存/遍历类）。你要做的是先弄清它查什么，再决定什么时候、从哪里拿东西。
+<p>就像考场防作弊：有的查你身上有没有手机（注入工具），有的看你是否一直回头（调试器），有的检查试卷有没有被改过（完整性），还有的故意放一份假答案（诱饵 dex）。你不需要把所有防作弊手段都拆掉，先搞清楚它在查什么，再选择不触发它的方式。</p>
+<p>反脱壳也是同理：多数检测都有可观察的行为痕迹。把「检测面」列出来，比遇到一个壳就瞎试脚本高效得多。</p>
 </div></aside>
+
 <h2 id="sec-1">SH05.1 反脱壳检测面地图</h2>
 <div class="tbl"><table>
-<thead><tr><th>层级</th><th>检测手段</th><th>典型表现</th></tr></thead><tbody>
-<tr><td>环境</td><td>root/模拟器/多开/云手机/Frida 端口</td><td>启动闪退、功能限制、风控上报</td></tr>
-<tr><td>调试</td><td>TracerPid、ptrace、断点扫描、时延</td><td>附加调试器即退出或死循环</td></tr>
-<tr><td>注入</td><td>maps 中的可疑 so、线程名、Xposed 类</td><td>加载 Frida 即崩溃</td></tr>
-<tr><td>内存</td><td>匿名可执行页、代码段校验、dump 检测</td><td>dump 后校验失败</td></tr>
-<tr><td>DEX</td><td>dex 完整性、类/方法遍历检测</td><td>主动调用所有方法被识别</td></tr>
+<thead><tr><th>检测面</th><th>常见手段</th><th>特征/受影响的操作</th></tr></thead><tbody>
+<tr><td>调试检测</td><td>ptrace 自附加、TracerPid、断点/端口</td><td>附加调试器或 gdb 失败、进程退出</td></tr>
+<tr><td>注入/Hook 检测</td><td>扫描 maps 中的 Frida/gum、线程名、端口、异常栈</td><td>注入后功能异常或退出</td></tr>
+<tr><td>反 dump</td><td>监控内存读取、修改 dex 头、制造诱饵</td><td>dump 出来的 dex 打不开或类不全</td></tr>
+<tr><td>完整性校验</td><td>APK/dex/so 哈希、签名校验</td><td>重打包后启动失败、功能受限</td></tr>
+<tr><td>反遍历</td><td>检测类加载/反射调用频率、异常遍历</td><td>批量枚举类时崩溃或卡死</td></tr>
+<tr><td>环境检测</td><td>root、模拟器、多开、内核模块</td><td>测试设备上直接不能运行</td></tr>
 </tbody></table></div>
+<p>一份策略是：先用静态分析找检测字符串、系统调用、反调试 so 符号，再用运行日志确认哪些检测实际生效。不要看到「可能有检测」就盲目改包。</p>
+
 <h2 id="sec-2">SH05.2 ptrace 保护与多进程</h2>
-<p>常见反调试组合：主进程 <code>ptrace(PTRACE_TRACEME)</code> 防止其他调试器附加；另起子进程监控父进程 TracerPid 或每隔一段时间 ptrace attach 检查；双进程互相守护，一个被杀另一个拉起。还有通过信号/异常行为判断是否被调试器接管。</p>
-<p>应对时不要只 patch 一个检测函数：先观察是否有子进程/线程、/proc 访问、ptrace 调用，再选择在目标进程内用 Hook 隐藏 TracerPid 或过滤 maps，或短期调试后恢复。双进程守护需要同时处理两端，否则会互相拉起/重启。</p>
+<p>Linux 进程同一时刻通常只能被一个调试器跟踪。壳常用 <code>ptrace(PTRACE_TRACEME)</code> 自附加，让外部调试器无法再附加；有的会 fork 子进程互相守护，子进程发现父进程被调试就退出或破坏数据。</p>
+<p>针对这种机制，分析时可以观察：</p>
+<ul>
+<li>App 启动后有哪些子进程、谁在 ptrace 谁；</li>
+<li>退出是由检测触发还是崩溃；</li>
+<li>检测发生在启动早期还是进入业务页后。</li>
+</ul>
+<p>知道原理即可，不要在真机上做危险的内存破坏实验。若只是采集 dex，优先考虑不需要附加调试器的内存 dump 工具或内核态观测。</p>
+
 <h2 id="sec-3">SH05.3 内存与代码保护</h2>
 <ul>
-<li><strong>代码段校验</strong>：对 .text 计算哈希，与内置值对比；inline Hook 会改指令，容易触发。</li>
-<li><strong>自定义 linker / 双映射</strong>：代码映射一份只读、一份可执行，或使用私有映射隐藏 dex/so。</li>
-<li><strong>匿名可执行页</strong>：JIT/解密代码放在匿名映射，检测 maps 中 rwx/r-x 匿名页。</li>
-<li><strong>反 dump</strong>：检测 /proc/self/maps 被读取、内存区域异常大、进程被附加等。</li>
-<li><strong>dex 内存完整性</strong>：校验 dex 头/校验和，或检测内存中是否被扫描。</li>
+<li><strong>dex 内存加密/分页保护</strong>：壳可能把关键代码放进加密页，执行时再解密；直接扫内存可能只拿到密文或空页；</li>
+<li><strong>诱饵与伪装</strong>：内存里存在多个 dex 结构，其中部分是假的；要通过类完整性、方法体有效性筛选；</li>
+<li><strong>mmap 权限变化</strong>：代码区可能是 r-x、数据区 rw-，壳会在运行中 mprotect 切换；观察内存权限和时间线有助于找到真实代码段；</li>
+<li><strong>代码校验</strong>：修改指令或 dex 头可能触发校验，dump 后尽量保留原始内容，分析副本。</li>
 </ul>
-<p>采集时尽量缩短可疑窗口：在业务启动前完成 dump、及时恢复页权限、避免留下大块匿名可执行映射；如果壳持续校验，考虑从更上游的 DexFile 打开点直接取解密字节，而不是等内存长期驻留。</p>
+
 <h2 id="sec-4">SH05.4 反注入与反 Hook 检测</h2>
-<p>壳会扫描 maps 中的 FridaGadget、frida-agent、Xposed/LSPosed 相关库，检查线程名（gmain、gum-js-loop、pool-frida）、端口 27042，以及 Java 堆中的 Xposed 类。还会检测 GOT/PLT 是否被改、ArtMethod 入口是否异常、代码页是否出现 trampoline。</p>
-<p>应对思路是降低可见性：使用改名/自定义编译的注入工具、在目标启动后再加载、避免可疑线程名/端口，或改用内核态/硬件断点观测。但无论怎么隐藏，都可能被更新规则检测，需持续回归。</p>
-<h2 id="sec-5">SH05.5 脱壳失败排查</h2>
+<p>常见检测包括：枚举 <code>/proc/self/maps</code> 查找注入库，检查线程名/端口，扫描函数入口是否被改跳转，检测 Frida 默认配置或异常栈。应对思路不是堆「反检测脚本」，而是降低侵入：</p>
 <ol>
-<li>先判断失败阶段：安装/启动前、壳初始化、dex 加载、业务首屏。</li>
-<li>看 logcat 与 tombstone：是校验失败、空指针、SIGSEGV 还是主动退出。</li>
-<li>对比无工具环境：不注入任何框架时是否正常，确认是否工具导致。</li>
-<li>缩小 Hook 范围：只 hook 一个关键 API，逐步增加，找触发点。</li>
-<li>检查时序：是否在壳初始化前加载了工具，或采集时间过早拿到未解密数据。</li>
+<li>确认检测发生在哪个阶段，先只做最小观测；</li>
+<li>尽量使用被动采集（内存 dump、内核观测）而不是频繁 Hook；</li>
+<li>如果必须 Hook，先在小范围验证是否触发检测，再逐步扩大；</li>
+<li>保留完整日志，区分「检测导致行为变化」和「工具本身不兼容」。</li>
 </ol>
-<h2 id="sec-6">SH05.6 对抗原则与替代路线</h2>
-<p>优先选择低侵入路线：如果只是分析一个算法，直接 hook 目标方法或网络层，不要完整 dump；如果必须 dump，尽量用壳自己的加载点取数据，减少内存扫描。修改检测分支时先备份、记录、最小化，避免破坏后续校验导致更难排查。</p>
-<h2 id="sec-7">SH05.7 边界</h2>
-<p>反脱壳对抗仅用于授权测试、教学与研究。不要用它规避商业软件授权、制作盗版包或攻击他人应用；遇到真实业务系统测试，应确认授权范围与数据处理要求。</p>
-<h2 id="sec-8">SH05.8 本章自测</h2>
+
+<h2 id="sec-5">SH05.5 脱壳失败排查</h2>
+<div class="code">
+<div class="code-title">按现象排查（示例）</div>
+<pre><code># 1. 看进程是否还活着、是否被检测退出
+adb logcat -d | grep -iE "frida|debug|root|protect|crash" | tail -n 50
+
+# 2. 看当前进程加载的 dex/so 与内存映射
+adb shell "cat /proc/$(pidof 包名)/maps | grep -E '\.dex|gum|frida'"
+
+# 3. 单独验证 dump 产物是否有效
+python -X utf8 -c "import zipfile;print(zipfile.ZipFile('app.apk').namelist()[:20])"
+jadx -d out dumped.dex</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
 <ul>
-<li>壳常见的反脱壳检测面有哪些？分别在哪一层？</li>
-<li>ptrace 保护与双进程守护如何工作？应对时要注意什么？</li>
-<li>为什么 inline Hook 容易触发代码段校验？</li>
-<li>如何减少 dump 时的可疑痕迹？</li>
-<li>脱壳后启动失败，如何系统排查触发点？</li>
+<li><strong>一启动就退</strong>：优先怀疑环境/调试/注入检测；</li>
+<li><strong>能启动但 dump 为空</strong>：采集时机不对或对象是诱饵；</li>
+<li><strong>dump 出来缺方法</strong>：可能是类抽取，需触发回填；</li>
+<li><strong>重打包后异常</strong>：签名校验/完整性校验未处理（学习时建议只在测试环境验证）。</li>
 </ul>
+
+<h2 id="sec-6">SH05.6 对抗原则与替代路线</h2>
+<p>学习反脱壳的最终目的，是理解保护机制、评估强度、写出更好的检测或兼容方案，而不是无差别攻破所有 App。优先选择：</p>
+<ul>
+<li><strong>静态路由</strong>：先判断保护类型，能静态看懂就不动态折腾；</li>
+<li><strong>最小观测</strong>：用最少 Hook/最小侵入工具拿到关键证据；</li>
+<li><strong>分阶段采集</strong>：在加载、回填、运行多个时点做快照对比；</li>
+<li><strong>黑盒验证</strong>：只关心行为时，记录输入输出与网络请求，不一定要还原全部代码。</li>
+</ul>
+
+<h2 id="sec-7">SH05.7 边界</h2>
+<p>所有操作限于自有或获授权样本与设备；不要攻击他人的线上服务，不要绕过真实支付/鉴权/风控，不要传播针对具体商业产品的破解工具。研究记录应包含样本版本、设备环境、工具版本、可复现步骤和失败现象，方便同行评审或后续复盘。如果遇到无法绕过的强保护，把检测面、现象和边界写清楚，本身就是有价值的分析结论。</p>
 <figure class="flow" data-key="sh05_anti">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -287,7 +316,16 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">恢复页权限并复测业务功能</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>反脱壳的本质是“检测异常环境与异常动作”。先定位它在哪一层检测、看什么信号，再选择更上游的采集点或最小化隐藏；不要为了脱壳把整个检测系统硬 patch 一遍。</div></aside>
+<h2 id="sec-8">SH05.8 本章自测</h2>
+<ul>
+<li>反脱壳常见检测面有哪些？分别影响哪些分析操作？</li>
+<li>ptrace 保护为什么会让调试器附加失败？</li>
+<li>什么是诱饵 dex？dump 后如何降低被误导的概率？</li>
+<li>为什么注入越频繁越容易触发检测？</li>
+<li>「一启动就退」和「dump 缺方法」分别应如何排查？</li>
+<li>低侵入采集有哪些替代路线？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>反脱壳检测围绕调试、注入、内存/代码保护、完整性与环境展开。理解检测面后，优先选择被动观测、分阶段采集和最小 Hook；失败时按现象定位，而不是堆砌反检测脚本。研究要在授权边界内进行。</div></aside>
 </article>
 <div class="pager"><a href="sh04-app-hijack.html"><span class="dir">上一讲</span>SH04 壳的 Application 替换与初始化还原</a><a href="sh06-auto.html" style="text-align:right"><span class="dir">下一讲</span>SH06 壳的自动化识别、批量处理与评估</a></div>
 </main>
