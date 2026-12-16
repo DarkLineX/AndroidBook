@@ -1,23 +1,76 @@
 
-// 目录高亮
-document.querySelectorAll('.toc a.item').forEach(a=>{
-  if(a.getAttribute('href') && location.pathname.endsWith(a.getAttribute('href').split('/').pop())){
-    a.classList.add('active');
-  }
-});
-// 目录搜索
-const q=document.getElementById('q');
-if(q){
-  q.addEventListener('input',()=>{
-    const v=q.value.trim().toLowerCase();
-    document.querySelectorAll('.toc a.item').forEach(a=>{
-      a.style.display = !v || a.textContent.toLowerCase().includes(v) ? '' : 'none';
-    });
-    document.querySelectorAll('.toc .part').forEach(p=>{
-      p.style.display = !v || p.textContent.toLowerCase().includes(v) ? '' : 'none';
+// 侧边栏手风琴：默认折叠，点击部标题展开 / 收起
+(function(){
+  const toc = document.querySelector('.toc');
+  if(!toc) return;
+  const partLinks = [...toc.querySelectorAll('a.part')];
+  const groups = partLinks.map(part => ({part, items: [], open: false}));
+  const map = new Map(groups.map(g => [g.part, g]));
+  let cur = null;
+  [...toc.children].forEach(el => {
+    if(el.matches && el.matches('a.part')) cur = map.get(el);
+    else if(cur && el.matches && el.matches('a.item')) cur.items.push(el);
+  });
+  // 当前章节高亮（默认仍折叠，只在部标题上标记）
+  const path = location.pathname.split('/').pop() || 'index.html';
+  groups.forEach(g => {
+    g.items.forEach(it => {
+      const href = it.getAttribute('href') || '';
+      if(href.split('/').pop() === path){
+        it.classList.add('active');
+        g.part.classList.add('has-active');
+      }
     });
   });
-}
+  const KEY = 'androidbook_open_parts';
+  let saved = [];
+  try{ saved = JSON.parse(localStorage.getItem(KEY) || '[]') || []; }catch(e){ saved = []; }
+  groups.forEach(g => {
+    g.open = saved.includes(g.part.getAttribute('href') || '');
+    g.part.title = '点击展开 / 折叠章节（Ctrl/⌘+点击打开部页）';
+    g.part.setAttribute('aria-expanded', 'false');
+  });
+  function save(){
+    try{
+      localStorage.setItem(KEY, JSON.stringify(groups.filter(g => g.open)
+        .map(g => g.part.getAttribute('href') || '')));
+    }catch(e){}
+  }
+  function render(queryText){
+    const query = (queryText || '').trim().toLowerCase();
+    toc.classList.toggle('searching', !!query);
+    groups.forEach(g => {
+      const partMatch = !!query && g.part.textContent.toLowerCase().includes(query);
+      let any = false;
+      g.items.forEach(it => {
+        const match = !query || partMatch || it.textContent.toLowerCase().includes(query);
+        it.classList.toggle('open', query ? match : g.open);
+        it.style.display = query ? (match ? '' : 'none') : '';
+        if(query && match) any = true;
+      });
+      const showPart = !query || partMatch || any;
+      g.part.style.display = showPart ? '' : 'none';
+      const open = query ? showPart : g.open;
+      g.part.classList.toggle('open', open);
+      g.part.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+  }
+  partLinks.forEach(part => {
+    const g = map.get(part);
+    part.addEventListener('click', e => {
+      if(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // 允许新标签打开部页
+      e.preventDefault();
+      g.open = !g.open;
+      save();
+      render(q ? q.value : '');
+    });
+  });
+  const q = document.getElementById('q');
+  if(q){
+    q.addEventListener('input', () => render(q.value));
+  }
+  render('');
+})();
 // 复制按钮
 document.querySelectorAll('.code').forEach(box=>{
   const btn=box.querySelector('.copy'); if(!btn) return;

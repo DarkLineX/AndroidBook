@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>第二部 · ARM64、ELF 与 Native 逆向</title>
-<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../style.css?v=20261216">
 
 </head>
 <body class="">
@@ -222,6 +222,6 @@
 <article><div class="ch-head"><span class="ch-no">ARM64</span><h1>第二部 · ARM64、ELF 与 Native 逆向</h1><p class="ch-en">共 16 讲</p></div><p class="lead">先掌握 ARM64 指令与汇编阅读，再把 ELF 结构、动态链接、ARM32/Thumb 与 IDA/Ghidra 工具链接上——分析任意 so 的基础。</p><div class="cards"><a class="card" href="../ch/ar01-regs.html"><span class="k" style="background:#0ea5e9">AR01</span><h3>ARM64 指令集与寄存器全景</h3><p>先认人再读台词：31 个通用寄存器与调用约定</p></a><a class="card" href="../ch/ar02-loadstore.html"><span class="k" style="background:#0ea5e9">AR02</span><h3>加载、存储与寻址模式</h3><p>ARM64 是 Load/Store 架构：内存只能这样读写</p></a><a class="card" href="../ch/ar03-alu.html"><span class="k" style="background:#0ea5e9">AR03</span><h3>运算、位操作与条件码</h3><p>加减乘除、移位、位域与 NZCV 标志位</p></a><a class="card" href="../ch/ar04-branch.html"><span class="k" style="background:#0ea5e9">AR04</span><h3>分支、调用与栈帧</h3><p>b / bl / blr / ret，以及 x29 链怎么回溯</p></a><a class="card" href="../ch/ar05-syscall.html"><span class="k" style="background:#0ea5e9">AR05</span><h3>系统调用与异常进入</h3><p>svc #0、X8 调用号，以及 EL0 到 EL1 的那一步</p></a><a class="card" href="../ch/ar06-neon.html"><span class="k" style="background:#0ea5e9">AR06</span><h3>浮点、NEON 与算法识别</h3><p>V0–V31、向量指令，以及怎么认出加密/哈希/校验</p></a><a class="card" href="../ch/ar07-read.html"><span class="k" style="background:#0ea5e9">AR07</span><h3>读汇编实战：从函数到逻辑</h3><p>函数签名、结构体、循环、switch 的识别套路</p></a><a class="card" href="../ch/ar08-tools.html"><span class="k" style="background:#0ea5e9">AR08</span><h3>反汇编与动态验证</h3><p>objdump / llvm-objdump / IDA / Frida，把静态结论跑一遍</p></a><a class="card" href="../ch/ne01-elf.html"><span class="k" style="background:#0ea5e9">NE01</span><h3>ELF 文件结构：段、节、符号与重定位</h3><p>从文件头到重定位表，建立 so 的静态结构模型</p></a><a class="card" href="../ch/ne02-linker.html"><span class="k" style="background:#0ea5e9">NE02</span><h3>动态链接：linker、PLT/GOT 与 init_array</h3><p>从 exec 到 JNI_OnLoad，看清 so 是怎么被装起来的</p></a><a class="card" href="../ch/ne03-arm32.html"><span class="k" style="background:#0ea5e9">NE03</span><h3>ARM32 / Thumb 汇编快速对照</h3><p>遇到 32 位 so 不再发怵，能和 ARM64 对上号</p></a><a class="card" href="../ch/ne04-ida-ghidra.html"><span class="k" style="background:#0ea5e9">NE04</span><h3>IDA / Ghidra：so 静态分析工作流</h3><p>从加载选项到结构体恢复，把工用成体系</p></a><a class="card" href="../ch/ne05-cpp.html"><span class="k" style="background:#0ea5e9">NE05</span><h3>C++ 逆向：RTTI、虚表与结构体恢复</h3><p>看懂 this、vptr、name mangling 和 STL 的常见长相</p></a><a class="card" href="../ch/ne06-native-hook.html"><span class="k" style="background:#0ea5e9">NE06</span><h3>Native Hook 进阶：inline、PLT/GOT 与 DBI</h3><p>从“能 Hook”到“稳定 Hook”，理解每种方案的边界</p></a><a class="card" href="../ch/ne07-so-pack.html"><span class="k" style="background:#0ea5e9">NE07</span><h3>so 加固、ELF 混淆与内存 dump 修复</h3><p>当静态文件不可信时，如何从内存还原可分析的 so</p></a><a class="card" href="../ch/ne08-native-debug.html"><span class="k" style="background:#0ea5e9">NE08</span><h3>Native 调试与反调试：gdb/lldb、断点与信号</h3><p>用调试器看清运行时状态，也看清别人怎么阻止你调试</p></a></div></article>
 
 </main>
-<script src="../app.js"></script>
+<script src="../app.js?v=20261216"></script>
 </body>
 </html>
