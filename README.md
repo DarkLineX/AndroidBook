@@ -1,13 +1,15 @@
 # AndroidBook
 
-安卓系统 逆向 · 内核 · 运行时 —— 从 boot.img patch 到 KPM 内核工程的一本条理化教程。
+安卓系统 逆向 · 内核 · 运行时 —— 从入门到实战，按学习顺序重排的 Android 逆向全书。
 
 **在线阅读：https://darklinex.github.io/AndroidBook/**
 
 ## 这一版有什么
 
-- **讲得更细**：每一讲都补了现场引子、逐拍拆解、可复现实验、对照表与反直觉要点，把"是什么"讲成"怎么一步步发生"。
-- **看得见的过程**：100 幅流程图，启动链、COW 缺页、Inline Hook、Stalker、Text Shadow、SELinux 判定、Binder、DEX 回填、VMP 解释循环，以及 PLT/GOT 懒绑定、ptrace 注入时序、Zygisk specialize 窗口、ArtMethod 入口、KASLR 重定位、BTF 类型信息、ARM64 异常向量表、KPM 生命周期、硬件断点 Hook、ClassLoader 加载、scrcpy 推流链路、TEE 证书链、VFS 路径查找、kprobe 探针、trampoline、单步追踪、Chrome 多开、GumJS 事件循环、deopt 去优化、root 检测线索、注入检测痕迹、Java.perform 等待时机、frida-server IPC 通道、SELinux avc denied 解读、Interceptor 改指令、fork 写时复制、Binder 一次拷贝、Promon 三层检测、线程名隐藏、linker 重定位、bionic 线程结构体、maps 隐藏、标识泛化、JVMTI 根因定位、侧信道差分、hook 脚本骨架、混淆与 IR 化简、内核 VMA 观察面、分层适配、验证矩阵、训练营流程、Unicorn 执行循环、unidbg 调用链路、补环境与排错，以及 ARM64 的函数调用、寄存器接力、svc 往返等过程都能顺着箭头一步步看清。
+- **循序渐进**：全书按“入门与系统基础 → ARM64 → APK 工程 → Root/TEE/Hook → Frida → LSPosed → 内核 → 内核工程 → ROM → 企业壳 → 混淆 VMP → 模拟执行 → 抓包协议 → 检测对抗 → 游戏跨平台 → AI → 安全评估 → 工具题库 → 实战训练营”重新编排。
+- **去掉重复**：合并/删除了 4 讲内容高度重复的章节，并把重复的保活内容收口到统一章节，避免同一主题反复讲。
+- **实战放尾部**：T01–T06 六组训练营统一放到第十九部，作为全书的综合实战。
+- **看得见的过程**：153 幅流程图与 132 组可播放动图，把启动链、Inline Hook、Stalker、Text Shadow、Binder、DEX 回填、VMP 解释循环、unidbg 补环境等过程一步步摆出来。
 
 全书围绕三条主线展开：**可信链**（怎么验证）、**运行链**（怎么执行）、**检测链**（怎么发现）。所有技术，都是在这三条线上的某个点做文章。
 
@@ -15,18 +17,25 @@
 
 | 部分 | 内容 | 讲数 |
 | --- | --- | --- |
-| 第一部 · 系统与检测基础 | boot.img / 启动链 / TEE 与三绿 / zygote / linker / ptrace / hook / dex | 16 |
-| 第二部 · 内核基础 | 进程调度 / 内存 / 异常 / VFS / 追踪 / BTF / KASLR / SELinux | 8 |
-| 第三部 · Frida 详解 | 启动注入 / 脚本时机 / IPC / SELinux / Stalker / 自定义 linker | 11 |
-| 第四部 · KPM 内核工程 | 模块生命周期 / 观测面 / Text Shadow / 单步 / 硬件断点 | 7 |
-| 第五部 · LSPosed | LSPlant / 回调链 / DEX 生命周期 / 版本适配 / 侧信道 | 10 |
-| 企业壳实战 | DexProtect / Promon 导览 | 3 |
-| 二期 · 混淆与 VMP | 编译原理 → VMP 分析 | 2 |
-| 实战训练营 | 造检测 → 破 → 加固 → 再破 | 3 |
-| 第九部 · 模拟执行 | Unicorn / unidbg / 补环境 / 排错 | 1 |
-| 第十部 · 内核逆向与漏洞利用 | 内核镜像 / 符号与 KASLR / 内核堆 / 漏洞类型 / msg_msg 与 pipe_buffer / 提权 / 加固 / 调试 / 模块 | 10 |
-| 第十一部 · ROM 编译与定制 | AOSP 构建 / 设备树 / Soong / 内核与 GKI / AVB / 分区 / 镜像定制 / SELinux / OTA / 移植 | 10 |
-| 第十二部 · ARM64 汇编 | 寄存器 / 寻址 / 运算与条件码 / 分支栈帧 / svc / NEON / 读汇编 / 动态验证 | 8 |
+| 第一部 · 入门与 Android 系统基础 | 工具链 / 发展史 / 自动化 / 启动链 / linker / dex / Binder / ptrace / zygisk | 10 |
+| 第二部 · ARM64 汇编基础 | 寄存器 / 寻址 / 运算与条件码 / 分支栈帧 / svc / NEON / 读汇编 / 动态验证 | 8 |
+| 第三部 · APK 工程与 Java 层 | 解包 / Manifest 与资源表 / smali / 签名 / 完整性校验 / 重打包 / Java Hook | 7 |
+| 第四部 · Root、TEE 与 Hook 基础 | APatch / TEE / Keybox / Hook 原理 / 注入检测 / root 检测 | 6 |
+| 第五部 · Frida 与动态调试 | 源码启动 / 注入 / IPC / SELinux / Stalker / 自定义 linker / hook 脚本 | 13 |
+| 第六部 · LSPosed 运行时工程 | LSPlant / 回调链 / DEX 生命周期 / 版本适配 / 侧信道 | 10 |
+| 第七部 · 内核基础 | 进程调度 / 内存 / 异常 / VFS / 追踪 / BTF / KASLR / SELinux | 8 |
+| 第八部 · 内核工程与漏洞利用 | KPM / Text Shadow / 单步 / 硬件断点 / SLUB / UAF / 提权 / 加固 | 17 |
+| 第九部 · ROM 编译与定制 | AOSP 构建 / 设备树 / Soong / GKI / AVB / 分区 / SELinux / OTA / 移植 | 10 |
+| 第十部 · 企业壳与脱壳 | DexProtect / Promon / 壳图鉴 / 主动调用脱壳 / 自定义 linker / eBPF 观测 | 7 |
+| 第十一部 · 混淆与 VMP | 编译原理 / OLLVM / 去平坦化 / 间接跳转 / 字符串混淆 / VMP handler 还原 | 7 |
+| 第十二部 · 模拟执行：Unicorn 与 unidbg | Unicorn / unidbg / 补环境 / 加载调用 / 算法还原 / 真机互验 | 6 |
+| 第十三部 · 抓包、协议与风控对抗 | 证书与代理 / pinning / 网卡抓包 / HTTP/2 与 protobuf / 请求重放 | 5 |
+| 第十四部 · 检测对抗与隐藏工程 | 检测面 / 模拟器多开 / Frida 魔改 / ART 特征 / 内核侧信道 | 5 |
+| 第十五部 · 游戏与跨平台逆向 | IL2CPP / Lua / 热更保护 / Flutter / React Native / WebView | 5 |
+| 第十六部 · AI 辅助逆向 | MCP / LLM 静态分析 / AI 还原 VMP 与签名 / 验证流水线 | 4 |
+| 第十七部 · 安全评估、恶意样本与合规 | 样本分析 / 隐私合规 / 取证 / MASTG / 应用漏洞测试 | 5 |
+| 第十八部 · 系统机制与题库 | 保活与墓碑 / 多开与虚拟化 / CTF 题库 | 3 |
+| 第十九部 · 实战训练营 | 检测绕过 / 算法提取 / 隐藏循环 / 抓包签名 / Unity / Flutter | 6 |
 | 附录 | 速查表 / 术语 / 学习路线 / 自测答案 / 排错 | 5 |
 
 ## 怎么读
@@ -38,7 +47,7 @@
 ## 技术说明
 
 - 纯静态站点，无构建依赖，无 JavaScript 框架
-- 104 幅原理图（1080px 宽，扁平风格）+ 100 幅流程图 + 123 组可播放动图演示
+- 113 幅原理图（1080px 宽，扁平风格）+ 153 幅流程图 + 132 组可播放动图演示
 - 流程图以步骤卡片 + 箭头呈现，每张流程图后面都跟着一组可播放动图：支持播放/暂停、上一帧/下一帧、点击步骤跳转
 - 支持移动端、代码一键复制、目录搜索
 - `.nojekyll` 已启用，绕过 Jekyll 处理（文件名含下划线/特殊字符也能正常访问）
