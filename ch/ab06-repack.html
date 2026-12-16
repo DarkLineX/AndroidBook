@@ -221,11 +221,152 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">AB06</span><h1>重打包、插桩与二次开发</h1><p class="ch-en">apktool 回编只是起点：插桩、修错、对齐、签名一条龙</p></div>
-<p class="lead">重打包是 Android 逆向最常见的工程动作：改 Manifest、改 smali、插日志、替换资源，然后重新编译、对齐、签名、安装。这一章把完整流程和常见翻车点梳理成可执行的清单。</p>
+<p class="lead">重打包是 Android 逆向最常见的工程动作：改 Manifest、改 smali、插日志、替换资源，然后重新编译、对齐、签名、安装。这一章把完整流程和常见翻车点梳理成可执行的清单，帮助新手把第一次重打包一次跑通。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>回编译报错是新手最常遇到的坎。大部分错误并不是你的逻辑写错了，而是 apktool 版本、资源引用、签名与对齐中的某一步没做对。把流程拆成固定的几步，每次都按清单走，反而最快。</p>
+<p>重打包就像「把一辆车的零件拆下来，改几个零件，再装回去，最后重新贴封条并上路测试」。拆车用 apktool，改零件在 smali/XML 里改，装回去也用 apktool，贴封条是 zipalign + apksigner，上路测试就是安装运行。</p>
+<p>新手最容易卡在三个地方：拆出来能改但装不回去（回编报错）、装得上去但一开就闪退（资源/签名/校验问题）、跑起来功能错乱（寄存器或插桩破坏了原逻辑）。下面按顺序把每一步做对，问题就会少很多。</p>
 </div></aside>
-<h2 id="sec-1">AB06.1 完整重打包流水线</h2>
+
+<h2 id="sec-1">AB06.1 重打包到底在做什么：一条完整流水线</h2>
+<div class="tbl"><table>
+<thead><tr><th>步骤</th><th>操作</th><th>产出</th><th>常见失败点</th></tr></thead><tbody>
+<tr><td>1. 备份与建档</td><td>保存原始 APK、记录版本/包名/架构</td><td>原始副本</td><td>改坏后无法对比/恢复</td></tr>
+<tr><td>2. 解包</td><td><code>apktool d app.apk -o app_dec</code></td><td>可编辑目录</td><td>apktool 版本旧、资源解码失败</td></tr>
+<tr><td>3. 修改</td><td>改 Manifest、smali、资源、assets</td><td>修改后的目录</td><td>smali 语法/寄存器错、资源引用错</td></tr>
+<tr><td>4. 回编</td><td><code>apktool b app_dec -o app_unsigned.apk</code></td><td>未签名 APK</td><td>资源报错、9-patch 错误、dex 超限</td></tr>
+<tr><td>5. 对齐</td><td><code>zipalign -f -p 4 app_unsigned.apk app_aligned.apk</code></td><td>对齐后的 APK</td><td>顺序错，签名后被破坏</td></tr>
+<tr><td>6. 签名</td><td><code>apksigner sign ...</code></td><td>可安装 APK</td><td>keystore/别名/密码错</td></tr>
+<tr><td>7. 验证与安装</td><td><code>apksigner verify</code> + <code>adb install</code></td><td>安装成功、验证通过</td><td>旧包证书冲突、App 自校验触发</td></tr>
+<tr><td>8. 回归测试</td><td>走核心流程、看 logcat</td><td>问题清单</td><td>只测启动不测业务，漏掉崩溃</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-2">AB06.2 用 apktool 解包与回编</h2>
+<p>apktool 的读法（decode）和写法（build）是重打包的基本工具：</p>
+<div class="code">
+<div class="code-title">apktool 基本命令</div>
+<pre><code># 解包（覆盖旧目录时加 -f）
+apktool d demo.apk -o demo_dec
+
+# 查看解码结果
+ls demo_dec
+# AndroidManifest.xml  res/  smali/  smali_classes2/  lib/  assets/  original/
+
+# 修改完成后回编
+apktool b demo_dec -o demo_unsigned.apk
+
+# 有些新资源需要指定 aapt2（取决于 apktool 版本）
+apktool b demo_dec --use-aapt2 -o demo_unsigned.apk</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>回编报错时，先把错误信息从第一行读起，不要只看最后一句：</p>
+<ul>
+<li><strong>资源找不到 / 资源引用错误</strong>：通常是改了 <code>res/values</code> 的引用名、删了资源但 XML 还在用，或者 apktool 版本和 APK 的 aapt2 版本不匹配；先试升级 apktool，或加 <code>--use-aapt2</code>。</li>
+<li><strong>9-patch 图片错误</strong>：<code>.9.png</code> 文件边框被改坏，或把普通 png 当 9-patch 处理；恢复原始文件或按 9-patch 规范修补。</li>
+<li><strong>Manifest 解析错误</strong>：XML 拼写、命名空间、属性格式有问题；对照 <code>aapt2 dump xmltree</code> 检查。</li>
+<li><strong>smali 汇编错误</strong>：寄存器、标签、指令语法写错，错误信息通常会指出文件和行号，直接按位置修。</li>
+</ul>
+<p>如果只是看代码，通常不需要 apktool；用 jadx 或 <code>apktool d --no-src</code> 只看资源会更省时间。要改 smali 或 Manifest 时才完整解包。</p>
+
+<h2 id="sec-3">AB06.3 手动插桩：改 smali、Manifest 和资源</h2>
+<p><strong>插日志</strong>是最常见的入门练习。假设要在 <code>Calc.add</code> 开头打印参数，先找到 <code>smali/.../Calc.smali</code>，看清当前 <code>.locals</code> 和寄存器占用，再增加本地寄存器并插入调用：</p>
+<div class="code">
+<div class="code-title">在 smali 方法中插入日志（注意 locals）</div>
+<pre><code>.method public add(II)I
+    .locals 3                  # 原来可能是 1，这里增加 2 个给日志用
+
+    const-string v0, "DEMO"
+    const-string v1, "add called"
+    invoke-static {v0, v1}, Landroid/util/Log;-&gt;d(Ljava/lang/String;Ljava/lang/String;)I
+
+    add-int v2, p1, p2         # 用新的本地寄存器，避免覆盖日志参数
+    return v2
+.end method</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>如果原方法里已经用了 <code>v0</code>、<code>v1</code>，要么选更高编号的寄存器（并同步增加 <code>.locals</code>），要么把原逻辑挪到别的寄存器；千万不要直接覆盖还在后面使用的值。</p>
+<p><strong>改 Manifest</strong> 用于打开调试或修改组件行为：在 apktool 解码后的 <code>AndroidManifest.xml</code> 里直接改文本，回编后会重新编码成二进制。改完用 <code>aapt2 dump xmltree demo_unsigned.apk --file AndroidManifest.xml</code> 确认修改生效。常见改动包括 <code>android:debuggable="true"</code>、<code>android:usesCleartextTraffic="true"</code>、给 Activity 加 <code>exported</code>、调整权限等。</p>
+<p><strong>改资源</strong>：修改 <code>res/values/strings.xml</code>、图片或布局后回编即可。注意有些资源名被混淆，修改前先用 <code>aapt2 dump resources</code> 或搜索 smali 里的引用确认自己改的是实际使用的那一份。</p>
+
+<h2 id="sec-4">AB06.4 对齐、签名与安装：最后也是最容易翻车的一步</h2>
+<p>回编完的 APK 不能直接安装，需要按顺序对齐和签名：</p>
+<div class="code">
+<div class="code-title">从回编产物到可安装 APK</div>
+<pre><code># 1. 对齐（在签名前）
+zipalign -f -p 4 demo_unsigned.apk demo_aligned.apk
+
+# 2. 签名（keystore 示例，实际路径和密码换成你的）
+apksigner sign --ks demo.keystore --ks-key-alias demo \
+  --out demo_signed.apk demo_aligned.apk
+
+# 3. 验证签名和 v1/v2/v3 方案
+apksigner verify --verbose --print-certs demo_signed.apk
+
+# 4. 证书不同需先卸载旧包（会清空应用数据）
+adb uninstall com.demo.app
+adb install demo_signed.apk
+
+# 5. 观察启动崩溃
+adb logcat -c; adb logcat | grep -E "AndroidRuntime|VerifyError|Resources"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>安装时几个典型错误：</p>
+<div class="tbl"><table>
+<thead><tr><th>报错</th><th>原因</th><th>处理</th></tr></thead><tbody>
+<tr><td><code>INSTALL_PARSE_FAILED_NO_CERTIFICATES</code></td><td>没签名或签名损坏</td><td>重新用 apksigner 签名并 verify</td></tr>
+<tr><td><code>INSTALL_FAILED_UPDATE_INCOMPATIBLE</code></td><td>和手机上已有包证书不同</td><td>先卸载旧包再装；注意会丢测试数据</td></tr>
+<tr><td><code>INSTALL_FAILED_INVALID_APK</code></td><td>回编产物损坏、zip 结构异常</td><td>检查 apktool 完整错误；重新解包->回编，不要手工二次压缩</td></tr>
+<tr><td><code>App not installed</code></td><td>常见于签名/包名/系统限制</td><td>看 <code>adb install</code> 的完整 stderr；换 <code>adb install-multiple</code> 处理 split</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-5">AB06.5 APK 转 Android Studio 项目和从零构建</h2>
+<p>当修改逻辑很复杂时，有人会想把 APK「转成 Android Studio 工程」再改源码。要清醒认识：<strong>反编译工具导出的 Gradle 工程通常不能直接编译运行</strong>，因为资源、代码、依赖和混淆信息都不完整，只是方便阅读/搜索的近似工程。</p>
+<p>比较现实的路线是：</p>
+<ol>
+<li>用 jadx 导出 Java 视图或 Gradle 工程，只用于搜索和理解逻辑；</li>
+<li>需要改的少量逻辑，在原始 smali 上做最小补丁；</li>
+<li>如果要重写一个功能，最好自己写一个小型测试 App 或模块，而不是试图还原整个原工程；</li>
+<li>把分析出的接口、算法在独立工程里复现，便于测试和维护。</li>
+</ol>
+<p>如果是自己的 App 源码，那就直接改源码重新构建，不要绕道重打包。重打包主要用于分析他人的 APK 或在没有源码的情况下做小改动。</p>
+
+<h2 id="sec-6">AB06.6 多 dex、split 与分包处理</h2>
+<p>大 App 往往有多个 dex 和多个 split APK，重打包时要额外注意：</p>
+<ul>
+<li><strong>多 dex 对应 smali 目录</strong>：<code>smali/</code> 对应 <code>classes.dex</code>，<code>smali_classes2/</code> 对应 <code>classes2.dex</code>；改哪个类就去对应目录找，不要新建一个重复类。apktool 回编时会按目录重新生成 dex。</li>
+<li><strong>split APK</strong>：<code>base.apk</code> 通常包含主要 dex，但 native 库和语言资源可能在 <code>split_config.*.apk</code> 里。修改 base 后需要把它和其余 split 一起签名并安装：</li>
+</ul>
+<div class="code">
+<div class="code-title">拆分 APK 的安装和签名</div>
+<pre><code># 拉取所有 split
+adb shell pm path com.demo.app
+# 逐个 adb pull 下来
+
+# 安装多个 APK
+adb install-multiple base_signed.apk split_config.arm64_v8a_signed.apk split_config.zh_signed.apk
+
+# 所有分片需要用同一张证书签名；apksigner 可分别签，再一起 verify
+apksigner sign --ks demo.keystore --ks-key-alias demo --out base_signed.apk base_aligned.apk
+apksigner sign --ks demo.keystore --ks-key-alias demo --out split_config.arm64_v8a_signed.apk split_config.arm64_v8a_aligned.apk</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>如果拿到的是 AAB，不要解压后直接安装；先用 <code>bundletool build-apks</code> 生成 APKS，再提取/安装对应分片，或直接用 <code>bundletool install-apks</code>。</p>
+
+<h2 id="sec-7">AB06.7 稳定性与兼容性：怎么验证补丁没搞坏</h2>
+<p>「能启动」不等于「改对了」。建议至少过一遍下面的检查：</p>
+<div class="tbl"><table>
+<thead><tr><th>检查项</th><th>怎么测</th><th>重点观察</th></tr></thead><tbody>
+<tr><td>冷启动 / 热重启</td><td>force-stop 后重新打开，杀进程再进</td><td>是否崩溃、白屏、卡启动页</td></tr>
+<tr><td>核心业务流程</td><td>登录、目标功能、返回、切后台</td><td>补丁是否真的生效且没有副作用</td></tr>
+<tr><td>崩溃日志</td><td><code>adb logcat -b crash</code> / 过滤 <code>AndroidRuntime</code></td><td><code>VerifyError</code>、空指针、资源异常</td></tr>
+<tr><td>多版本系统</td><td>至少一个真机/模拟器版本</td><td>API 差异、ART 行为、权限弹窗</td></tr>
+<tr><td>架构与 split</td><td>32/64 位设备、不同语言/分辨率</td><td>so 是否加载、资源是否缺失</td></tr>
+<tr><td>检测触发</td><td>观察退出/功能降级/弹窗</td><td>签名校验、完整性校验、环境检测</td></tr>
+</tbody></table></div>
+<p>发现「重打包后一打开就退」但 logcat 没有明显异常，优先怀疑应用层签名/完整性校验（见 AB05），用 Frida 或静态搜索确认；不要反复重签浪费时间。</p>
+
+<h2 id="sec-8">AB06.8 研究用途与合规</h2>
+<p>重打包技术应当用于：自己拥有或被明确授权的应用、CTF 靶场、安全课程练习、兼容性研究。不要分发或出售修改后的第三方 APK，不要用它绕过付费、破解账号或窃取数据。测试时建议用独立测试账号和模拟器/备用设备，保留原始安装包，记录每一步改动，既能复现问题，也方便回滚。</p>
+
 <figure class="flow" data-key="ab06_pipeline">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -246,82 +387,17 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">adb 安装到测试机做功能与回归验证</span></div>
   </div>
 </figure>
-<p>任何一步跳序都会出问题：先签名后对齐会破坏 v2；回编后直接安装会提示无签名；只用 v1 签名会在新系统上被判定为不安全。</p>
-<h2 id="sec-2">AB06.2 apktool 解包与回编</h2>
-<div class="code">
-<div class="code-title">标准解包与回编命令</div>
-<pre><code>apktool d -f app.apk -o app_src
-# 修改 app_src 里的 smali / res / AndroidManifest.xml
-apktool b app_src -o app_unsigned.apk
-# 新版 apktool 支持指定 framework
-apktool if framework-res.apk</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<p>常见问题：</p>
-<div class="tbl"><table>
-<thead><tr><th>报错</th><th>原因</th><th>处理</th></tr></thead><tbody>
-<tr><td>资源未找到 / 无法解码</td><td>apktool 版本与目标资源格式不匹配</td><td>升级 apktool 或使用 aapt2 模式</td></tr>
-<tr><td>回编后资源 ID 变化</td><td>资源表被重写</td><td>保留原始 resources.arsc 或减少资源改动</td></tr>
-<tr><td>smali 语法错误</td><td>寄存器/类型/label 写错</td><td>用 smali 工具单独组装验证</td></tr>
-<tr><td>Manifest 属性错误</td><td>命名空间或属性值非法</td><td>aapt2 dump xmltree 核对</td></tr>
-</tbody></table></div>
-<h2 id="sec-3">AB06.3 手动插桩：把日志或逻辑塞进去</h2>
-<p>插桩有两种方式：</p>
-<ol>
-<li>**smali 插桩**：在目标方法入口或出口插入 <code>Log.d</code> 一类调用，观察参数与返回值；或用静态变量记录调用次数。</li>
-<li>**DEX 插桩**：用 baksmali/smali 或 dexlib2 写工具批量给类加日志、加探针，适合大规模分析。</li>
-</ol>
-<div class="code">
-<div class="code-title">在 smali 方法入口插入一条日志（示意）</div>
-<pre><code>.method public foo(I)V
-    .locals 2
-    const-string v0, &quot;DemoTag&quot;
-    const-string v1, &quot;foo called&quot;
-    invoke-static {v0, v1}, Landroid/util/Log;-&gt;d(Ljava/lang/String;Ljava/lang/String;)I
-    # ... 原有逻辑</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<p>插桩要注意寄存器：额外使用的 <code>v0/v1</code> 必须在 <code>.locals</code> 范围内，不能覆盖原有参数寄存器；插在 try/catch 里时要避开 <code>move-exception</code> 的紧邻位置。</p>
-<h2 id="sec-4">AB06.4 APK 转 Android Studio 项目与从 0 构建 APK</h2>
-<p>有时把 APK 还原成可编译工程比反复改 smali 更高效。常见路线有两种：</p>
+<h2 id="sec-9">AB06.9 本章自测</h2>
 <ul>
-<li><strong>反编译导入</strong>：用 jadx 导出 Gradle 工程，再手工修复资源、so、AndroidManifest 与依赖；适合小型 App 或调试模块。</li>
-<li><strong>从 0 构建最小 APK</strong>：不使用 Gradle/Android Studio，用 aapt2、d8、apksigner 命令行构建一个只包含壳 Activity 与测试 so 的 APK，适合写靶场与验证实验。</li>
+<li>重打包的完整步骤顺序是什么？为什么签名必须放在最后？</li>
+<li>apktool 回编报资源错误时，你会优先检查哪几类原因？</li>
+<li>在 smali 里插入日志前，为什么必须先看 <code>.locals</code> 和寄存器占用？</li>
+<li>重打包后安装报 <code>INSTALL_FAILED_UPDATE_INCOMPATIBLE</code>，怎么解决？</li>
+<li>split APK 修改和安装与普通单 APK 有什么不同？</li>
+<li>为什么「jadx 导出 Gradle 工程」不能当成可靠的重建方案？</li>
+<li>重打包后能启动但目标功能没效果，你会从哪几个方向排查？</li>
 </ul>
-<div class="code">
-<div class="code-title">不依赖 Gradle 的最小构建命令（概念）</div>
-<pre><code>aapt2 compile --dir res -o compiled.zip
-aapt2 link -I android.jar --manifest AndroidManifest.xml -o base.apk compiled.zip
-javac -source 8 -target 8 -classpath android.jar src/*.java -d classes
-d8 classes/ --lib android.jar --output dex_out/
-# 将 classes.dex 打进 base.apk，再 zipalign + apksigner</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-5">AB06.5 多 dex、split 与分包</h2>
-<p>大包可能有多 dex 与 split APK。apktool 会把 smali 拆到 <code>smali/</code>、<code>smali_classes2/</code> 等目录，回编时按目录合并。split APK 则要分别处理 base 与配置包，重签时每个包都要签且证书一致。</p>
-<p>如果修改的类在分包里，确认安装时对应的 split 也被安装（<code>adb install-multiple</code>）。分析时最好从完整 APKS 或真机导出包开始，而不是单个 base。</p>
-<h2 id="sec-6">AB06.6 稳定性与兼容性</h2>
-<p>重打包后最常见的问题是“能装不能跑”。除了签名校验，还可能来自：</p>
-<div class="tbl"><table>
-<thead><tr><th>问题</th><th>表现</th><th>排查</th></tr></thead><tbody>
-<tr><td>资源 ID 漂移</td><td>Resources$NotFoundException</td><td>对比修改前后 aapt2 dump resources</td></tr>
-<tr><td>v2 签名被破坏</td><td>安装失败或启动即拒</td><td>重走 zipalign + apksigner</td></tr>
-<tr><td>16KB 页对齐</td><td>Android 15+ 原生库加载失败</td><td>zipalign -P 16 或确认 so 对齐</td></tr>
-<tr><td>文件权限/压缩方式</td><td>assets 读取失败</td><td>检查 zip 压缩与是否有压缩要求</td></tr>
-<tr><td>targetSdk 行为变化</td><td>权限弹窗/存储访问差异</td><td>在目标系统版本上测试</td></tr>
-</tbody></table></div>
-<h2 id="sec-7">AB06.7 研究用途与合规</h2>
-<p>重打包既用于兼容性修复、汉化、调试与安全研究，也可能被用于盗版或恶意修改。做技术积累时请使用自有应用、开源靶场或获得授权的样本，并在报告中注明修改目的与边界。</p>
-<p>建议把每次重打包的输入 APK 哈希、修改清单、签名指纹、测试结果都记录下来，形成可追溯的实验记录。</p>
-<h2 id="sec-8">AB06.8 本章自测</h2>
-<ul>
-<li>重打包流水线的六个步骤是什么？</li>
-<li>为什么必须先 zipalign 再签名？</li>
-<li>smali 插桩时寄存器要注意什么？</li>
-<li>不使用 Gradle 从 0 构建 APK 需要哪几个工具？</li>
-<li>重打包后“能装不能跑”的常见原因有哪些？</li>
-</ul>
-<aside class="note"><span class="note-tag">要点</span><div>重打包是可重复的工程流程，不是手工碰运气。按解包、最小修改、回编、对齐、签名、安装回归的固定步骤走，把每次改动记录清楚。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>重打包是一条固定流水线：备份 → apktool 解包 → 最小修改 → 回编 → zipalign → apksigner 签名 → verify → 安装 → 回归测试。大多数失败来自寄存器/资源改动错误、签名顺序不对、证书变化触发应用校验，或者只测了启动没测业务流程。按清单一步步来，比反复试错有效。</div></aside>
 </article>
 <div class="pager"><a href="ab05-integrity.html"><span class="dir">上一讲</span>AB05 签名校验与完整性校验</a><a href="12-java.html" style="text-align:right"><span class="dir">下一讲</span>12 Android Java Hook 原理</a></div>
 </main>

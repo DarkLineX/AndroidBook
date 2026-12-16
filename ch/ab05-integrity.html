@@ -221,55 +221,97 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">AB05</span><h1>签名校验与完整性校验</h1><p class="ch-en">它到底在查包名、证书、还是文件哈希</p></div>
-<p class="lead">签名校验和完整性校验是 App 自我保护最常见的两道门槛。有的在 Java 层调 PackageManager，有的在 native 层读 APK 路径自己算，自校验还可能覆盖 dex、so、assets。先定位它查什么，再决定怎么应对。</p>
+<p class="lead">签名校验和完整性校验是 App 自我保护最常见的两道门槛。有的在 Java 层调 PackageManager，有的在 native 层读 APK 路径自己算，自校验还可能覆盖 dex、so、assets。先定位它查什么，再决定怎么观察和应对。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>重打包后启动闪退或提示“签名异常”，通常不是壳的问题，而是 App 自己在查签名。你需要知道它查的是证书公钥、证书 hash、dex 的 CRC，还是整包的文件大小——不同的查法对应不同的应对方式。</p>
+<p>签名校验问的是：<strong>「这个包是不是用我认可的证书签的？」</strong> 它不管内容有没有被我改过，只看证书指纹对不对。所以你用自己证书重打包，签名校验立刻能发现。</p>
+<p>完整性校验问的是：<strong>「这个文件的内容有没有变过？」</strong> 它可能对 APK、dex、so 或 assets 算哈希，再和内置值比对。哪怕你用同一张证书重签，只要文件变了，哈希也会不同。</p>
+<p>还有一种校验是查「安装来源、包名、是否官方商店」。不同校验的应对方式不一样，第一步永远是分清楚它在查哪一类。</p>
 </div></aside>
+
 <h2 id="sec-1">AB05.1 校验点都有哪些</h2>
 <div class="tbl"><table>
-<thead><tr><th>类型</th><th>实现方式</th><th>观测特征</th></tr></thead><tbody>
-<tr><td>Java 包签名</td><td>PackageManager.getPackageInfo(pkg, GET_SIGNATURES)</td><td>Java 层 Strings 搜 signatures、GET_SIGNING_CERTIFICATES</td></tr>
-<tr><td>native 包签名</td><td>JNI 回调 Java 获取签名再传回 so</td><td>JNI 里出现 PackageManager 相关方法名</td></tr>
-<tr><td>DEX 自校验</td><td>读 APK 或自身 dex 算 CRC/SHA</td><td>java.util.zip.CRC32、MessageDigest</td></tr>
-<tr><td>SO 自校验</td><td>mmap 自身 so 读代码段算 hash</td><td>libc 的 open/read/mmap + 哈希循环</td></tr>
-<tr><td>整包校验</td><td>读 APK 全文件或签名块摘要</td><td>getPackageCodePath / sourceDir 路径读取</td></tr>
-<tr><td>环境/重打包检测</td><td>检查安装来源、调试标志、包名</td><td>Settings.Secure、BuildConfig</td></tr>
+<thead><tr><th>校验类型</th><th>常见检查内容</th><th>典型实现位置</th><th>重打包后会怎样</th></tr></thead><tbody>
+<tr><td>签名证书校验</td><td>签名证书 SHA-256 / 公钥指纹是否等于内置值</td><td>Java（PackageManager）、native（读 APK 签名块）</td><td>证书变了，校验失败</td></tr>
+<tr><td>包名 / 安装来源校验</td><td>packageName、installer package、签名归属</td><td>Java（Context/PackageManager）</td><td>改包名或侧载安装时可能失败</td></tr>
+<tr><td>APK 文件完整性</td><td>整包 hash、zip 条目 hash、大小</td><td>Java/Native 读 APK 路径计算</td><td>内容变了，hash 不一致</td></tr>
+<tr><td>dex/so 自校验</td><td>classes.dex、libxxx.so 的 CRC/SHA，甚至内存段哈希</td><td>Java、native、init_array、后台线程</td><td>改代码或 Hook 后被发现</td></tr>
+<tr><td>环境与调试校验</td><td>Root、Frida、调试器、模拟器</td><td>Java/Native/内核</td><td>与重打包不一定相关，但常一起出现</td></tr>
 </tbody></table></div>
-<h2 id="sec-2">AB05.2 Java 层签名校验的写法</h2>
+<p>实际项目里往往多种校验叠加，而且可能由服务端二次判断。不要假设「过了一个检查就万事大吉」。</p>
+
+<h2 id="sec-2">AB05.2 Java 层签名校验的常见写法</h2>
+<p>在 Java 层，最典型的方式是通过 <code>PackageManager</code> 拿到当前包的签名数组，再做哈希比较。旧代码常见 <code>GET_SIGNATURES</code>，新代码会用 <code>GET_SIGNING_CERTIFICATES</code>（API 28+）。简化后的逻辑如下：</p>
 <div class="code">
-<div class="code-title">常见的签名哈希比较（反编译伪代码）</div>
-<pre><code>PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES);
-byte[] sign = info.signatures[0].toByteArray();
-MessageDigest md = MessageDigest.getInstance(&quot;MD5&quot;);
-byte[] digest = md.digest(sign);
-if (!Arrays.equals(digest, EXPECTED)) { finish(); }</code></pre>
+<div class="code-title">Java 签名指纹校验（示意）</div>
+<pre><code>PackageManager pm = context.getPackageManager();
+PackageInfo info = pm.getPackageInfo(
+    context.getPackageName(),
+    PackageManager.GET_SIGNING_CERTIFICATES);
+
+Signature[] sigs = info.signingInfo.getApkContentsSigners();
+MessageDigest md = MessageDigest.getInstance("SHA-256");
+String actual = toHex(md.digest(sigs[0].toByteArray()));
+
+if (!EXPECTED_SHA256.equalsIgnoreCase(actual)) {
+    // 认为不是官方包：退出/降级功能/打标记
+}</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<p>观测时先搜字符串：<code>signatures</code>、<code>GET_SIGNATURES</code>、<code>getPackageInfo</code>、<code>toByteArray</code>、<code>MessageDigest</code>，再顺调用栈看比较逻辑。重签名后 MD5 变了，如果不想改校验代码，就要让 <code>signatures</code> 返回原证书——这通常需要 hook 校验方法或改调用点。</p>
-<h2 id="sec-3">AB05.3 Native 层签名校验的写法</h2>
-<p>native 校验一般不在 so 里直接读 APK（路径与权限复杂），而是通过 JNI 回调 Java 的 <code>getPackageInfo</code>，把 signature 字节传给 so 再用 native 哈希对比。也有的从 <code>/proc/self/maps</code> 找到 APK 路径后用 <code>open</code> 读取 zip 或原始签名块。</p>
-<p>定位方法：在 <code>JNIEnv->CallObjectMethod</code> 一类调用处下断，或者 hook Java 的 <code>getPackageInfo</code> 打印调用栈，看是哪个 so 里的哪个偏移在调。找到校验函数后，观察它对结果的处理：是直接返回 bool，还是影响后续解密密钥。</p>
-<aside class="note"><span class="note-tag">要点</span><div>有些 App 把签名哈希当作解密密钥的一部分，改了签名不仅校验失败，连资源都解不开。这种情况下只改校验分支不够，得让签名返回原值或拿到原密钥。</div></aside>
-<h2 id="sec-4">AB05.4 DEX/SO 自校验</h2>
-<p>自校验影响重打包的典型现象：只改一个常量或字符串，启动就闪退。原因是 App 在启动时对 <code>classes.dex</code> 或自身 so 做了 CRC/SHA 校验，哈希列表存放在另一个文件或 so 里。</p>
+<p>分析时可以在 jadx 里搜这些线索：<code>GET_SIGNATURES</code>、<code>GET_SIGNING_CERTIFICATES</code>、<code>getPackageInfo</code>、<code>signingInfo</code>、<code>MessageDigest</code>、<code>getInstallerPackageName</code>，以及 64 位十六进制/SHA-256 字符串。很多 App 会把这些逻辑封装进若干层方法并混淆名字，但系统 API 调用和摘要算法名通常还在。</p>
+<p>动态验证时，可以先 hook 校验方法的返回值，观察是否还有后续分支；或者 hook <code>MessageDigest.digest</code> 打印输入输出，确认它是不是在算签名摘要。不要一上来就改 <code>getPackageInfo</code> 的全局返回，容易影响其他逻辑。</p>
+
+<h2 id="sec-3">AB05.3 Native 层签名校验的常见写法</h2>
+<p>native 层做签名校验通常比 Java 层麻烦：它需要自己找到 APK 文件、打开 zip、读取 <code>META-INF/*.RSA</code> 或 v2/v3 的 APK Signing Block，再解析证书或计算摘要。常见线索包括：</p>
 <ul>
-<li><strong>DEX 校验</strong>：常见做法是用 <code>ZipFile</code> 打开 APK，读取 <code>classes.dex</code> 条目计算 CRC32 或 SHA-1，与硬编码值对比。</li>
-<li><strong>SO 校验</strong>：so 在内存里按 <code>PT_LOAD</code> 段算哈希（注意重定位后的值会变，一般只算代码段或文件原始内容），与内置哈希对比。</li>
-<li><strong>资源/配置校验</strong>：对 assets 里的配置文件算哈希，防止改写配置。</li>
+<li>字符串里出现 <code>META-INF/</code>、<code>.RSA</code>、<code>AndroidManifest.xml</code>、包名、APK 路径；</li>
+<li>调用 <code>open/openat/fopen</code>、<code>mmap/read</code>、<code>ZipFile</code> 相关逻辑；</li>
+<li>JNI 从 Java 拿 <code>getPackageCodePath()</code> 或 <code>getApplicationContext()</code>；</li>
+<li>在 <code>JNI_OnLoad</code> 或 <code>.init_array</code> 中就开始执行，早于 Java 层 Hook。</li>
 </ul>
-<p>处理这类校验：一是定位哈希表并同步更新成你修改后的值；二是绕过校验函数让比较恒等；三是把校验函数 patch 成直接返回成功。哪种更稳，取决于校验是否影响其他逻辑。</p>
-<h2 id="sec-5">AB05.5 V2/V3 签名与重打包</h2>
-<p>Android 7.0 之后系统对 v2/v3 的校验在安装时做，运行时 API 返回的 <code>signatures</code> 也来自签名信息。重打包后如果保留原 <code>META-INF</code> 里的 v1 文件但重新签了 v2，返回的签名证书会是新的；反过来只改 v1 不改 v2 会安装失败。</p>
-<p>所以分析签名校验时先确认：App 校验的是<strong>证书内容</strong>（公钥、sha1、sha256）还是<strong>签名方案</strong>（是否 v2、是否 debug 签）。不同的比较目标会带来不同的绕过点。</p>
-<h2 id="sec-6">AB05.6 绕过思路与边界</h2>
-<p>面对签名校验，优先选择侵入性最小的方法：</p>
+<p>排查时可以先在 Frida 里 hook <code>open</code>/<code>openat</code>/<code>fopen</code>，看进程有没有在启动阶段打开自己的 APK；再回调栈确认是哪个 so 的哪个函数。也可以直接在 IDA/Ghidra 里搜这些字符串的交叉引用，结合 <code>readelf -d</code> 看它有没有导入压缩库（如 <code>libz</code>）或 JNI 函数。</p>
+
+<h2 id="sec-4">AB05.4 DEX / SO 自校验</h2>
+<p>自校验指的是 App 对自己包里的文件算哈希/CRC，再和某个内置值比较。常见对象：</p>
+<ul>
+<li><code>classes.dex</code> 以及各 <code>classesN.dex</code>；</li>
+<li><code>lib/&lt;abi&gt;/libxxx.so</code> 或 <code>assets/</code> 里的关键文件；</li>
+<li>运行时从 <code>/proc/self/maps</code> 找到的代码段，直接对内存页算哈希，用来发现 inline Hook；</li>
+<li>后台线程/定时任务里反复校验，而不是只在启动时查一次。</li>
+</ul>
+<p>这类校验对重打包很敏感：你改了 smali 或 so，文件内容变了，hash 就对不上。定位方法：搜 <code>MessageDigest</code>、<code>CRC32</code>、<code>Adler32</code>、<code>digest</code>、<code>SHA-256</code>、<code>classes.dex</code>，以及 Java 层的 <code>getPackageCodePath</code>/<code>open</code>；native 层则看 <code>open/read/mmap</code> 和哈希循环。动态上可以 hook <code>MessageDigest.digest</code> 和 <code>update</code>，打印它处理的数据是不是 APK 或 dex 内容。</p>
+<p>注意：如果校验发生在 native 的 <code>.init_array</code> 或后台线程，Java 层 Hook 可能来不及挂上；这时需要更早介入（例如在 zygote/SO 加载阶段）或在内核/调试层观察。对初学者来说，先确认校验是不是一次性启动校验，再决定投入多少精力。</p>
+
+<h2 id="sec-5">AB05.5 V2/V3 签名与重打包的关系</h2>
+<p>重打包之后我们通常用 <code>apksigner</code> 给自己的包签名，这会生成新的 v1/v2/v3 签名块。对于 Android 系统来说，新签名是「合法」的，所以能安装；对 App 自己来说，如果它内置了官方证书指纹，我们的新证书就对不上。</p>
+<p>有两种常见误解需要澄清：</p>
 <ol>
-<li>**定位校验点**：Java 层搜字符串与 API；native 层 hook JNI 回调看调用栈。</li>
-<li>**返回原值**：如果只是比较，hook <code>getPackageInfo</code> 或 <code>Signature.toByteArray</code> 返回原证书；或 hook 比较函数返回 true。</li>
-<li>**改校验分支**：patch 掉 <code>if-eq</code> 或把校验函数改成 return true；注意别破坏后续用签名做密钥的逻辑。</li>
-<li>**更新哈希表**：如果是自校验且逻辑简单，把哈希表改成新文件的哈希。</li>
-<li>**回归**：替换后测试安装、启动、核心功能与多版本系统。</li>
+<li><strong>「我只改了一点点，应该没事」</strong>：签名校验比较的是证书，不是改动大小；证书不同就失败。完整性校验连改一个字节都会变。</li>
+<li><strong>「我保留了原 <code>META-INF</code> 文件」</strong>：只保留文件但没有对应私钥，无法生成有效签名；而且 v2 签名覆盖整个 APK，复制 <code>META-INF</code> 不会让 v2 通过。</li>
 </ol>
+<p>用 <code>apksigner verify --verbose --print-certs app.apk</code> 可以确认最终包的证书指纹和启用的签名方案；用 jadx/动态 hook 可以确认 App 期望的指纹是什么。两者对比，就能判断签名校验是不是当前失败的原因。</p>
+
+<h2 id="sec-6">AB05.6 绕过思路与边界</h2>
+<p>对于授权测试/研究场景，通用的处理顺序是：</p>
+<ol>
+<li><strong>定位</strong>：从字符串、API 调用、证书哈希值入手，找到校验函数；</li>
+<li><strong>观察</strong>：用 Frida hook 打印实际输入（证书、hash）、输出（true/false）和调用栈，确认哪一处判断导致失败；</li>
+<li><strong>验证假设</strong>：尝试让单个校验函数返回通过值，或替换比较结果，看业务是否恢复正常；</li>
+<li><strong>排查多重校验</strong>：检查是否还有 Java/native/后台线程/服务端校验；本地通过不代表服务端也通过；</li>
+<li><strong>最小改动</strong>：能用 Frida 临时验证就不改包；必须重打包时只改必要位置，保留原始备份和复现步骤。</li>
+</ol>
+<p>同时要记住边界：签名和完整性校验是开发者保护应用和用户的重要手段，相关技术只应用于自己拥有授权的应用、靶场或安全评估；不要用它绕过付费、窃取数据或分发修改版。服务端风控和硬件证明（如 Play Integrity）也不在本地改包能解决的范围。</p>
+
+<h2 id="sec-7">AB05.7 误报与兼容性</h2>
+<p>有时签名校验失败并非因为「被逆向」，而是正常业务场景：</p>
+<ul>
+<li><strong>调试版/发布版证书不同</strong>：开发者本地调试包和线上证书不同，如果 App 校验硬编码了线上证书，调试包会失败；正规做法是按 buildType 配置不同期望值；</li>
+<li><strong>应用商店重签名</strong>：某些渠道会用渠道证书重签，App 若只认原始证书就会误报；</li>
+<li><strong>Play App Signing 密钥轮转</strong>：Google Play 可能用新密钥签名，旧 App 若硬编码老证书且未处理轮转链会判断失败；</li>
+<li><strong>多 split 包</strong>：所有 split 使用同一签名证书，但读取时要注意取的是 base 还是其他 split；</li>
+<li><strong>API 版本差异</strong>：<code>GET_SIGNATURES</code> 已废弃，新系统上可能返回 null 或行为不同，代码要考虑 <code>GET_SIGNING_CERTIFICATES</code>。</li>
+</ul>
+<p>分析时先确认环境是否正常（官方包能否通过），再判断是不是校验逻辑本身被触发；不要一看到失败就以为所有返回 false 都该 patch。</p>
+
 <figure class="flow" data-key="ab05_bypass">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -290,19 +332,16 @@ if (!Arrays.equals(digest, EXPECTED)) { finish(); }</code></pre>
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">安装到多版本设备回归验证</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>改校验代码可能触碰法律与服务条款；这套方法用于自有应用测试、兼容性修复与安全研究，不要用于绕过他人商业授权。</div></aside>
-<h2 id="sec-7">AB05.7 误报与兼容性</h2>
-<p>校验逻辑写得不严谨时会产生误报：比如把签名哈希写死在代码里，换构建证书就全挂；或者检查安装来源 <code>installerPackageName</code>，在侧载测试时失败。你要区分“真正的校验”与“误报的检测”，不要把所有闪退都归因于校验。</p>
-<p>排查时看 logcat 里的异常栈：如果崩在 <code>MessageDigest</code> 或 <code>PackageManager</code> 附近，基本能锁定；如果崩在业务初始化里，可能是签名被当作密钥参与解密导致的连锁反应。</p>
 <h2 id="sec-8">AB05.8 本章自测</h2>
 <ul>
-<li>签名校验、DEX 自校验、SO 自校验分别怎么实现？</li>
-<li>native 层校验签名通常怎么拿到签名数据？</li>
-<li>为什么修改 dex 后 App 启动就闪退？</li>
-<li>重打包后运行时返回的签名证书来自哪里？</li>
-<li>应对校验时为什么优先考虑“返回原值”而不是改返回值？</li>
+<li>签名校验和完整性校验分别回答什么问题？为什么重签名后 App 仍可能发现你改过包？</li>
+<li>Java 层常见的签名校验会调用哪些 API？在 jadx 里可以搜哪些关键词？</li>
+<li>native 层签名校验为什么可能比 Java 层更难处理？如何定位它在读什么文件？</li>
+<li>dex/so 自校验通常检查哪些内容？如果它在后台线程里定时执行，会带来什么麻烦？</li>
+<li>为什么保留原 APK 的 <code>META-INF</code> 文件不能让篡改后的包通过 v2 签名校验？</li>
+<li>遇到「重打包后提示非官方版本」，你会按什么顺序排查签名校验和完整性校验？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>签名校验先定位再动手：分清查的是证书、哈希还是整包，分清校验结果是否参与后续逻辑。最小改动 + 多版本回归，才能避免改完就闪退。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>先分清 App 在查什么：证书指纹（签名校验）、文件哈希（完整性校验）、安装来源还是环境特征。Java 层从 PackageManager/MessageDigest 入手，Native 层从文件打开和 APK 解析入手；用 hook 观察输入输出再决定最小改动，并留意多重校验、服务端校验和硬件证明的边界。</div></aside>
 </article>
 <div class="pager"><a href="ab04-sign.html"><span class="dir">上一讲</span>AB04 APK 签名方案 v1–v4 与重签名</a><a href="ab06-repack.html" style="text-align:right"><span class="dir">下一讲</span>AB06 重打包、插桩与二次开发</a></div>
 </main>

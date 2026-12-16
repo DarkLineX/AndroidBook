@@ -221,88 +221,163 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">AB02</span><h1>AndroidManifest 与 resources.arsc 深入</h1><p class="ch-en">二进制 XML、资源索引表与修改后的修复</p></div>
-<p class="lead">Manifest 和 resources.arsc 都是二进制格式，不是普通文本。理解 AXML 的 chunk 结构、资源表的 string pool 与 type spec，才能手工定位问题，并在修改后保证资源 ID 与引用一致。</p>
+<p class="lead">Manifest 和 resources.arsc 都是二进制格式，不是普通文本。理解 AXML 的 chunk 结构、资源表的 string pool 与 type/entry 组织，才能手工定位问题，并在修改后保证资源 ID 与引用一致。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>很多人用 apktool 解包、改改 XML、再回编，遇到报错就卡住。其实报错往往来自两处：二进制 XML 的字符串池或命名空间不对，或者资源 ID 在回编时被重排了。看懂格式，才知道该修哪里。</p>
+<p>Android 为了让系统飞快地读 Manifest 和资源，把它们存成了「表格 + 字符串池」的二进制结构，而不是 XML 文本。你可以把它想成一本字典：每个标签名、属性名都被编号放进「字符串池」，节点里只存编号；资源也是这样，代码里用 32 位编号（比如 <code>0x7f0b0001</code>）去索引「资源表」，表里再记录不同语言对应的值。</p>
+<p>明白这一点，你就能理解为什么「用文本编辑器改一行 XML」往往会把文件改坏：长度、偏移、字符串池编号都会错位。正确做法是用 apktool、aapt2 或专门的二进制 XML 库去改。</p>
 </div></aside>
-<h2 id="sec-1">AB02.1 AXML 的文件头与 chunk</h2>
-<p>AXML 文件由一个 <code>ResXMLTree</code> 头和若干 chunk 组成：<code>RES_STRING_POOL_TYPE</code> 存字符串，<code>RES_XML_RESOURCE_MAP_TYPE</code> 把属性名映射到资源 ID，<code>RES_XML_START_NAMESPACE_TYPE</code>、<code>START_ELEMENT</code>、<code>END_ELEMENT</code> 描述标签树。</p>
-<div class="tbl"><table>
-<thead><tr><th>chunk 类型</th><th>作用</th><th>关键字段</th></tr></thead><tbody>
-<tr><td>ResChunk_header</td><td>所有 chunk 的通用头</td><td>type、headerSize、size</td></tr>
-<tr><td>String Pool</td><td>存所有字符串</td><td>字符串数、偏移数组、UTF-8/UTF-16 标志</td></tr>
-<tr><td>Resource Map</td><td>属性名到资源 ID 的映射</td><td>按顺序排列的 int 资源 ID</td></tr>
-<tr><td>Start Element</td><td>标签开始</td><td>标签名索引、属性数、属性数组</td></tr>
-<tr><td>End Element</td><td>标签结束</td><td>匹配开始标签</td></tr>
-</tbody></table></div>
-<p>手工改 AXML 最容易出错的是：字符串池变化后所有索引都要重排；增加属性时没有在 Resource Map 里加对应 ID。</p>
-<h2 id="sec-2">AB02.2 resources.arsc 的层次</h2>
-<p>资源表从外到内是：<strong>ResTable_header</strong> → 若干 <strong>StringPool</strong>（全局字符串）→ 若干 <strong>Package</strong>（通常一个 <code>0x7f</code> 包）→ <strong>Type Spec</strong>（每种资源类型的数量与配置）→ <strong>Type</strong>（具体配置下的条目）→ <strong>Entry</strong>（单个资源 ID 的值）。</p>
-<div class="code">
-<div class="code-title">aapt2 dump resources 的典型输出（截取）</div>
-<pre><code>Package name=com.example appId=7f
-  type string id=01 entryCount=120
-    resource 0x7f010000 string/app_name
-      () &quot;Demo&quot;
-    resource 0x7f010001 string/hello
-      () &quot;Hello&quot;</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<p>每一条资源由 <code>0x7f + type + entry</code> 的 32 位 ID 唯一标识。dex 里引用的就是这些 ID，所以资源混淆工具通常保留 ID 只改名字。</p>
-<h2 id="sec-3">AB02.3 资源混淆与 ID 漂移</h2>
-<p>资源混淆（如 AndResGuard）会把 <code>res/</code> 下的路径改成短名，把资源名改为短名，甚至把 <code>resources.arsc</code> 里的字符串表压缩。它通常不改变资源 ID，但 <strong>apktool 回编译时可能重排 ID</strong>，这是二次打包后崩溃的主要来源之一。</p>
-<p>预防办法：</p>
+
+<h2 id="sec-1">AB02.1 为什么这两个文件值得单独讲</h2>
+<p>看一个 APK 的目录时，很多人会直接跳到 jadx 看 dex，但 Manifest 和 <code>resources.arsc</code> 里藏着大量定位线索：</p>
 <ul>
-<li>回编译时保留原始 <code>resources.arsc</code> 或使用 <code>--keep-raw-resources</code> 一类选项，不要随意让工具重建资源表。</li>
-<li>只修改 smali 时，尽量不触发资源重编译。</li>
-<li>修改 Manifest 后核对所有 <code>@7f...</code> 引用是否仍然指向同一资源。</li>
-<li>用 <code>aapt2 dump resources</code> 对比修改前后 ID 表。</li>
+<li>Manifest 告诉你入口 Activity、Application 类、权限、导出组件、网络安全配置；</li>
+<li>资源表告诉你界面文案、URL、功能开关、颜色/布局以及资源 ID 到实际文件的映射；</li>
+<li>重打包时，最常见的崩溃也来自这里：改了 Manifest 或资源但二进制结构没对上，安装或启动就报错。</li>
 </ul>
-<h2 id="sec-4">AB02.4 Manifest 修改的常见场景</h2>
-<p>逆向研究中常见的 Manifest 修改包括：加 <code>android:debuggable="true"</code>、加 <code>android:exported="true"</code>、注册自己的测试 Activity、去掉权限、修改 <code>networkSecurityConfig</code>。</p>
-<p>每一种修改都有副作用：<code>debuggable</code> 会影响运行时行为甚至触发检测；注册新组件可能改变补丁后的启动顺序；去掉权限可能导致 SDK 初始化失败。改完先用 <code>aapt2 dump xmltree</code> 核对结构，再安装验证。</p>
-<div class="code">
-<div class="code-title">判断 APK 是否开启 debuggable</div>
-<pre><code>aapt2 dump xmltree app.apk --file AndroidManifest.xml | grep -i -A1 debuggable</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-5">AB02.5 手工定位资源报错</h2>
-<p>遇到 <code>Resources$NotFoundException</code> 或 apktool 回编译报“资源未找到”，按以下顺序排查：</p>
+<p>这一讲的目标不是让你背下所有字段，而是建立一张结构图：看到一个错误时，知道它是「XML 结构问题」还是「资源 ID 找不到」，然后用工具去定位。</p>
+
+<h2 id="sec-2">AB02.2 AXML 的文件头与 chunk</h2>
+<p>Android 的二进制 XML 文件（比如 APK 里的 <code>AndroidManifest.xml</code>）开头是几个字节的文件头，后面是一串 <strong>chunk（块）</strong>。每个 chunk 的前 8 个字节是通用头：</p>
+<div class="tbl"><table>
+<thead><tr><th>字段</th><th>大小</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>type</code></td><td>2 字节</td><td>块类型，如 0x0001=字符串池、0x0102=元素开始</td></tr>
+<tr><td><code>headerSize</code></td><td>2 字节</td><td>这个块的头有多大（通用头 + 块特有字段）</td></tr>
+<tr><td><code>size</code></td><td>4 字节</td><td>整个块的大小，包含头和后续数据</td></tr>
+</tbody></table></div>
+<p>文件最外层通常是 <code>RES_XML_TYPE</code>（0x0003）的 chunk，内部依次出现：</p>
 <ol>
-<li>用 <code>aapt2 dump resources</code> 查目标资源 ID 是否存在，name 是什么。</li>
-<li>检查 <code>AndroidManifest.xml</code> 与 <code>res/layout</code> 中引用是否指向同一个 ID。</li>
-<li>检查修改过的 XML 是否有非法属性或缺少命名空间声明。</li>
-<li>确认是否有多套 <code>values-*</code> 配置导致配置匹配失败。</li>
-<li>如果是 split APK，确认对应的配置包也被安装。</li>
+<li><strong>字符串池（String Pool，0x0001）</strong>：存所有标签名、属性名、字符串值；</li>
+<li><strong>资源映射（XML Resource Map，0x0180）</strong>：把字符串池里某些索引映射到 Android 资源 ID，比如 <code>android:name</code> 对应的 ID；</li>
+<li><strong>命名空间开始 / 结束</strong>（0x0100 / 0x0101）；</li>
+<li><strong>元素开始 / 结束</strong>（0x0102 / 0x0103），每个元素里带属性数组；</li>
+<li>可能还有 CDATA 块（0x0104）。</li>
 </ol>
-<h2 id="sec-6">AB02.6 资源文件本身的逆向价值</h2>
-<p>资源不止是界面：</p>
-<ul>
-<li><code>res/raw/</code> 与 <code>assets/</code> 常藏配置、证书、脚本、离线模型；</li>
-<li><code>res/xml/</code> 里有 <code>network_security_config</code>、备份规则、权限配置；</li>
-<li><code>strings.xml</code> 里的文案能反推业务逻辑与风控提示；</li>
-<li><code>colors.xml</code>/<code>styles.xml</code> 看不出逻辑，但能判断界面是否为 WebView/Flutter 容器；</li>
-<li>多语言 <code>values-xx</code> 有时会暴露只在某个市场启用的功能与接口。</li>
-</ul>
-<h2 id="sec-7">AB02.7 工具与自检清单</h2>
+<div class="code">
+<div class="code-title">看原始字节和解析结果</div>
+<pre><code># 取 APK 里的二进制 Manifest 到本地
+unzip -p demo.apk AndroidManifest.xml &gt; AndroidManifest.bin
+xxd -l 64 AndroidManifest.bin
+
+# 用 aapt2 直接看树形结构（推荐）
+aapt2 dump xmltree demo.apk --file AndroidManifest.xml | head -60
+
+# 或让 apktool 解码成普通 XML
+apktool d demo.apk -o demo_dec
+head -30 demo_dec/AndroidManifest.xml</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p><code>xxd</code> 第一行通常会看到 <code>03 00 08 00</code>（type=0x0003，headerSize=8），接着是文件大小。看到这些字节说明你确实拿到了 Android 二进制 XML，而不是普通 XML。</p>
+
+<h2 id="sec-3">AB02.3 字符串池和属性是怎么存的</h2>
+<p>字符串池的结构可以理解为「一个字符串大仓库 + 一张偏移表」：头部记录字符串数量、是否有样式、字符串数据起始偏移；后面是一串 4 字节偏移，指向每个字符串在数据区的位置。字符串采用变长编码（可能是 UTF-16 或 UTF-8，查头部的 flags 判断）。</p>
+<p>元素开始 chunk 里，会有一个 <code>name</code> 索引（指向字符串池里的标签名，比如 <code>activity</code>），后面跟着属性数量，每个属性包含：命名空间索引、名字索引、原始值索引，以及一个 <code>typedValue</code>（类型 + 数据）。例如：</p>
+<div class="code">
+<div class="code-title">Manifest 属性的逻辑结构（示意）</div>
+<pre><code>元素: activity
+  name 索引 → "activity"
+  属性: android:exported
+    namespace → "http://schemas.android.com/apk/res/android"
+    name      → "exported"
+    typedValue: TYPE_INT_BOOLEAN, data = 0xffffffff (true)</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>所以手工改 Manifest 时，如果改的是字符串长度、增加属性或标签，不只是「改几个字符」，还要同步更新字符串池、偏移和 chunk size。这也是为什么推荐用 apktool 解码、修改、回编，而不是用十六进制编辑器硬改；只有在你需要修复被破坏的文件或做工具开发时，才需要理解到字节层。</p>
+
+<h2 id="sec-4">AB02.4 resources.arsc 的层次</h2>
+<p><code>resources.arsc</code> 是一个资源表（Resource Table）。顶层还有全局字符串池，下面按「包（package）」组织资源。每个包里有类型字符串池、键名字符串池、类型规格（type spec）和若干类型块（type chunk）。一个资源 ID 是 32 位整数，通常分成三部分：</p>
 <div class="tbl"><table>
-<thead><tr><th>任务</th><th>命令/工具</th><th>输出检查</th></tr></thead><tbody>
-<tr><td>看资源 ID</td><td>aapt2 dump resources app.apk</td><td>ID、类型、名称、值</td></tr>
-<tr><td>看 Manifest 树</td><td>aapt2 dump xmltree --file AndroidManifest.xml</td><td>标签与属性是否合法</td></tr>
-<tr><td>反编译资源</td><td>apktool d -f app.apk -o out</td><td>smali、res、Manifest 是否完整</td></tr>
-<tr><td>回编译</td><td>apktool b out -o new.apk</td><td>是否报资源错误</td></tr>
-<tr><td>核对 ID</td><td>diff <(aapt2 dump resources a) <(aapt2 dump resources b)</td><td>ID 是否漂移</td></tr>
+<thead><tr><th>位段</th><th>含义</th><th>示例</th></tr></thead><tbody>
+<tr><td>最高 8 位</td><td>package ID</td><td>常见应用资源是 <code>0x7f</code></td></tr>
+<tr><td>中间 8 位</td><td>type ID</td><td><code>string</code> / <code>drawable</code> / <code>layout</code> 等各自编号</td></tr>
+<tr><td>最低 16 位</td><td>entry 索引</td><td>具体是哪种字符串/图片</td></tr>
 </tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>修改 Manifest 和资源属于“手术”，每次只改一个点并立刻验证。把修改前状态保存为基线，出问题能一键回退。</div></aside>
-<h2 id="sec-8">AB02.8 本章自测</h2>
+<p>例如 <code>0x7f0b0001</code> 可能表示 <code>package=0x7f, type=0x0b(string), entry=1</code>。用命令看实际映射：</p>
+<div class="code">
+<div class="code-title">查看资源 ID 与值</div>
+<pre><code>aapt2 dump resources demo.apk | head -80
+# 输出类似：
+# resource 0x7f0b0001 string/app_name
+#   (default) "Demo"
+#   (zh-rCN) "示例"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>每个 type chunk 还会按「配置（configuration）」分组：默认、中文、横屏、不同 DPI 等。配置信息描述语言、屏幕密度、方向等，系统根据当前设备状态选最匹配的一组。apktool 解包后会把它们展开成 <code>res/values/strings.xml</code>、<code>res/values-zh/strings.xml</code> 这样的目录，方便修改。</p>
+
+<h2 id="sec-5">AB02.5 资源混淆与 ID 漂移</h2>
+<p>很多保护/瘦身工具会对资源做混淆：把 <code>res/layout/activity_login.xml</code> 改成 <code>res/ab/cd.xml</code>，或者合并资源、裁剪无用资源。看起来文件名乱了，但资源 ID 和 <code>resources.arsc</code> 内部映射仍然要对得上，否则运行时就会 <code>Resources$NotFoundException</code>。</p>
+<p>常见问题与表现：</p>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>可能原因</th><th>排查方式</th></tr></thead><tbody>
+<tr><td>资源名变成 <code>res/a/b.png</code></td><td>资源路径混淆/压缩</td><td>正常现象；用 apktool 解码后看映射关系</td></tr>
+<tr><td>代码里 <code>getIdentifier("app_name", "string", pkg)</code> 返回 0</td><td>字符串资源名被混淆，动态查找失效</td><td>看 arsc 里实际名字；考虑是否加固/混淆导致</td></tr>
+<tr><td>改资源后报 <code>Resources$NotFoundException</code></td><td>资源 ID 对不上、arsc 与 res 文件不一致</td><td>用 <code>aapt2 dump resources</code> 核对 ID 与文件</td></tr>
+<tr><td>运行时找不到某语言</td><td>split 语言包没装，或配置被裁剪</td><td>检查 split APK 与 <code>aapt2 dump resources</code> 的配置</td></tr>
+<tr><td>smali 里的 <code>0x7f...</code> 指向错误资源</td><td>修改资源导致 ID 重排</td><td>不要手工重排 arsc；用 apktool/aapt2 完整重建</td></tr>
+</tbody></table></div>
+<p>如果你是修改资源后回编，最稳妥的流程是用 apktool 完整解码整个 APK 再回编，让 aapt2 重新生成资源表和 ID 引用；不要单独拿一个 <code>resources.arsc</code> 去替换另一个版本的 APK，除非你非常清楚两个版本的资源 ID 完全一致。</p>
+
+<h2 id="sec-6">AB02.6 Manifest 修改的常见场景</h2>
+<p>研究和测试中经常要改 Manifest，例如：</p>
 <ul>
-<li>AXML 的常见 chunk 类型有哪些？</li>
-<li>resources.arsc 的包、Type Spec、Type、Entry 是什么关系？</li>
-<li>apktool 回编译后资源 ID 漂移会导致什么后果？</li>
-<li>修改 AndroidManifest 的 debuggable 可能带来哪些副作用？</li>
-<li>定位 Resources$NotFoundException 的排查顺序是什么？</li>
+<li><strong>打开调试</strong>：给 <code>&lt;application&gt;</code> 加 <code>android:debuggable="true"</code>（注意这本身可能被应用检测到，且只对支持调试的包行为有效）；</li>
+<li><strong>允许明文 HTTP</strong>：加 <code>android:usesCleartextTraffic="true"</code> 或配置 <code>networkSecurityConfig</code>；</li>
+<li><strong>增加/修改组件</strong>：把一个 Activity 设为 <code>android:exported="true"</code>，方便用 adb 启动；</li>
+<li><strong>申请/移除权限</strong>：修改 <code>uses-permission</code>，用于观察权限相关行为；</li>
+<li><strong>改 Application 类</strong>：替换壳或做启动插桩（注意业务依赖）。</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>Manifest 与资源表是二进制结构，改动越小越安全。每次修改都对照 aapt2 输出核验，别让工具悄悄重排了资源 ID。</div></aside>
+<div class="code">
+<div class="code-title">用 apktool 修改 Manifest 后回编</div>
+<pre><code>apktool d demo.apk -o demo_dec
+# 编辑 demo_dec/AndroidManifest.xml，例如给 application 加属性
+apktool b demo_dec -o demo_unsigned.apk
+
+# 验证 Manifest 是否真的改成功
+aapt2 dump xmltree demo_unsigned.apk --file AndroidManifest.xml | grep -i debuggable</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>修改后一定要用 <code>aapt2 dump</code> 或 <code>apkanalyzer manifest print</code> 验证二进制结果，而不是只相信文本编辑器里的 XML；因为回编失败有时还会产出旧内容或损坏文件。</p>
+
+<h2 id="sec-7">AB02.7 手工定位资源报错</h2>
+<p>遇到资源错误时，按下面步骤定位：</p>
+<ol>
+<li>把错误里的资源 ID 或名称记下来。例如崩溃日志里写 <code>resource ID #0x7f0b0001</code> 或 <code>string/app_name</code>。</li>
+<li>用 <code>aapt2 dump resources demo.apk | grep -i -A3 0x7f0b0001</code> 找到它对应的类型和值。</li>
+<li>如果是 smali 引用，搜索 <code>0x7f0b0001</code> 看哪个地方用了它；如果是 Manifest 引用，看 <code>aapt2 dump xmltree</code> 输出。</li>
+<li>检查文件是否真的存在于 APK 的 <code>res/</code> 中，以及 <code>resources.arsc</code> 是否引用了不存在的文件。</li>
+<li>如果报错发生在回编阶段，把 apktool/aapt2 的完整错误行读一遍，常见的是资源缺失、9-patch 图片处理错误、属性拼写错误、aapt2 版本不兼容。</li>
+</ol>
+<p>修复时优先「改源 XML 并完整回编」，不要直接编辑 <code>resources.arsc</code> 的二进制；如果必须手工修 arsc，建议用成熟的库或工具，并在修改前后做 <code>aapt2 dump resources</code> 对比。</p>
+
+<h2 id="sec-8">AB02.8 资源文件本身的逆向价值</h2>
+<p>别只把资源当图片。很多关键信息就藏在资源里：</p>
+<ul>
+<li><code>res/values/strings.xml</code>：界面文案、日志标签、URL、提示语、开关名，常能直接指向功能模块；</li>
+<li><code>res/xml/network_security_config.xml</code>：哪些域名允许明文、哪些配置了证书固定，抓包前先看它；</li>
+<li><code>assets/</code>：可能是配置 JSON、网页资源、Lua/JS 脚本、加密数据、字体或机器学习模型；</li>
+<li><code>res/layout/*.xml</code>：界面结构、按钮 ID、隐藏/调试入口；</li>
+<li><code>AndroidManifest.xml</code>：导出组件、deep link、权限、Application 初始化入口。</li>
+</ul>
+<p>解包后可以用 <code>grep -R</code> 在解码目录里搜 URL、关键词或方法名，往往比直接看反编译 Java 更快找到入口。注意有些字符串会被加密或动态拼接，搜不到不代表没有。</p>
+
+<h2 id="sec-9">AB02.9 工具与自检清单</h2>
+<div class="tbl"><table>
+<thead><tr><th>目的</th><th>命令 / 工具</th><th>检查点</th></tr></thead><tbody>
+<tr><td>快速看 Manifest</td><td><code>aapt2 dump xmltree app.apk --file AndroidManifest.xml</code></td><td>包名、入口、权限、exported</td></tr>
+<tr><td>解码可编辑</td><td><code>apktool d app.apk -o out</code></td><td>Manifest 和资源是否完整解码</td></tr>
+<tr><td>看资源 ID</td><td><code>aapt2 dump resources app.apk</code></td><td>ID、类型、值、语言配置</td></tr>
+<tr><td>核对回编结果</td><td><code>aapt2 dump xmltree</code> + 安装测试</td><td>改动是否生效、资源是否缺失</td></tr>
+<tr><td>看二进制</td><td><code>xxd</code> / 十六进制工具</td><td>魔数、chunk type/size、字符串池</td></tr>
+</tbody></table></div>
+<p><strong>本章自测：</strong></p>
+<ul>
+<li>Android 二进制 XML 里，字符串池和元素节点是什么关系？</li>
+<li>为什么不能直接用文本编辑器改 <code>AndroidManifest.xml</code> 再塞回 APK？</li>
+<li><code>0x7f0b0001</code> 这个资源 ID 的三段分别代表什么？</li>
+<li>资源混淆后，代码里用 <code>getIdentifier</code> 按名字找资源可能遇到什么问题？</li>
+<li>如果运行时崩溃日志给你一个资源 ID，你用什么命令把它还原成名字和值？</li>
+<li><code>resources.arsc</code> 里的配置（configuration）是做什么用的？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>Manifest 和 <code>resources.arsc</code> 都是「字符串池 + 结构化数据」的二进制格式。阅读用 aapt2/apkanalyzer/apktool，修改用 apktool 完整解码回编，定位崩溃先用资源 ID 反查类型和值。不要用文本方式硬改二进制 XML，也不要跨版本直接替换资源表。</div></aside>
 </article>
 <div class="pager"><a href="ab01-structure.html"><span class="dir">上一讲</span>AB01 APK / AAB / APKS 的结构与解包</a><a href="ab03-smali.html" style="text-align:right"><span class="dir">下一讲</span>AB03 smali 与 Dalvik 指令补丁模式</a></div>
 </main>

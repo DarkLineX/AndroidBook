@@ -223,93 +223,184 @@
 <div class="ch-head"><span class="ch-no">AB03</span><h1>smali 与 Dalvik 指令补丁模式</h1><p class="ch-en">读懂 smali，改对一条 if</p></div>
 <p class="lead">smali 是 Dalvik 字节码的可读文本形式。逆向中大量修改发生在 smali 层：改返回值、改条件分支、跳过某个调用、补日志。掌握寄存器规则与常见指令模式，比重打包工具更重要。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>jadx 给你看的是近似 Java 的伪代码，但真正打进 APK 的是 smali。当反编译结果不对、或者你想精准改一行逻辑时，最终都要落到 smali 上。</p>
+<p>Java 源码编译成 <code>.class</code> 太细，dex 又是二进制看不懂，于是有了 smali：它相当于 dex 的「汇编文本」，一行对应一条 Dalvik 指令。你不需要会手写整个 App，但必须能看懂一个方法怎么进出参数、怎么比较、怎么返回。</p>
+<p>可以把 smali 里的方法想成一个有编号的小抽屉柜：<code>v0、v1…</code> 是本地抽屉，<code>p0、p1…</code> 是传进来的参数（实例方法里 <code>p0</code> 通常是 <code>this</code>）。改一条判断，本质就是改「往哪个抽屉放 0 或 1」或者「条件相等时跳不跳」。</p>
 </div></aside>
-<h2 id="sec-1">AB03.1 smali 的基本骨架</h2>
+
+<h2 id="sec-1">AB03.1 smali 是什么：从 dex 到可读文本</h2>
+<p>APK 里的 <code>classes.dex</code> 是二进制字节码。apktool 或 baksmali 能把 dex 反汇编成 <code>smali/</code> 目录，每个类对应一个 <code>.smali</code> 文件。一个类的基本骨架长这样：</p>
 <div class="code">
-<div class="code-title">一个最小类的 smali</div>
-<pre><code>.class public Lcom/example/Demo;
+<div class="code-title">一个简单类与对应的 smali（示意）</div>
+<pre><code>// Java 源码
+public class Calc {
+    public int add(int a, int b) {
+        return a + b;
+    }
+}
+
+# smali 文件 Calc.smali
+.class public Ldemo/Calc;
 .super Ljava/lang/Object;
 
-.method public static add(II)I
+.method public add(II)I
     .locals 1
-    add-int v0, p0, p1
+    add-int v0, p1, p2     # 用 p1、p2 接参数，计算放到 v0
     return v0
 .end method</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<p>几个关键概念：<code>.class</code> 是类型描述符（<code>Lcom/example/Demo;</code>），<code>.method</code> 定义方法，<code>.locals N</code> 声明局部寄存器数量，<code>p0</code> 是第一个参数寄存器，实例方法里 <code>p0</code> 是 <code>this</code>。</p>
+<p>先认识几个固定写法：</p>
 <div class="tbl"><table>
 <thead><tr><th>写法</th><th>含义</th></tr></thead><tbody>
-<tr><td>v0, v1 …</td><td>局部寄存器（含参数寄存器）</td></tr>
-<tr><td>p0, p1 …</td><td>参数寄存器，按方法签名分配</td></tr>
-<tr><td>.locals N</td><td>局部寄存器个数（不含参数）</td></tr>
-<tr><td>I / J / Z / Ljava/lang/String;</td><td>类型描述符：int / long / boolean / 对象</td></tr>
-<tr><td>[I / [Ljava/lang/String;</td><td>数组类型</td></tr>
+<tr><td><code>.class public Ldemo/Calc;</code></td><td>类声明；<code>L...;</code> 是对象类型描述符</td></tr>
+<tr><td><code>.super Ljava/lang/Object;</code></td><td>父类</td></tr>
+<tr><td><code>.field ...</code></td><td>字段声明</td></tr>
+<tr><td><code>.method public add(II)I</code></td><td>方法签名：两个 <code>I</code>（int）参数，返回 <code>I</code>；<code>V</code> 是 void，<code>Z</code> 是 boolean，<code>Ljava/lang/String;</code> 是字符串对象</td></tr>
+<tr><td><code>.locals N</code></td><td>本地寄存器数量（v0 到 v(N-1)）；也可以用 <code>.registers N</code> 表示总寄存器数</td></tr>
+<tr><td><code>.end method</code></td><td>方法结束</td></tr>
 </tbody></table></div>
-<h2 id="sec-2">AB03.2 Dalvik 常用指令速览</h2>
+
+<h2 id="sec-2">AB03.2 寄存器：v 与 p 怎么分</h2>
+<p>smali 里两个名字最容易搞混：<code>v</code> 寄存器和 <code>p</code> 寄存器。它们其实是同一组物理寄存器，只是编号和访问方式不同：</p>
+<ul>
+<li><strong><code>p0、p1…</code> 是参数寄存器</strong>：在实例方法（非 static）里，<code>p0</code> 是 <code>this</code>，<code>p1</code> 是第一个显式参数；在 static 方法里，<code>p0</code> 就是第一个参数。</li>
+<li><strong><code>v0、v1…</code> 是本地变量寄存器</strong>：用来放中间结果、局部变量。</li>
+<li>如果方法声明 <code>.locals 2</code>，又有 2 个参数，则总共有 4 个寄存器：<code>v0、v1、p0、p1</code>。参数寄存器编号从本地寄存器之后开始。</li>
+</ul>
+<p>举个方法：<code>String sign(String input)</code>，实例方法。它有一个隐式 <code>this</code> 和一个显式 <code>input</code> 参数，所以参数是 <code>p0=this</code>、<code>p1=input</code>。如果你写 <code>.locals 2</code>，那么 <code>v0、v1</code> 可用，<code>p0、p1</code> 仍可读取。</p>
+<aside class="note"><span class="note-tag">坑</span><div>如果插入的新代码需要更多本地寄存器，必须把 <code>.locals</code> 的数量加上去，否则会编译/校验失败，或者覆盖掉已有变量。改完不清楚寄存器占用时，先数一遍 <code>v</code> 和参数，宁可多留一个空寄存器。</div></aside>
+
+<h2 id="sec-3">AB03.3 Dalvik 常用指令速览</h2>
+<p>不需要背全部指令，先掌握最常见的一组：</p>
 <div class="tbl"><table>
-<thead><tr><th>类别</th><th>指令</th><th>说明</th></tr></thead><tbody>
-<tr><td>数据移动</td><td>move / move-result / const</td><td>寄存器赋值，const 加载常量</td></tr>
-<tr><td>算术逻辑</td><td>add-int / sub-int / xor-int / and-int</td><td>整数运算</td></tr>
-<tr><td>条件跳转</td><td>if-eq / if-ne / if-lt / if-gt / if-eqz</td><td>比较并跳转</td></tr>
-<tr><td>无条件跳转</td><td>goto / goto/16 / goto/32</td><td>跳转到 label</td></tr>
-<tr><td>方法调用</td><td>invoke-virtual / invoke-static / invoke-direct / invoke-super</td><td>不同调用类型</td></tr>
-<tr><td>返回</td><td>return / return-void / return-object</td><td>方法返回</td></tr>
-<tr><td>对象</td><td>new-instance / iget / iput / sget / sput</td><td>对象创建与字段访问</td></tr>
-<tr><td>异常</td><td>try/catch 指令块</td><td>捕获异常</td></tr>
+<thead><tr><th>类别</th><th>常见指令</th><th>示例与含义</th></tr></thead><tbody>
+<tr><td>常量</td><td><code>const/4</code>、<code>const/16</code>、<code>const-string</code></td><td><code>const/4 v0, 0x1</code>：v0=1；<code>const-string v0, "abc"</code></td></tr>
+<tr><td>返回</td><td><code>return</code>、<code>return-void</code>、<code>return-object</code>、<code>return-wide</code></td><td><code>return v0</code> 返回 int；<code>return-object v0</code> 返回对象</td></tr>
+<tr><td>比较/跳转</td><td><code>if-eqz</code>、<code>if-nez</code>、<code>if-eq</code>、<code>if-ne</code>、<code>goto</code></td><td><code>if-eqz v0, :cond_0</code>：v0==0 跳到 cond_0</td></tr>
+<tr><td>方法调用</td><td><code>invoke-virtual</code>、<code>invoke-static</code>、<code>invoke-direct</code>、<code>invoke-interface</code>、<code>move-result</code></td><td>调用后立即用 <code>move-result v0</code> 取返回值</td></tr>
+<tr><td>字段</td><td><code>iget</code>/<code>iput</code>、<code>sget</code>/<code>sput</code></td><td><code>iget v0, p0, Ldemo/Calc;-&gt;x:I</code> 读实例字段</td></tr>
+<tr><td>对象</td><td><code>new-instance</code>、<code>check-cast</code>、<code>instance-of</code></td><td>创建对象、类型转换、类型判断</td></tr>
+<tr><td>数组</td><td><code>new-array</code>、<code>array-length</code>、<code>aget</code>、<code>aput</code></td><td>创建和读写数组</td></tr>
 </tbody></table></div>
-<h2 id="sec-3">AB03.3 四种最常见的补丁模式</h2>
-<p>绝大多数逻辑修改都落在这四类模式里：</p>
-<ol>
-<li>**改返回值**：把 <code>return v0</code> 改成 <code>const/4 v0, 0x1</code> + <code>return v0</code>，或直接 <code>return-void</code>。</li>
-<li>**改条件**：把 <code>if-ne</code> 改成 <code>if-eq</code>，或删除跳转让流程顺序执行。</li>
-<li>**跳过调用**：把 <code>invoke-virtual {p0}, ...</code> 替换成 <code>nop</code> 或注释掉（要注意栈平衡与返回值）。</li>
-<li>**强制赋值**：在赋值前插 <code>const</code> 覆盖寄存器，比如把 VIP 状态改成已购买。</li>
-</ol>
+<p>注意 <code>move-result</code> 必须紧跟在调用指令后面，用来接收返回值；如果是 <code>return-void</code> 方法，调用后不需要 <code>move-result</code>。另外 <code>const/4</code> 的范围是 -8 到 7，比较大的数要用 <code>const/16</code> 或 <code>const</code>。</p>
+
+<h2 id="sec-4">AB03.4 四种最常见的补丁模式</h2>
+<p><strong>模式一：改返回值。</strong> 假设有一个方法检查会员：</p>
 <div class="code">
-<div class="code-title">补丁前后对比：让 checkVip 永远返回 true</div>
-<pre><code># 修改前
-.method public checkVip()Z
+<div class="code-title">修改前后的 boolean 方法</div>
+<pre><code># 修改前：始终返回 false（0）
+.method public isVip()Z
     .locals 1
-    invoke-virtual {p0}, Lcom/example/App;-&gt;isVip()Z
-    move-result v0
+    const/4 v0, 0x0
     return v0
 .end method
 
-# 修改后
-.method public checkVip()Z
+# 修改后：始终返回 true（1）
+.method public isVip()Z
     .locals 1
     const/4 v0, 0x1
     return v0
 .end method</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<aside class="note"><span class="note-tag">要点</span><div>补丁不是改完就完事：调用方可能依赖副作用（比如 isVip 里还初始化了状态），直接改返回值会让其他逻辑缺初始化。优先做最小修改并回归验证。</div></aside>
-<h2 id="sec-4">AB03.4 寄存器与类型的坑</h2>
-<p>smali 的寄存器分配是最容易改崩的地方：</p>
-<ul>
-<li>**长类型占两个寄存器**：<code>long</code>（J）与 <code>double</code>（D）占一对寄存器，比如 <code>v0/v1</code>；改指令时不要把第二个寄存器当成独立变量。</li>
-<li>**参数寄存器顺序**：方法签名里 <code>this</code> 是 <code>p0</code>（实例方法），静态方法没有 this；long/double 参数占两个参数位。</li>
-<li>**invoke 类型要匹配**：<code>invoke-virtual</code> 调私有方法会运行时抛异常；<code>invoke-static</code> 不能传 this。</li>
-<li>**move-result 必须紧跟 invoke**：中间插了别的指令，结果会丢。</li>
-</ul>
-<h2 id="sec-5">AB03.5 try/catch 与异常处理</h2>
-<p>smali 里的异常块用 <code>:try_start</code>、<code>:try_end</code>、<code>:catch</code> 标注，处理逻辑用 <code>move-exception</code> 取异常对象。修改带 try/catch 的方法时，不要破坏 label 与区间顺序，否则回编译会报 “Invalid try/catch”。</p>
-<p>如果要在可能抛异常的方法里插日志，先确认插入位置不在受保护块外；否则异常路径会变化，导致线上行为不一致。</p>
-<h2 id="sec-6">AB03.6 字符串、数组与资源引用</h2>
-<p>字符串在 smali 里用 <code>const-string v0, "text"</code> 加载；数组用 <code>new-array</code> 与 <code>aput</code>/<code>aget</code>；资源 ID 形如 <code>const v0, 0x7f0b0012</code>。修改字符串长度不影响文件结构（只要重新回编译），但修改资源 ID 必须确认该 ID 在 <code>resources.arsc</code> 中存在。</p>
-<p>如果只想替换字符串，直接改 <code>const-string</code> 比改资源表更安全。</p>
-<h2 id="sec-7">AB03.7 回编译前自检清单</h2>
-<p>每次改完 smali，至少做这些检查：</p>
+<p>如果返回字符串，可以用 <code>const-string v0, "vip"</code> 然后 <code>return-object v0</code>。注意 <code>boolean</code> 在 Dalvik 里用 int 表示（0/1），所以 <code>const/4 v0, 0x1</code> 是 true。</p>
+<p><strong>模式二：改条件分支。</strong> 原逻辑是「如果 v0 等于 0，就跳到失败分支」：</p>
+<div class="code">
+<div class="code-title">把条件反过来</div>
+<pre><code># 修改前
+if-eqz v0, :cond_fail
+
+# 修改后：等于 0 时不再跳走（或改成 if-nez）
+if-nez v0, :cond_fail</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>常见条件对应关系：<code>if-eqz</code>/<code>if-nez</code>（与 0 比较）、<code>if-eq</code>/<code>if-ne</code>（两寄存器比较）、<code>if-lt</code>/<code>if-ge</code>（小于/大于等于）。改之前先确认跳转目标是成功还是失败分支，不要只看条件名词。</p>
+<p><strong>模式三：跳过某个调用。</strong> 例如跳过一行检查调用：</p>
+<div class="code">
+<div class="code-title">跳过调用时要处理返回值</div>
+<pre><code># 原代码
+invoke-virtual {p1}, Ldemo/Check;-&gt;verify()Z
+move-result v0
+if-eqz v0, :cond_fail
+
+# 改法 A：删除 invoke 和 move-result，直接给 v0 一个值
+const/4 v0, 0x1
+if-eqz v0, :cond_fail</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>如果只删 <code>invoke</code> 不删 <code>move-result</code>，会导致校验失败或行为异常；如果删了调用但后面的代码还依赖相关副作用，也可能出问题。改完要检查寄存器类型和数据流。</p>
+<p><strong>模式四：插入日志或调试调用。</strong> 例如在方法开头打印日志，需要先确保有足够寄存器：</p>
+<div class="code">
+<div class="code-title">在方法开头插入 Log.d</div>
+<pre><code># 原本 .locals 1，现在要多用 v0、v1，可改为 .locals 2
+.method public sign(Ljava/lang/String;)Ljava/lang/String;
+    .locals 2
+
+    const-string v0, "DEMO"
+    const-string v1, "sign called"
+    invoke-static {v0, v1}, Landroid/util/Log;-&gt;d(Ljava/lang/String;Ljava/lang/String;)I
+
+    # ... 原来的代码 ...
+.end method</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>注意不要覆盖原来参数寄存器里还需要用的值；如果原方法本身已经用到 <code>v0</code>，要么改用更高编号的寄存器，要么先把原值保存/调整。新手建议先用 Frida 观察，再决定是否值得改 smali。</p>
+
+<h2 id="sec-5">AB03.5 寄存器与类型的坑</h2>
+<p>Dalvik 是有类型校验的虚拟机，很多「看起来语法对了」的补丁会在安装或启动时失败。常见错误和原因：</p>
 <div class="tbl"><table>
-<thead><tr><th>检查项</th><th>方法</th></tr></thead><tbody>
-<tr><td>寄存器数量是否足够</td><td>看 <code>.locals</code> 声明与最大寄存器编号</td></tr>
-<tr><td>类型是否匹配</td><td>invoke 的签名与参数、return 的类型一致</td></tr>
-<tr><td>是否破坏栈平衡</td><td>成对出现的 try/catch 与 move-exception 没被拆开</td></tr>
-<tr><td>label 是否有效</td><td>goto 目标 label 仍然存在</td></tr>
-<tr><td>回编译是否通过</td><td>smali 组装、apktool b 无错误</td></tr>
+<thead><tr><th>错误 / 现象</th><th>常见原因</th><th>修正</th></tr></thead><tbody>
+<tr><td><code>VerifyError: register v0 has type ...</code></td><td>寄存器里放的类型和后续指令要求不一致；或删了赋值导致未初始化</td><td>检查每条指令的输入类型，补上正确赋值</td></tr>
+<tr><td>修改后方法行为不对</td><td>寄存器冲突，覆盖了参数或已有局部变量</td><td>数清 <code>.locals</code>，用未占用寄存器；或把 <code>.locals</code> 增大</td></tr>
+<tr><td><code>move-result</code> 报错</td><td>前面没有合法调用，或者中间隔了别的指令</td><td><code>move-result</code> 必须紧跟 <code>invoke-*</code></td></tr>
+<tr><td>long/double 处理异常</td><td>wide 类型占两个连续寄存器</td><td>用 <code>move-result-wide</code>、<code>const-wide</code>，注意不要占用配对寄存器</td></tr>
+<tr><td>boolean 判断总不对</td><td>把 boolean 当成别的类型，或者使用了错误常量</td><td>boolean 用 0/1；<code>const/4</code> 足够</td></tr>
 </tbody></table></div>
+<p>一个实用技巧：改完后先用 <code>apktool b</code> 看能不能汇编通过；再安装启动并看 <code>adb logcat | grep -E "VerifyError|AndroidRuntime"</code>。如果运行时才报错，多半是类型流或控制流问题，而不是 apktool 本身。</p>
+
+<h2 id="sec-6">AB03.6 try/catch 与异常处理</h2>
+<p>smali 里的 try/catch 用指令标出来：</p>
+<div class="code">
+<div class="code-title">try/catch 的 smali 结构（示意）</div>
+<pre><code>.method public foo()V
+    .locals 1
+    :try_start
+    invoke-virtual {p0}, Ldemo/Demo;-&gt;mayThrow()V
+    :try_end
+    .catch Ljava/lang/Exception; {:try_start .. :try_end} :handler
+
+    return-void
+
+    :handler
+    move-exception v0
+    # 处理异常
+    return-void
+.end method</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>修改 try 块里的指令时，要注意标签范围（<code>:try_start .. :try_end</code>）是否仍然包住合法指令；在 handler 里 <code>move-exception</code> 必须紧跟异常入口。如果你只是改返回值或跳过调用，尽量别破坏原有的 try 结构；新增调用如果可能抛受检异常，要确认原方法是否声明了异常或是否需要放在 try 里。一般建议先小范围改，再看是否引入崩溃。</p>
+
+<h2 id="sec-7">AB03.7 字符串、数组与资源引用</h2>
+<p>字符串和资源是补丁里常见的数据来源：</p>
+<ul>
+<li><strong>字符串</strong>：<code>const-string v0, "hello"</code>；拼接常用 <code>StringBuilder</code> 的 <code>append</code>/<code>toString</code>；</li>
+<li><strong>数组</strong>：<code>new-array v0, v1, [I</code> 创建 int 数组；常量数组常用 <code>fill-array-data</code> 绑定数据表；</li>
+<li><strong>资源 ID</strong>：smali 里直接出现 <code>const v0, 0x7f0b0001</code> 这种常量，再用 <code>getString</code> 取字符串；ID 含义可用 <code>aapt2 dump resources</code> 反查；</li>
+<li><strong>静态字段</strong>：<code>sget-object v0, Ldemo/Const;-&gt;URL:Ljava/lang/String;</code> 读取全局配置，搜索字段名往往能找到关键常量或开关。</li>
+</ul>
+<p>很多逻辑的打开/关闭其实是一个静态 boolean 字段或开关方法，改一行 <code>sget-boolean</code> 或方法返回值就能改变行为。前提是先找到真正的判断点，避免改了不参与当前流程的副本。</p>
+
+<h2 id="sec-8">AB03.8 回编译前自检清单</h2>
+<p>改完 smali 不要直接打包安装，按这份清单过一遍：</p>
+<ol>
+<li><code>.locals</code> 数量是否足够、是否与使用的寄存器匹配？</li>
+<li>所有 <code>invoke</code> 后的 <code>move-result</code> 是否紧邻且类型匹配？</li>
+<li>跳转标签（如 <code>:cond_0</code>、<code>:try_start</code>）是否都还存在且拼写一致？</li>
+<li>有没有覆盖参数寄存器 <code>p0/p1</code> 里的值？</li>
+<li>boolean 返回值是不是 0/1；字符串返回值是否用了 <code>return-object</code>？</li>
+<li>试过 <code>apktool b</code> 能否无错回编？</li>
+<li>安装后看 logcat 有没有 <code>VerifyError</code>、<code>ClassNotFoundException</code>；实际走一遍目标流程。</li>
+</ol>
 <figure class="flow" data-key="ab03_patch">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -330,15 +421,16 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">保存修改前后 diff 与回归记录</span></div>
   </div>
 </figure>
-<h2 id="sec-8">AB03.8 本章自测</h2>
+<p><strong>AB03.9 本章自测：</strong></p>
 <ul>
-<li>smali 中 v 寄存器与 p 寄存器是什么关系？</li>
-<li>long/double 类型在 smali 寄存器里有什么特殊之处？</li>
-<li>四种常见补丁模式分别怎么下手？</li>
-<li>为什么直接改返回值可能引入回归问题？</li>
-<li>回编译前至少要做哪五项检查？</li>
+<li>smali 里 <code>p0</code> 和 <code>v0</code> 有什么区别？实例方法的 <code>p0</code> 是什么？</li>
+<li><code>.locals 2</code> 配一个双参数方法时，总共有几个寄存器？参数从哪开始？</li>
+<li><code>if-eqz v0, :cond_0</code> 表示什么？怎么把它条件反过来？</li>
+<li>跳过 <code>invoke</code> 调用时，为什么必须处理 <code>move-result</code>？</li>
+<li>插入日志时为什么要检查并可能修改 <code>.locals</code>？</li>
+<li>补丁安装后报 <code>VerifyError</code>，你会从哪几个方向排查？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>smali 修改要“小、准、可回退”。改之前先读懂寄存器和类型，改之后一定用回编译与真机验证兜底。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>smali 补丁的三门基本功：认清 v/p 寄存器与参数；掌握 const/invoke/if/move-result 这些高频指令；改完后检查寄存器、标签和类型。能不改 smali 时优先用 Frida 验证假设，确定需要静态修改后再动手，改完必须回编并实测。</div></aside>
 </article>
 <div class="pager"><a href="ab02-manifest-arsc.html"><span class="dir">上一讲</span>AB02 AndroidManifest 与 resources.arsc 深入</a><a href="ab04-sign.html" style="text-align:right"><span class="dir">下一讲</span>AB04 APK 签名方案 v1–v4 与重签名</a></div>
 </main>

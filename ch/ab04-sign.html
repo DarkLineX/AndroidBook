@@ -221,75 +221,142 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">AB04</span><h1>APK 签名方案 v1–v4 与重签名</h1><p class="ch-en">签名不只是 META-INF，v2 以后藏在 zip 的结构里</p></div>
-<p class="lead">Android 的 APK 签名经历了 v1（JAR）、v2（整包摘要）、v3（密钥轮转）、v4（增量签名）。理解每一代覆盖的范围，才能知道重打包后为什么会安装失败，以及签名校验在查什么。</p>
+<p class="lead">Android 的 APK 签名经历了 v1（JAR）、v2（整包摘要）、v3（密钥轮转）、v4（增量签名）。理解每一代覆盖的范围，才能知道重打包后为什么会安装失败，以及签名校验在查什么。这一讲从「签名的意义」讲到「重签名的正确顺序」。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>重打包后装不上，大多数时候不是 Manifest 的问题，是签名的问题。Android 7.0 之后默认优先校验 v2 签名，而 v2 签名覆盖整个 zip 的字节结构，任何改动——哪怕只是加一个文件——都会让旧签名失效。</p>
+<p>签名首先不是加密，而是<strong>防伪和身份</strong>。应用商店/系统通过签名证书判断「这个安装包是不是同一个开发者发的」以及「装上去之后有没有被改过」。</p>
+<p>你可以把 APK 想象成一封带火漆印的信：v1 是每一页单独盖章，v2 是整封信连同信封封口一起盖一个大章，v3 还支持「换印章但保留换章证明」，v4 则是给「边下边装」准备的一份外部校验清单。任何一个字节被改，章就对不上，系统就会拒绝安装或校验失败。</p>
 </div></aside>
-<h2 id="sec-1">AB04.1 签名方案总览</h2>
-<div class="tbl"><table>
-<thead><tr><th>方案</th><th>引入版本</th><th>覆盖范围</th><th>存放位置</th></tr></thead><tbody>
-<tr><td>v1 JAR</td><td>Android 1.0</td><td>zip 内每个文件摘要</td><td>META-INF/MANIFEST.MF、CERT.SF、CERT.RSA</td></tr>
-<tr><td>v2 APK Signing Block</td><td>Android 7.0</td><td>整包分块摘要 + 签名块</td><td>zip 中央目录前的签名块</td></tr>
-<tr><td>v3</td><td>Android 9</td><td>在 v2 基础上支持密钥轮转</td><td>同样在签名块里</td></tr>
-<tr><td>v4</td><td>Android 11</td><td>增量文件系统签名</td><td>.apk.idsig 附属文件</td></tr>
-</tbody></table></div>
-<aside class="note"><span class="note-tag">要点</span><div>一个 APK 可以同时带 v1 与 v2 签名。Android 7.0 以上优先看 v2/v3；只重签 v1 不改 v2，系统会认为签名不一致而拒绝安装。</div></aside>
-<h2 id="sec-2">AB04.2 v1：JAR 签名</h2>
-<p>v1 沿用 Java JAR 签名：<code>MANIFEST.MF</code> 记录每个文件的 SHA 摘要，<code>CERT.SF</code> 再对 MANIFEST 各段做摘要，<code>CERT.RSA</code>（或 .DSA/.EC）是证书与对 CERT.SF 的签名。</p>
-<p>它的弱点很明确：只校验“文件中列出的文件”，新增文件不在 MANIFEST 里就可能绕过；并且 META-INF 本身不参与保护。所以 v2 出现了。</p>
-<h2 id="sec-3">AB04.3 v2 / v3：APK Signing Block</h2>
-<p>v2 的签名块插在 zip 文件条目区与中央目录之间，包含：被签名内容的摘要、证书、签名算法、以及覆盖整包的签名值。它把 APK 分成三个部分（段 1：zip 条目数据；段 2：中央目录；段 3：中央目录结束记录），对每一段分块（1MB）计算摘要，再把这些摘要连同段长度一起签名。</p>
-<p>v3 的结构类似，多了“密钥轮转”能力：同一个 APK 里可以出现多个签名证书，并用旧密钥给新密钥签名，让 App 换签名后还能覆盖升级。</p>
-<div class="code">
-<div class="code-title">查看 APK 签名信息</div>
-<pre><code>apksigner verify --verbose --print-certs app.apk
-# 检查 sig version、证书指纹、是否通过 v1/v2/v3 校验</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-4">AB04.4 v4 与增量签名</h2>
-<p>v4 不改变 APK 内容，而是生成一个 <code>.apk.idsig</code> 附属文件，把包分成块，支持安装时只校验变化的部分。它主要用于增量安装（adb 或 Play）。手工重打包时通常不需要生成 v4，除非你要测试增量安装流程。</p>
-<h2 id="sec-5">AB04.5 apksigner、keystore 与 zipalign 顺序</h2>
-<p>重签名的标准工具链是 <code>apksigner</code>（Android SDK build-tools）配合 <code>zipalign</code>。顺序非常关键：<strong>先 zipalign，再 apksigner</strong>。反过来先签名再对齐，对齐过程会移动文件偏移，破坏 v2 签名。</p>
-<div class="code">
-<div class="code-title">完整重签流程</div>
-<pre><code># 1. 生成或复用 keystore
-keytool -genkeypair -keystore debug.jks -alias demo -keyalg RSA -keysize 2048 \
-        -validity 10000 -storepass android -keypass android -dname &quot;CN=Demo&quot;
 
-# 2. 对齐（4 字节边界，或 16KB page 对齐用于新版本原生库）
-zipalign -f -p 4 app-unsigned.apk app-aligned.apk
-
-# 3. 签名（同时启用 v1/v2/v3）
-apksigner sign --ks debug.jks --ks-key-alias demo \
-        --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-        --out app-signed.apk app-aligned.apk
-
-# 4. 校验
-apksigner verify --verbose app-signed.apk</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<aside class="note"><span class="note-tag">要点</span><div>新版本 Android 对 16KB 内存页有要求，原生库对齐可能需要 <code>zipalign -P 16</code>。遇到真机安装报“无法解析包”或 native 加载失败，先查对齐。</div></aside>
-<h2 id="sec-6">AB04.6 重打包后签名校验为什么失败</h2>
-<div class="tbl"><table>
-<thead><tr><th>现象</th><th>可能原因</th><th>处理</th></tr></thead><tbody>
-<tr><td>INSTALL_FAILED_UPDATE_INCOMPATIBLE</td><td>新旧签名证书不同，但包名相同</td><td>先卸载旧版，或使用同一 keystore</td></tr>
-<tr><td>INSTALL_PARSE_FAILED_NO_CERTIFICATES</td><td>没有签名或 v2 块损坏</td><td>重新 zipalign + 签名</td></tr>
-<tr><td>安装成功但启动闪退</td><td>App 自签名校验检测到签名变化</td><td>定位签名校验逻辑（见 AB05）</td></tr>
-<tr><td>Play 覆盖更新失败</td><td>签名不一致且未启用密钥轮转</td><td>使用原签名或走官方轮转</td></tr>
-<tr><td>v1 校验过、v2 校验失败</td><td>修改了 zip 但只重新签了 v1</td><td>用 apksigner 重签 v2/v3</td></tr>
-</tbody></table></div>
-<h2 id="sec-7">AB04.7 签名之外：渠道包与 v2 的坑</h2>
-<p>早期多渠道打包会把渠道号写入 <code>META-INF/channel_xxx</code> 空文件，这种做法的副作用就是：v2 签名出现后，往 META-INF 加文件会破坏 v2 签名。因此现代渠道方案改成写入 APK Signing Block 的 ID 值区（v2 签名块的 padding 区）或使用其他不破坏签名的方式。</p>
-<p>分析渠道包时如果看到 APK Signing Block 里有额外 ID（比如 0x71777777 一类），那不是签名，而是渠道信息。</p>
-<h2 id="sec-8">AB04.8 本章自测</h2>
+<h2 id="sec-1">AB04.1 为什么签名这么重要</h2>
+<p>Android 对签名的依赖贯穿整个安装和升级流程：</p>
 <ul>
-<li>v1、v2、v3、v4 签名分别覆盖什么范围？</li>
-<li>v1 签名的主要安全弱点是什么？</li>
-<li>为什么重打包必须“先 zipalign 后 apksigner”？</li>
-<li>签名不一致导致安装失败时怎么处理？</li>
-<li>渠道信息为什么不再建议写入 META-INF？</li>
+<li><strong>身份绑定</strong>：系统把「包名 + 签名证书」视为应用身份；同包名的新版本必须用同一张证书签名才能覆盖安装，否则会报 <code>INSTALL_FAILED_UPDATE_INCOMPATIBLE</code>；</li>
+<li><strong>完整性</strong>：签名覆盖 APK 内容，任何修改都要重新签名；否则安装时校验失败；</li>
+<li><strong>应用自检</strong>：App 可以读取自己的签名证书指纹，与服务端记录的指纹或硬编码的值比较，判断是不是原版包；</li>
+<li><strong>系统权限</strong>：系统签名级权限、厂商预装、企业分发都依赖证书校验。</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>签名是 Android 的信任根。重打包的任何改动都要重新走对齐与签名流程，并且要预料到 App 自身的签名校验会因此报警。</div></aside>
+<p>所以重打包时我们不是「绕开签名」，而是「用我们自己的证书重新签」，这会改变证书，从而触发系统的升级校验和 App 自己的证书指纹校验。理解这一点，后面的问题就有了统一解释。</p>
+
+<h2 id="sec-2">AB04.2 签名方案总览：v1–v4 各管什么</h2>
+<div class="tbl"><table>
+<thead><tr><th>方案</th><th>引入版本</th><th>签名对象</th><th>存放位置</th><th>特点</th></tr></thead><tbody>
+<tr><td>v1（JAR signing）</td><td>Android 1.x</td><td>每个文件条目单独摘要 + 签名文件</td><td><code>META-INF/</code> 下 <code>MANIFEST.MF</code>、<code>CERT.SF</code>、<code>CERT.RSA/.EC</code></td><td>兼容老系统；不覆盖 zip 元数据；较易被绕过/篡改</td></tr>
+<tr><td>v2</td><td>Android 7.0</td><td>整包内容 + zip 结构分块摘要</td><td>APK Signing Block（在 zip 中央目录之前）</td><td>改了 zip 任何部分都会失效；安装校验更快更严格</td></tr>
+<tr><td>v3</td><td>Android 9.0</td><td>同 v2，并支持签名密钥轮转</td><td>APK Signing Block，带 proof-of-rotation 属性</td><td>旧签名与新签名之间可提供继承证明</td></tr>
+<tr><td>v4</td><td>Android 11</td><td>基于 fs-verity 的 Merkle 树/增量校验</td><td>APK 外部 <code>.idsig</code> 文件</td><td>用于增量安装/流式校验，不嵌入 APK</td></tr>
+</tbody></table></div>
+<p>现在大多数 App 会同时使用 v1 + v2（或 v1 + v2 + v3），以保证老设备兼容和新设备严格校验。Android 11 起，targetSdk ≥ 30 的应用只签 v1 已经不允许安装，所以重打包时建议优先用支持 v2/v3 的 <code>apksigner</code>，不要再用老的 <code>jarsigner</code> 只签 v1。</p>
+
+<h2 id="sec-3">AB04.3 v1：JAR 签名是怎么工作的</h2>
+<p>v1 签名沿用 Java JAR 的格式，结构在 <code>META-INF/</code> 下：</p>
+<ul>
+<li><code>MANIFEST.MF</code>：列出每个文件（条目）的摘要，例如某个类或资源的 SHA-256 摘要；</li>
+<li><code>CERT.SF</code>：对 <code>MANIFEST.MF</code> 的各个段落再做摘要，并列出证书信息；</li>
+<li><code>CERT.RSA</code>（或 <code>CERT.EC</code> 等）：对 <code>CERT.SF</code> 的 PKCS#7 签名，里面带签名者的 X.509 证书。</li>
+</ul>
+<p>安装时系统用证书里的公钥验证 <code>CERT.RSA</code> 对 <code>CERT.SF</code> 的签名，再校验 <code>CERT.SF</code> 和 <code>MANIFEST.MF</code> 的摘要，最后验证每个文件条目的摘要。用命令可以看签名验证结果：</p>
+<div class="code">
+<div class="code-title">查看 v1 签名内容与验证</div>
+<pre><code>unzip -l demo.apk | grep META-INF
+# 查看 Manifest 摘要
+unzip -p demo.apk META-INF/MANIFEST.MF | head -20
+
+# 用 apksigner 统一验证（推荐）
+apksigner verify --verbose --print-certs demo.apk</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>v1 的局限是：它主要保护「每个文件的内容」，对 zip 结构本身的空白、注释、条目顺序等覆盖不完整，历史上出现过利用这一点绕过签名校验的方法。因此 Android 后续引入了覆盖整包的 v2。</p>
+
+<h2 id="sec-4">AB04.4 v2 / v3：APK Signing Block</h2>
+<p>从 Android 7 开始，APK 里多了一个特殊的结构 <strong>APK Signing Block</strong>，它位于所有 zip 条目之后、中央目录（Central Directory）之前。它不是普通文件，所以 <code>unzip -l</code> 列不出来；可以用 <code>apksigner verify</code> 或专门的解析工具查看。</p>
+<div class="code">
+<div class="code-title">APK 尾部结构（概念示意）</div>
+<pre><code>[ ZIP 条目数据... ]
+[ APK Signing Block ]            ← v2/v3 签名信息
+  [ size of block ]
+  [ ID-value pair: v2 签名 (0x7109871a) ]
+  [ ID-value pair: v3 签名 (0xf05368c0) ]
+  ...
+  [ size of block ]
+  [ magic: "APK Sig Block 42" ]
+[ ZIP Central Directory ]
+[ ZIP End of Central Directory ] ← EOCD 中还记录了 Signing Block 的偏移</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>v2 的做法是：把 APK 按 1MB 分块，对每一块计算摘要，再汇总成一个顶层摘要，然后用私钥签名；验证时同时检查 zip 条目、中央目录和 EOCD 的相关部分，并把 Signing Block 自身排除在摘要之外。这样只要 APK 内容或 zip 结构被改动，签名就会失效。v3 在 v2 的基础上增加了「密钥轮转」支持：新密钥可以用旧密钥签名的 proof-of-rotation 证明自己继承自旧证书，便于开发者更换签名密钥而不丢失升级关系。</p>
+<div class="code">
+<div class="code-title">确认 APK 用了哪些签名方案</div>
+<pre><code>apksigner verify --verbose --print-certs demo.apk
+# 输出中重点看：
+# Verified using v1 scheme (JAR signing): true/false
+# Verified using v2 scheme (APK Signature Scheme v2): true/false
+# Verified using v3 scheme (APK Signature Scheme v3): true/false
+# Signer #1 certificate SHA-256 digest: ...</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
+<h2 id="sec-5">AB04.5 v4 与增量签名</h2>
+<p>v4 签名不写进 APK，而是生成一个独立的 <code>.idsig</code> 文件，配合 <code>adb install --incremental</code> 做增量安装和校验。它使用类似 fs-verity 的 Merkle 树结构，让设备可以在下载过程中验证数据块。普通安装、重打包场景通常不需要手动处理 v4；如果你看到 APK 旁边有个 <code>app.apk.idsig</code>，知道它是「辅助校验文件」即可。重签名后旧的 <code>.idsig</code> 会失效，需要重新生成或忽略。</p>
+
+<h2 id="sec-6">AB04.6 重打包后签名校验为什么会失败</h2>
+<p>重打包后常见的报错和原因：</p>
+<div class="tbl"><table>
+<thead><tr><th>现象 / 报错</th><th>原因</th><th>处理</th></tr></thead><tbody>
+<tr><td><code>INSTALL_PARSE_FAILED_NO_CERTIFICATES</code></td><td>apktool 回编后没有签名</td><td>用 <code>apksigner</code> 签名并验证</td></tr>
+<tr><td><code>INSTALL_FAILED_UPDATE_INCOMPATIBLE</code></td><td>新包证书和手机上已装版本不同</td><td>先卸载旧版再安装测试包（会清数据）</td></tr>
+<tr><td>安装成功但 App 立即退出/提示非官方版本</td><td>App 自己校验签名证书指纹</td><td>这是应用层校验，需要定位校验逻辑（见 AB05）</td></tr>
+<tr><td><code>apksigner verify</code> 报 v2/v3 失败</td><td>签名后又改了 APK（如重新 zip 或加渠道信息）</td><td>确保修改/对齐完成后最后再签名</td></tr>
+<tr><td>安装时报 <code>Failed to extract native libraries</code> 或资源错</td><td>zipalign 没做或顺序错了</td><td>先 zipalign 再签名，不要反过来</td></tr>
+<tr><td>低版本能装，新系统不能装</td><td>targetSdk 较高但只签了 v1</td><td>用 apksigner 启用 v2/v3</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-7">AB04.7 完整重签名流程：keystore、zipalign、apksigner</h2>
+<p>如果只是自己测试，先生成一个测试签名（keystore）：</p>
+<div class="code">
+<div class="code-title">生成测试 keystore 并重签名</div>
+<pre><code># 1. 生成测试签名（只需做一次，妥善保存，后续升级测试包要用同一个）
+keytool -genkeypair -keystore demo.keystore -alias demo \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -storepass android -keypass android -dname "CN=Demo"
+
+# 2. 对齐（在签名之前做）
+zipalign -f -p 4 app_unsigned.apk app_aligned.apk
+
+# 3. 签名（默认会同时生成 v1/v2/v3，具体取决于参数与 minSdk）
+apksigner sign --ks demo.keystore --ks-key-alias demo \
+  --ks-pass pass:android --key-pass pass:android \
+  --out app_signed.apk app_aligned.apk
+
+# 4. 验证签名
+apksigner verify --verbose --print-certs app_signed.apk
+
+# 5. 安装测试（证书不同，先卸载旧包）
+adb uninstall com.demo.app
+adb install app_signed.apk</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>顺序很重要：<strong>修改 → zipalign → 签名 → 验证 → 安装</strong>。签名之后的任何字节修改（包括重新 zip、往 APK 尾部追加内容、改 Manifest 等）都会破坏 v2/v3 签名。如果你只签 v1 且没有对齐，部分设备可能能装，但会失去现代系统的完整性保护，也容易踩到 native 库加载问题。</p>
+
+<h2 id="sec-8">AB04.8 签名之外：渠道包与 v2 的坑</h2>
+<p>早期很多渠道包工具会把渠道号写进 APK 尾部注释或 <code>META-INF</code> 里的空文件，这在 v1 时代还能工作，但 v2 签名把整个 zip 结构都纳入了校验范围，直接改尾部会破坏 v2 签名，导致安装或校验失败。正确处理方式是：</p>
+<ul>
+<li>在签名<strong>之前</strong>写入渠道信息，再统一签名；</li>
+<li>或者使用专门支持 v2 的渠道打包方案（把渠道信息放进签名块/独立安全位置，并重新签名）；</li>
+<li>用 <code>apksigner verify</code> 确认最终包 v2/v3 仍然通过。</li>
+</ul>
+<p>另外，重签时不同的 <code>--min-sdk-version</code>、<code>--v1-signing-enabled</code> 等参数会影响最终启用的方案。测试时明确打印验证结果，别只看「安装成功」就以为签名没问题。</p>
+
+<h2 id="sec-9">AB04.9 本章自测</h2>
+<ul>
+<li>Android 签名解决的是「加密」还是「身份与完整性」？为什么同包名升级要求同一证书？</li>
+<li>v1 签名在 <code>META-INF/</code> 下通常有哪三个文件？它们各自的作用是什么？</li>
+<li>v2 签名放在 APK 的什么位置？为什么用 <code>unzip -l</code> 看不到它？</li>
+<li>v3 相比 v2 多了什么能力？v4 的签名文件放在哪里？</li>
+<li>重打包后出现 <code>INSTALL_FAILED_UPDATE_INCOMPATIBLE</code>，原因是什么？怎么处理？</li>
+<li>为什么必须「先 zipalign 再签名」，签名后再对齐会怎样？</li>
+<li>用 <code>apksigner</code> 验证签名时，怎么确认 v2/v3 是否启用以及证书指纹？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>签名的核心是身份与完整性：v1 逐个文件摘要，v2/v3 覆盖整包并支持密钥轮转，v4 是增量安装的辅助文件。重打包的正确顺序是修改 → zipalign → apksigner 签名 → verify 验证；任何签名后的字节改动都会破坏现代签名，App 自带的证书指纹校验则属于应用层检测，需要单独定位。</div></aside>
 </article>
 <div class="pager"><a href="ab03-smali.html"><span class="dir">上一讲</span>AB03 smali 与 Dalvik 指令补丁模式</a><a href="ab05-integrity.html" style="text-align:right"><span class="dir">下一讲</span>AB05 签名校验与完整性校验</a></div>
 </main>
