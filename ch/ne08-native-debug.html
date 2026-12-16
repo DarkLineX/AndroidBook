@@ -221,58 +221,141 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">NE08</span><h1>Native 调试与反调试：gdb/lldb、断点与信号</h1><p class="ch-en">用调试器看清运行时状态，也看清别人怎么阻止你调试</p></div>
-<p class="lead">静态分析告诉你“代码可能怎么走”，调试器告诉你“实际怎么走”。Android native 调试有两条主线：通过 gdbserver/lldb-server 连上进程，以及在应用内用 Frida/自研工具做动态观测。与此同时，App 也会用各种方式检测调试器。这一讲把调试流程和常见反调试放到同一张图上。</p>
+<p class="lead">静态分析告诉你「代码可能怎么走」，调试器告诉你「实际怎么走」。Android native 调试有两条主线：通过 lldb-server / gdbserver 连上进程，以及在进程内用 Frida 做动态观测。与此同时，App 也会用各种方式检测调试器。这一讲把调试流程和常见反调试放到同一张图上看。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-调试器像给奔跑的人装慢动作摄像机：能在某个瞬间暂停、看寄存器、单步、改内存；反调试则是在路上放镜子、数脚步，试图发现这台摄像机。
+<p>调试器就像给程序装了一个「暂停键 + 放大镜」：你可以让程序停在某一行，看看此刻每个寄存器是什么、内存里有什么，再一条条往下走。</p>
+<p>反调试则是程序在门口装了个「查监控」的保安：它检查自己是不是正在被盯着（例如看父进程、看某些状态文件），一旦发现就改变行为或直接退出。所以你经常遇到「静态看着没问题，一附加调试器就闪退」——那不是代码坏了，是检测被触发了。</p>
 </div></aside>
+
 <h2 id="sec-1">NE08.1 调试方式与准备</h2>
-<p>常见三种：<code>gdbserver :5039 --attach PID</code> 配合 host 的 gdb/IDA remote；<code>lldb-server</code> 配合 lldb；以及 Frida 的 attach/spawn 做脚本化调试。真机需要 adb forward 端口，userdebug/eng 版本或 root 权限更方便；商用设备可能限制 ptrace。</p>
-<p>附加前先确认 App 是 debuggable 还是 release：release 包可能开反调试、隐藏符号、ptrace 自保护。调试器尽量从启动前 attach（spawn）或在目标 slept 时附加，减少被早期检测发现的概率。</p>
-<h2 id="sec-2">NE08.2 断点：软件、硬件与 Frida</h2>
-<p>AArch64 没有 x86 的 <code>int3</code>，软件断点通常用 <code>BRK #0</code> 或替换指令为异常指令，触发 SIGTRAP 后由调试器恢复原指令并调整 PC。硬件断点使用调试寄存器（最多几个），不改代码，适合目标代码被 CRC 校验的场景。Frida 的 Interceptor 本质是 inline Hook，适合脚本化打印与修改参数。</p>
-<div class="tbl"><table>
-<thead><tr><th>方式</th><th>是否改代码</th><th>数量限制</th><th>适用场景</th></tr></thead><tbody>
-<tr><td>软件断点</td><td>是（临时替换指令）</td><td>不限</td><td>交互调试，需注意代码校验</td></tr>
-<tr><td>硬件断点</td><td>否</td><td>很少（通常 4–8 个）</td><td>强完整性检测、定位执行流</td></tr>
-<tr><td>Frida Hook</td><td>是（trampoline）</td><td>不限</td><td>脚本化观测、批量参数打印</td></tr>
-<tr><td>单步/Stalker</td><td>否/翻译</td><td>不限</td><td>短时跟踪，开销大</td></tr>
-</tbody></table></div>
-<h2 id="sec-3">NE08.3 信号与异常处理</h2>
-<p>调试器与目标之间通过 ptrace 事件交互：SIGTRAP 用于断点/单步，SIGSEGV 表示非法内存访问，SIGILL 可能是非法指令或断点。目标进程如果注册了信号处理器，会改变调试器看到的行为；有些反调试会故意触发信号，看进程是否按预期崩溃，从而判断是否有调试器接管。</p>
-<p>在 gdb/lldb 中可用 <code>handle SIGSEGV nostop noprint pass</code> 让特定信号透传给目标，或用 <code>catch syscall ptrace</code> 观察目标自己的 ptrace 调用。注意 Android 的 tombstone 和 linker 也会参与信号处理，崩溃不一定是你断点的问题。</p>
-<h2 id="sec-4">NE08.4 常见反调试手段</h2>
-<ul>
-<li><strong>读取 /proc/self/status 的 TracerPid</strong>：非 0 表示被调试。</li>
-<li><strong>ptrace 自附加</strong>：自己 <code>PTRACE_TRACEME</code>，让其他调试器无法附加。</li>
-<li><strong>多线程互相监控</strong>：子线程检查主线程状态或设置定时器。</li>
-<li><strong>断点扫描</strong>：检查代码段是否出现异常指令或与原始哈希不一致。</li>
-<li><strong>时序检测</strong>：测量关键函数执行时间，单步/断点会让耗时暴增。</li>
-<li><strong>信号与异常行为</strong>：故意触发异常，观察是否被调试器吞掉或改变流程。</li>
-<li><strong>硬件断点/调试寄存器检测</strong>：读取调试寄存器或 /proc 信息。</li>
-</ul>
-<h2 id="sec-5">NE08.5 绕过思路与原则</h2>
-<p>反调试点通常分三类：读取环境信息（TracerPid、status、maps、调试寄存器）、主动探测（ptrace、断点扫描、时序）和流程干扰（信号、子进程、双进程守护）。对于学习与研究，优先用动态 Hook 修改返回值或隐藏信息（如 hook <code>fopen/open</code> 过滤 status 文件），其次才 patch 分支。</p>
-<aside class="note"><span class="note-tag">要点</span><div>不要在 release 包上盲目挂调试器：先 logcat 看崩溃栈，判断是反调试、完整性校验还是调试器本身导致。修改越少越稳定，且要留着随时恢复。</div></aside>
-<h2 id="sec-6">NE08.6 调试计划模板</h2>
+<p>Android native 调试前先确认三件事：</p>
 <ol>
-<li>明确目标：找算法入口、看参数、还是定位检测点。</li>
-<li>选工具：交互看寄存器用 gdb/lldb，脚本化打印用 Frida。</li>
-<li>选时机：进程启动前 spawn 还是运行后 attach。</li>
-<li>设置断点/观测点：优先硬件断点或导出函数，减少代码修改。</li>
-<li>记录：每次命中时的线程、寄存器、内存、调用栈。</li>
-<li>验证：改完后在无调试器环境复测，确认不是“调试器一关就崩”。</li>
+<li><strong>目标进程能不能被调试</strong>：自己开发的 debuggable App 可以直接用 Android Studio / lldb 调试；分析第三方 App 通常需要 root，并处理 SELinux 权限限制。</li>
+<li><strong>设备上有没有调试服务</strong>：常见的是 <code>lldb-server</code>（新 NDK 自带）或 <code>gdbserver</code>；把它们 push 到 <code>/data/local/tmp/</code> 并 chmod 755。</li>
+<li><strong>架构要对</strong>：目标进程是 arm64-v8a 就用 arm64 版本的 lldb-server/gdbserver；32 位 so 要用 32 位版本。拿错架构会连不上或无法下断点。</li>
 </ol>
-<h2 id="sec-7">NE08.7 多线程与崩溃排查</h2>
-<p>native 崩溃先看 logcat 的 tombstone：崩溃地址、寄存器、backtrace、映射表。没有符号时用 <code>addr2line</code> 和 <code>llvm-symbolizer</code> 结合 unstripped 库还原行号。多线程调试时用 <code>info threads</code>/<code>thread apply all bt</code> 看所有线程，别只盯着当前线程。</p>
-<p>如果调试器一附加就闪退，先怀疑反调试；如果只有某个断点触发崩溃，检查该地址是否为 Thumb/ARM64 指令边界、是否被壳解密改写、是否在信号处理路径上。</p>
-<h2 id="sec-8">NE08.8 本章自测</h2>
+<p>以 lldb 为例，典型连接流程是：设备上启动 lldb-server 监听端口，电脑通过 <code>adb forward</code> 把端口转发到本机，然后 lldb 远程连接：</p>
+<div class="code">
+<div class="code-title">adb + lldb-server 连接（示意）</div>
+<pre><code># 1. 推送并赋权限（路径按实际 NDK 版本调整）
+adb push lldb-server /data/local/tmp/lldb-server
+adb shell chmod 755 /data/local/tmp/lldb-server
+
+# 2. 在设备上启动平台模式并监听 1234 端口
+adb shell su -c "/data/local/tmp/lldb-server platform --listen *:1234 --server"
+
+# 3. 电脑端端口转发
+adb forward tcp:1234 tcp:1234
+
+# 4. 电脑端 lldb 连接
+lldb
+(lldb) platform select remote-android
+(lldb) platform connect connect://localhost:1234
+(lldb) process attach --pid &lt;目标pid&gt;
+(lldb) image list libdemo.so</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>如果使用 gdbserver，流程类似：设备上 <code>gdbserver :1234 --attach &lt;pid&gt;</code>，电脑上 <code>adb forward tcp:1234 tcp:1234</code>，再 <code>gdb</code> 里 <code>target remote localhost:1234</code>。如果 attach 失败，先查是不是 ptrace 被拒绝、SELinux 拦截、或目标进程做了反调试；不要第一反应就怀疑端口。</p>
+
+<h2 id="sec-2">NE08.2 断点：软件断点、硬件断点与 Frida</h2>
+<p>断点的本质是「当程序执行到某个地址时，把控制权交给调试器」。常见实现有三种：</p>
+<div class="tbl"><table>
+<thead><tr><th>类型</th><th>原理</th><th>优点 / 限制</th></tr></thead><tbody>
+<tr><td>软件断点</td><td>把目标地址上的指令临时替换成断点异常指令（如 AArch64 的 <code>brk</code>）</td><td>数量不限；会改代码，可能被完整性校验发现；断点触发后要恢复原指令</td></tr>
+<tr><td>硬件断点</td><td>用 CPU 调试寄存器监视地址，不改内存</td><td>不修改代码，但数量很少（通常几个）；需要调试器和内核支持</td></tr>
+<tr><td>Frida <code>Interceptor</code></td><td>通过 inline Hook 改函数入口，不依赖调试器</td><td>使用方便；能读写参数；同样可能被检测</td></tr>
+</tbody></table></div>
+<p>在 lldb 里设置断点，先要拿到运行时地址。so 是位置无关的，符号地址 = 模块基址 + 文件偏移：</p>
+<div class="code">
+<div class="code-title">lldb 下断点的常用方式</div>
+<pre><code>(lldb) image list libdemo.so        # 找到基址，例如 0x7a1b200000
+(lldb) breakpoint set --name Java_com_demo_Native_sign
+(lldb) breakpoint set --address 0x7a1b200000+0x5678
+(lldb) breakpoint list
+(lldb) continue
+
+# 命中断点后
+(lldb) register read x0 x1 x2 x3
+(lldb) memory read --format x --size 8 0x...
+(lldb) thread step-inst         # 单步一条汇编
+(lldb) thread step-over         # 单步并跳过调用
+(lldb) bt                        # 调用栈</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>调试器里的单步分得很细：<code>step-inst</code> 是执行一条指令，<code>step-over</code> 是把当前行/函数调用当作一步跳过，<code>step-in</code> 是进入函数。对反汇编调试，最常用的是单步指令和执行到某个地址（<code>breakpoint set -a</code> 后 continue）。如果断点没有命中，先去 <code>/proc/&lt;pid&gt;/maps</code> 确认模块基址有没有看错、架构有没有看错；ARM32/Thumb 还要检查地址模式和符号最低位。</p>
+
+<h2 id="sec-3">NE08.3 信号与异常处理</h2>
+<p>调试时你会频繁遇到信号：</p>
 <ul>
-<li>软件断点和硬件断点的原理与限制分别是什么？</li>
-<li>TracerPid 检测和 ptrace 自附加分别如何工作？</li>
-<li>目标进程注册信号处理器会如何影响调试器？</li>
-<li>如何用最小改动绕过一个只检查 TracerPid 的反调试？</li>
-<li>native 崩溃日志里最重要的字段有哪些？如何还原符号？</li>
+<li><strong>SIGTRAP</strong>：软件断点触发、单步完成，或者程序主动执行了陷阱指令；</li>
+<li><strong>SIGSEGV</strong>：非法内存访问，常见崩溃；</li>
+<li><strong>SIGILL</strong>：执行了非法指令，可能是架构/模式选错、代码被破坏或 anti-debug 的陷阱；</li>
+<li><strong>SIGBUS</strong>：内存对齐错误或映射问题（与文件映射相关时常见）。</li>
 </ul>
+<p>调试器默认会在这些信号发生时停下来，让你查看现场。Android 崩溃时系统还会生成 tombstone，记录崩溃地址、寄存器、调用栈和内存映射。查看方式：</p>
+<div class="code">
+<div class="code-title">查看崩溃日志与 tombstone</div>
+<pre><code>adb logcat -b crash -d | tail -100
+adb shell ls /data/tombstones/
+# 需要 root 才能读取部分 tombstone 文件</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>如果程序主动设置了自己的信号处理函数，调试器看到的可能不是崩了，而是它捕获信号后继续跑。遇到「断点/异常后行为很奇怪」，先确认程序有没有安装 <code>sigaction</code> 处理 SIGSEGV/SIGTRAP，或者有没有用 <code>raise</code> 做反调试。</p>
+
+<h2 id="sec-4">NE08.4 常见反调试手段</h2>
+<p>反调试检测大致分成「看自己状态」和「看环境异常」两类。常见的有：</p>
+<div class="tbl"><table>
+<thead><tr><th>手段</th><th>它检查什么</th><th>现象</th></tr></thead><tbody>
+<tr><td>读取 <code>/proc/self/status</code> 的 <code>TracerPid</code></td><td>是否有调试器作为父/追踪者</td><td>一 attach 就退出或走假逻辑</td></tr>
+<tr><td><code>ptrace(PTRACE_TRACEME)</code> 再判断返回值</td><td>自己是否已经被别的追踪者占用</td><td>调试器下 ptrace 失败，可据此判断</td></tr>
+<tr><td>检查进程名 / 端口 / 调试器文件</td><td>有没有 gdbserver、lldb-server、Frida 等</td><td>检测到就退出或改变算法结果</td></tr>
+<tr><td>时序检测</td><td>调试/插桩让执行时间变长</td><td>某些路径变慢后触发异常行为</td></tr>
+<tr><td>代码完整性校验</td><td>软件断点或 inline Hook 改了代码</td><td>断点命中后崩溃、校验失败</td></tr>
+<tr><td>JDWP / Java 层调试标志</td><td>Java 层是否可调试、是否挂载调试器</td><td>跨 Java/Native 的反调试</td></tr>
+<tr><td>信号与环境异常</td><td>奇怪的信号、异常处理器、父进程关系</td><td>调试时行为不一致</td></tr>
+</tbody></table></div>
+<p>一个最简单的 TracerPid 检查伪代码就是打开 <code>/proc/self/status</code>，找 <code>TracerPid:</code> 后面的数字，非 0 就认为被调试。真实 App 往往把多个检查拆成小函数，分散调用，或者把结果加密后参与业务计算，所以你不能只搜一个固定字符串就以为找全了。</p>
+
+<h2 id="sec-5">NE08.5 绕过思路与原则</h2>
+<p>面对反调试，按下面顺序推进通常最省时间：</p>
+<ol>
+<li><strong>先确认是哪一个检查在起作用</strong>：在 attach 前后对比行为，看是启动就退出、执行到某一步才退出，还是结果变了但没退出。</li>
+<li><strong>定位检查函数</strong>：在静态里搜 <code>TracerPid</code>、<code>/proc/self/status</code>、<code>ptrace</code>、<code>fopen</code>/<code>open</code>/<code>fgets</code> 等关键词，看交叉引用；运行时用 <code>frida-trace</code> 跟踪 <code>open/openat/fopen/strstr/strcmp</code> 等调用。</li>
+<li><strong>用最小改动验证你的判断</strong>：先只改一个检查的返回值（例如让检测函数恒返回 false），确认问题是否消失；不要一次 patch 很多处，否则分不清因果。</li>
+<li><strong>注意检查可能被多次调用或互相校验</strong>：一个检查被绕过，另一个检查可能发现异常；必要时跟踪检查结果的流向。</li>
+<li><strong>处理时序类检测</strong>：减少断点数量、避免长时间 Stalker、只在必要时 attach；但不要用「加 sleep」掩盖问题，先定位真正的检测点。</li>
+<li><strong>保留合规边界</strong>：只在授权目标上练习，记录改动点，避免破坏业务行为和造成设备环境不可恢复。</li>
+</ol>
+<p>常用观测命令：用 <code>frida-trace</code> 跟踪文件/字符串函数，或在关键函数上打印 <code>Thread.backtrace</code> 找到调用来源。例如：</p>
+<div class="code">
+<div class="code-title">跟踪文件相关调用（Frida）</div>
+<pre><code>frida-trace -U -f com.demo.app -i open -i openat -i fopen -i strstr -i strcmp</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>看到可疑调用后，回到 IDA/Ghidra 找交叉引用，往往能定位到集中做检测的函数。比起盲目改系统文件或改内核，这种「观察 → 定位 → 最小 patch → 验证」的流程可靠得多。</p>
+
+<h2 id="sec-6">NE08.6 调试计划模板</h2>
+<p>每次调试前先写一个短计划，能避免在断点里迷路：</p>
+<div class="tbl"><table>
+<thead><tr><th>步骤</th><th>要确认的事</th><th>记录内容</th></tr></thead><tbody>
+<tr><td>1. 复现</td><td>稳定触发目标行为（登录、点按钮、启动）</td><td>包名、版本、操作步骤、日志时间点</td></tr>
+<tr><td>2. 定位</td><td>目标函数地址、模块基址、调用栈</td><td>基址、偏移、命中断点的线程</td></tr>
+<tr><td>3. 观察</td><td>入口参数和返回值是否符合预期</td><td>寄存器 x0-x7、关键内存内容</td></tr>
+<tr><td>4. 单步</td><td>关键分支走向、是否有异常调用</td><td>跳转地址、比较指令结果</td></tr>
+<tr><td>5. 验证</td><td>静态假设是否被证实</td><td>日志/截图/内存快照</td></tr>
+<tr><td>6. 清理</td><td>断点、Hook、调试进程是否退出</td><td>恢复环境，避免影响下一次实验</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-7">NE08.7 多线程与崩溃排查</h2>
+<p>Native 崩溃时最有用的是「现场三件套」：崩溃地址、寄存器、调用栈。Android 的 tombstone 或 logcat 会给出这些信息。排查时注意：</p>
+<ul>
+<li><strong>崩溃地址落在哪个模块</strong>：用 maps 或 <code>image list</code> 对照崩溃地址，确定是 <code>libdemo.so</code> 的哪个偏移；</li>
+<li><strong>多线程问题</strong>：断点默认只停一个线程，其他线程可能继续运行导致时序变化。lldb 可以用 <code>thread list</code> 查看所有线程，<code>thread select</code> 切换；必要时使用 <code>process interrupt</code> 或线程感知的断点；</li>
+<li><strong>偶现崩溃</strong>：可能是并发 Hook、竞态或检测逻辑触发，先用日志确认崩溃前最后执行到哪，再决定是否暂停所有线程或用硬件断点；</li>
+<li><strong>Frida 脚本崩溃</strong>：在 <code>onLeave</code> 里调用原函数、参数类型不对、或 Hook 了被频繁调用的函数，都可能导致异常；先缩小 Hook 范围，只打印不调用。</li>
+</ul>
+<p>遇到 <code>SIGSEGV</code> 时，不要只盯着崩溃那一行；看它是在读哪个寄存器、该寄存器是从哪里来的，通常真正的错误在更早的一条指令（比如空指针、偏移算错、结构体布局猜错）。</p>
+
 <figure class="flow" data-key="ne08_debug">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -291,7 +374,16 @@
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">选择隐藏信息或最小 patch 并复测</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>调试器的价值在于验证运行时假设：先选对工具与时机，再用断点/信号/内存观察定位问题。反调试并不可怕，先识别它读的是什么、走了哪条分支，再选择隐藏、返回原值或最小 patch。</div></aside>
+<h2 id="sec-8">NE08.8 本章自测</h2>
+<ul>
+<li>软件断点、硬件断点、Frida Hook 在实现上有什么不同？各自可能被什么检测发现？</li>
+<li>为什么 so 下断点需要先查模块基址？运行时地址怎么算？</li>
+<li>SIGTRAP、SIGSEGV、SIGILL 分别常见于什么场景？</li>
+<li><code>TracerPid</code> 检测的原理是什么？你会怎么定位它在哪执行？</li>
+<li>遇到「attach 就退出」的反调试，你的排查顺序是什么？</li>
+<li>多线程崩溃排查时，为什么只看一个线程的调用栈可能不够？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>调试器是验证静态假设的工具，不是替代思考的按钮。先明确要观察什么，再用断点、单步和内存查看拿证据；遇到反调试，先判断检测点在哪，再做最小改动验证，最后清理环境。记住：能稳定复现和记录现场，比一次「碰巧跑通」更有价值。</div></aside>
 </article>
 <div class="pager"><a href="ne07-so-pack.html"><span class="dir">上一讲</span>NE07 so 加固、ELF 混淆与内存 dump 修复</a><a href="ab01-structure.html" style="text-align:right"><span class="dir">下一讲</span>AB01 APK / AAB / APKS 的结构与解包</a></div>
 </main>

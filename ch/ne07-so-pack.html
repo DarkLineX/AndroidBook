@@ -221,57 +221,115 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">NE07</span><h1>so 加固、ELF 混淆与内存 dump 修复</h1><p class="ch-en">当静态文件不可信时，如何从内存还原可分析的 so</p></div>
-<p class="lead">企业壳和 SDK 保护经常把 so 也一起加固：抹符号、压缩/加密段、运行时解密、甚至把关键逻辑搬到 VMP。此时磁盘上的文件只负责“启动”，真正代码在内存里才出现。这一讲讲常见保护形态和从内存 dump 到可分析 ELF 的修复流程。</p>
+<p class="lead">企业壳和 SDK 保护经常把 so 也一起加固：抹符号、压缩或加密段、运行时解密，甚至把关键逻辑搬到 VMP。此时磁盘上的文件只负责「启动」，真正代码在内存里才出现。这一讲讲常见保护形态，以及从内存 dump 到可分析 ELF 的基本流程和局限。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-这就像收到一个上锁的工具箱：箱子里真正的工具要在运行时才展开。你要做的不是砸锁，而是等它展开后拍下布局，再把散落的零件重新装回一份能读的图纸。
+<p>普通 so 像一本印好的书，打开就能读；加固后的 so 像一本只印了目录和「请到前台领取正文」的册子，真正的正文要等程序启动后，由壳在内存里现场印出来。</p>
+<p>所以分析加固 so 的思路通常不是硬啃磁盘上那份假文件，而是<strong>等程序把正文印出来，再从内存里拍一张照片</strong>。但照片和原书排版不一定一样：内存里有些段合并了、指针已经填成绝对地址、某些数据只存在于运行态。把照片重新装订成 IDA 能读的 ELF，就是「dump 修复」。</p>
 </div></aside>
+
 <h2 id="sec-1">NE07.1 常见的 so 保护手段</h2>
-<ul>
-<li><strong>符号与节表剥离</strong>：strip 掉 <code>.symtab</code>、修改节名或删除 section header，增加静态定位成本。</li>
-<li><strong>段加密/压缩</strong>：把 <code>.text</code> 或自定义段加密，运行时在 <code>.init_array</code>/JNI_OnLoad 中解密。</li>
-<li><strong>自定义 linker / 壳 so</strong>：自己解析 ELF、映射段、处理重定位，绕过系统 linker 的可见性。</li>
-<li><strong>OLLVM 与控制流混淆</strong>：平坦化、虚假控制流、间接跳转、字符串加密，让反编译难以阅读。</li>
-<li><strong>VMP / 自定义字节码</strong>：关键函数翻译成私有指令，由解释器执行，native 指令里只剩 dispatcher。</li>
-<li><strong>反调试与完整性校验</strong>：检测 tracer、断点、代码修改，校验自身段哈希。</li>
-</ul>
+<p>先学会从现象判断大致是哪类保护，别一上来就埋头改字节：</p>
+<div class="tbl"><table>
+<thead><tr><th>保护手段</th><th>你看到的现象</th><th>分析方向</th></tr></thead><tbody>
+<tr><td>strip 符号</td><td><code>.symtab</code> 消失，只剩部分 <code>.dynsym</code> 或导出极少</td><td>从导出函数、字符串、init_array 反推</td></tr>
+<tr><td>抹节表 / 改节名</td><td><code>readelf -S</code> 为空或节名混乱</td><td>看程序头 <code>readelf -l</code> 和动态段是否还在</td></tr>
+<tr><td>压缩 / 加密段</td><td>文件体积小、熵很高，运行后内存里代码才出现</td><td>运行时 dump 解密后的代码段</td></tr>
+<tr><td>自定义 linker / 隐藏 so</td><td><code>/proc/pid/maps</code> 里看不到常规 ELF 映射，或映射为匿名内存</td><td>从壳的加载流程或内存扫描定位真实模块</td></tr>
+<tr><td>反调试 / 反 dump</td><td>一 attach 就退出、检测 TracerPid、检测内存被读</td><td>先处理检测，再做 dump</td></tr>
+<tr><td>VMP / 自定义虚拟机</td><td>代码段只有解释器循环，业务逻辑变成数据</td><td>跟踪解释器、找 Handler 表；dump 本身不够</td></tr>
+</tbody></table></div>
+<p>注意这些手段可以叠加：一个商业壳可能同时抹符号、加密段、加反调试。<strong>先分清楚「文件本身是加密的」还是「加载后代码才解密」</strong>，这决定了你是在磁盘上改，还是必须到运行时看。</p>
+
 <h2 id="sec-2">NE07.2 内存里的真实布局</h2>
-<p>运行时先看 <code>/proc/self/maps</code>：目标 so 的每个映射段（r-xp、rw-p）地址范围、偏移和权限。加固 so 常见现象是磁盘上 <code>.text</code> 很小而内存中可执行区域更大，或者出现匿名可执行映射（JIT/解密代码）。用 Frida <code>Process.enumerateRanges</code> 或 <code>Memory.scan</code> 可以定位。</p>
-<p>dump 前先确认解密已经完成：在 JNI_OnLoad 之后、业务函数调用前抓取；如果只 dump 了还没解密的段，得到的仍是密文。可以比对内存页与磁盘文件字节差异，差异大的段就是运行时改写过。</p>
-<h2 id="sec-3">NE07.3 从内存 dump 到可解析 ELF</h2>
-<p>直接 <code>dd</code>/Frida dump 一段内存得到的往往是“扁平镜像”，不是完整 ELF：文件头可能在，但程序头里的 <code>p_offset</code> 与文件偏移不再对应，节表可能被抹掉，BSS 段需要按 memsz 补零。修复目标是让 readelf/IDA/Ghidra 能重新解析：恢复 ELF 头与程序头、按 vaddr 对齐重建文件偏移、补上缺失的节表或至少保证段可映射。</p>
-<p>常用工具 SoFixer 等会读取 dump 的 ELF 头和 program header，按内存布局重排文件；但不同壳破坏方式不同，工具不是万能的。手工修复时先验证 ELF magic、<code>e_phoff/e_phnum</code>、各 PT_LOAD 的 <code>p_vaddr/p_offset/p_filesz/p_memsz</code> 是否自洽，再用 readelf 校验。</p>
+<p>了解内存布局是 dump 的前提。对一个已经加载的 so，<code>/proc/&lt;pid&gt;/maps</code> 会显示若干段映射，例如：</p>
 <div class="code">
-<div class="code-title">检查 dump 的基本命令</div>
-<pre><code>xxd -l 64 dumped.bin
-readelf -h dumped.bin
-readelf -lW dumped.bin</code></pre>
+<div class="code-title">maps 中的 so 映射（示意）</div>
+<pre><code>7a1b200000-7a1b220000 r-xp 00000000 fd:04 12345  /data/app/.../lib/arm64/libdemo.so
+7a1b220000-7a1b230000 r--p 00020000 fd:04 12345  /data/app/.../lib/arm64/libdemo.so
+7a1b230000-7a1b234000 rw-p 00030000 fd:04 12345  /data/app/.../lib/arm64/libdemo.so</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<h2 id="sec-4">NE07.4 重定位与符号修复</h2>
-<p>如果壳在加载时自行做了重定位或修复了 GOT，内存镜像里的指针已经是运行时地址，重新当静态文件分析会出现大量绝对地址。修复时需要区分：哪些是原始相对偏移、哪些是运行时回填的绝对地址。通常结合磁盘原文件的动态段（<code>DT_RELA</code>、<code>DT_JMPREL</code>）和内存内容，按重定位表把运行时地址减回基址或还原成符号引用。</p>
-<p>没有符号表时，导出表（<code>.dynsym</code>）通常还在，因为 ART 和 linker 需要它；内部函数只能靠字符串、调用图和动态 trace 命名。JNI 动态注册表也是恢复入口的好线索。</p>
-<h2 id="sec-5">NE07.5 指令还原与反混淆</h2>
-<p>如果只是段加密，解密后 dump 出来就是正常 ARM64 指令；如果是 OLLVM 或 VMP，dump 只能拿到混淆后的代码或解释器字节码。这时静态还原往往是“读指令 + 动态 trace + 符号执行”组合：用 Stalker 记录真实执行路径，把间接跳转目标收集起来，再回到反汇编器手工建跳转表。</p>
-<p>VMP 场景下，先定位 dispatcher（通常是一个大循环 + 跳转表 + 取指指针），再 dump 字节码数组和 handler 表，按指令格式逐条还原；这条路线与第十一部的 VMP 章节衔接，工具可复用。</p>
-<h2 id="sec-6">NE07.6 反 dump 与检测</h2>
-<p>壳会检测：<code>/proc/self/maps</code> 是否被读取、是否有 <code>ptrace</code>、自身内存页是否被改权限、代码段哈希是否变化、是否出现匿名可执行映射、调试寄存器是否被设置。对抗思路是减少可见痕迹：用系统调用直接读 maps、在目标进程内完成 dump 而不 attach、避免长时间保持可疑页权限，并在修改后恢复页属性。</p>
-<p>但也要评估投入产出：如果只是学习算法，动态 Hook 关键函数或 trace 调用往往比完整还原 ELF 更省时间；只有在需要批量静态分析或做离线研究时，完整 dump 修复才值得。</p>
-<h2 id="sec-7">NE07.7 评估：什么时候值得静态还原</h2>
-<div class="tbl"><table>
-<thead><tr><th>目标</th><th>推荐路线</th><th>原因</th></tr></thead><tbody>
-<tr><td>只取一个算法/密钥</td><td>动态 Hook + trace</td><td>成本低，不必修复整份 so</td></tr>
-<tr><td>批量分析多个样本</td><td>dump + ELF 修复 + 自动化</td><td>一次投入可复用</td></tr>
-<tr><td>定位检测点</td><td>动态插桩 + 行为差分</td><td>检测常依赖运行时环境</td></tr>
-<tr><td>研究壳实现</td><td>dump + 自定义 linker/壳分析</td><td>需要完整内存布局与加载流程</td></tr>
-</tbody></table></div>
-<h2 id="sec-8">NE07.8 本章自测</h2>
+<p>这说明 so 通常被映射成几个权限不同的区域：代码段 <code>r-xp</code>、只读数据 <code>r--p</code>、可读写数据 <code>rw-p</code>。段与段之间可能有空洞，也可能有匿名映射（没有文件路径）。加固壳可能把解密后的代码放到匿名可执行内存里，或者修改原映射的权限。</p>
+<p>用 Frida 可以快速拿到模块的基址、大小和路径：</p>
+<div class="code">
+<div class="code-title">枚举模块并查看范围</div>
+<pre><code>Process.enumerateModules().forEach(function (m) {
+  if (m.name.indexOf('libdemo') !== -1) {
+    console.log(m.name, 'base=' + m.base, 'size=' + m.size, m.path);
+  }
+});</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>注意 <code>Process.findModuleByName</code> 通常只列出 linker 记录在案的模块；如果壳自己映射了匿名内存或隐藏了 so，可能不在模块列表里，需要从 <code>/proc/pid/maps</code> 找可疑的 <code>r-xp</code> 匿名区域，再结合调用栈或内存搜索定位。</p>
+
+<h2 id="sec-3">NE07.3 从内存 dump 到可解析 ELF</h2>
+<p>最直接的做法是把模块从基址开始的整段内存读出来保存。用 Frida：</p>
+<div class="code">
+<div class="code-title">把模块内存 dump 到设备文件</div>
+<pre><code>var m = Process.findModuleByName('libdemo.so');
+if (!m) {
+  console.log('module not found');
+} else {
+  var data = m.base.readByteArray(m.size);
+  var f = new File('/data/local/tmp/libdemo_dump.bin', 'wb');
+  f.write(data);
+  f.close();
+  console.log('dumped', m.size, 'bytes');
+}</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>在手机上执行脚本后，用 <code>adb pull /data/local/tmp/libdemo_dump.bin</code> 取回。但这时你拿到的只是一段「内存镜像」，不是能直接加载的 ELF：</p>
 <ul>
-<li>常见 so 加固手段有哪些？哪些只影响静态分析，哪些影响动态行为？</li>
-<li>为什么内存 dump 出来不能直接当 ELF 打开？需要修复什么？</li>
-<li>dump 时机应该选在哪里？如何确认解密已经完成？</li>
-<li>壳如何检测被 dump？可以从哪些痕迹规避？</li>
-<li>什么场景下不值得做完整 so 还原？</li>
+<li><strong>文件头可能不对</strong>：内存基址对应文件偏移 0，但各段在内存里的地址可能按页展开，不能直接按原文件偏移拼回去；</li>
+<li><strong>存在空洞</strong>：不同段之间可能有未映射页，读出来可能是全 0 或不可访问，直接按整块复制会失败或引入错误数据；</li>
+<li><strong>重定位已经应用</strong>：内存里 GOT、数据指针已经填成了运行时绝对地址，文件里的重定位表还在，但两者不一致；</li>
+<li><strong>权限不同</strong>：内存里可能某段被改成了 RWX，或代码段被 mprotect 过，和原文件程序头不一致。</li>
 </ul>
+<p>因此通常有两种处理方式：</p>
+<ol>
+<li><strong>按运行时地址直接分析</strong>：在 IDA 里用「加载为二进制」或手动指定段映射，把基址设成 dump 时的基址，让每个段放在对应地址。这样不需要修复成可加载 ELF，只要能看反汇编就行；缺点是地址不是标准的文件偏移，脚本和交叉引用要按段处理。</li>
+<li><strong>重建 ELF 结构</strong>：按程序头重新组织文件，把每个 <code>PT_LOAD</code> 段从 dump 里按虚拟地址切出来写回文件偏移，修正 ELF 头、程序头、动态段和段表。有些工具（如针对特定壳的 so 修复工具）能自动做这一步，但不同 Android 版本/壳差异很大，不能指望一个工具通吃。</li>
+</ol>
+<aside class="note"><span class="note-tag">小白提醒</span><div>第一次做内存 dump，建议先用一个你确定没加固的普通 so 练习：dump 下来后用 IDA 按地址加载，看看函数能不能识别；再对比原文件，理解「内存布局和文件布局差在哪」。不要直接拿商业壳当练手对象。</div></aside>
+
+<h2 id="sec-4">NE07.4 重定位与符号修复</h2>
+<p>假设你已经把 dump 拉到电脑，下一步是让它「能看」。需要关注三件事：</p>
+<p><strong>1）加载基址</strong>：dump 里的地址都是运行时绝对地址（例如基址 <code>0x7a1b200000</code> + 偏移）。在 IDA 里手动加载时，把起始地址设为这次 dump 的基址，或者把每段按 maps 的起始地址放置，反汇编里的地址就能和 Frida 日志对上。注意每次重启 App 基址都会变，记录时要写清楚本次 dump 的基址。</p>
+<p><strong>2）段与偏移</strong>：如果要在文件层面重建 ELF，需要根据程序头把内存中每个 <code>PT_LOAD</code> 段复制到对应文件偏移，并处理 <code>MemSiz &gt; FileSiz</code> 的尾部（.bss 通常不需要在文件里存）。如果程序头被破坏，就要从 maps 的映射范围和权限反推段表，这属于进阶修复。</p>
+<p><strong>3）指针与符号</strong>：内存里的 GOT 已经被 linker 填过，所以函数指针值可以直接落到目标地址；如果重建后的 ELF 再次加载，这些值需要重新重定位，否则会指向错误地址。很多情况下我们只需要「静态分析」而不是再运行，所以可以保留运行时地址，并在 IDA 里把所有指针按地址引用。若需要重新运行（比如 unidbg 加载），则要修复重定位表或按原文件重定位逻辑重填。</p>
+<p>符号方面，如果原 so 的 <code>.dynsym</code> 还在，导出函数仍可按名字找；如果被抹掉，可以尝试从内存中的字符串、JNI 注册表或运行时 trace 恢复关键函数名，然后在 IDA 里手动命名。</p>
+
+<h2 id="sec-5">NE07.5 指令还原与反混淆</h2>
+<p>dump 出来的代码可能仍有混淆或虚拟化，常见处理顺序：</p>
+<ol>
+<li><strong>先确认代码是否已解密</strong>：如果反汇编结果仍然大片无效指令（<code>udf</code>、随机数据），可能 dump 时机太早，代码还没解密；要找准时机（触发业务后、JNI_OnLoad 完成后）再 dump。</li>
+<li><strong>用交叉引用和字符串定位</strong>：即使控制流被混淆，字符串、系统调用、JNI 函数调用仍是锚点。</li>
+<li><strong>识别常见混淆</strong>：控制流平坦化（大循环 + switch 状态机）、间接跳转（通过寄存器计算目标）、字符串加密（循环异或解密）。</li>
+<li><strong>VMP 单独处理</strong>：如果代码只是解释器，真正的业务逻辑是字节流，dump 代码段帮助有限，需要跟踪解释器、找 Handler 表或做动态调用记录；这一步属于高级专题，不建议刚学完 ELF 就硬上。</li>
+</ol>
+<p>还原时不要追求「一次把整个 so 变成源码」。更实际的目标是：找到与目标功能相关的几个函数，能读出输入输出和关键算法，再拿去动态验证。</p>
+
+<h2 id="sec-6">NE07.6 反 dump 与检测</h2>
+<p>加固方会检测「是否有人在读我的内存或看着我的进程」。常见手段包括：</p>
+<div class="tbl"><table>
+<thead><tr><th>检测手段</th><th>看到什么</th><th>大致思路</th></tr></thead><tbody>
+<tr><td>检查 /proc/self/maps</td><td>是否出现异常的匿名 r-xp 区域或未知映射</td><td>隐藏/伪装映射，或用内核层手段处理</td></tr>
+<tr><td>检查 TracerPid</td><td>是否被调试器 attach</td><td>Hook 读取函数或处理 ptrace 检测</td></tr>
+<tr><td>代码段完整性校验</td><td>.text 是否被改过</td><td>Hook 校验函数或恢复原字节</td></tr>
+<tr><td>反 dump 守护进程/线程</td><td>内存被读、进程状态异常</td><td>先定位检测逻辑，不要盲目 dump 大范围内存</td></tr>
+<tr><td>时序/信号检测</td><td>调试或插桩导致执行变慢</td><td>减少跟踪范围，避免长时间 Stalker</td></tr>
+</tbody></table></div>
+<p>绕过原则和前面一致：<strong>先定位检测函数 → 用最小改动让它返回正常 → 立即验证业务是否还有别的检测</strong>。不建议一上来就大面积改内存或关掉所有保护，容易让程序行为不可预测。</p>
+
+<h2 id="sec-7">NE07.7 评估：什么时候值得静态还原</h2>
+<p>不是所有场景都需要把 so 完整 dump 修复。可以按目标选路线：</p>
+<div class="tbl"><table>
+<thead><tr><th>你的目标</th><th>更省时间的路线</th><th>什么时候才需要 dump/静态还原</th></tr></thead><tbody>
+<tr><td>只想拿到某次签名的结果</td><td>Frida Hook 导出函数或内部函数，记录参数输出</td><td>需要批量换输入、或函数不能被重复调用时</td></tr>
+<tr><td>想还原签名算法公式</td><td>IDA 看伪代码 + Frida 验证中间值</td><td>代码在内存解密、磁盘文件不可读时</td></tr>
+<tr><td>需要修改 so 逻辑并重打包</td><td>先分析，再 patch；加固场景需先脱壳</td><td>确定要改的指令位置后</td></tr>
+<tr><td>做研究/写分析报告</td><td>完整 dump + 修复 ELF 存档</td><td>确实需要离线复现和长期归档时</td></tr>
+</tbody></table></div>
 <figure class="flow" data-key="ne07_dump">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -290,7 +348,18 @@ readelf -lW dumped.bin</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">用 readelf/IDA 验证并做动态交叉验证</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>so 加固的核心是“让磁盘文件不真实”。先确认保护类型，再在解密完成后抓取内存镜像，修复 ELF 头和段映射；能动态解决的单点问题不必强行还原整库，投入产出比要算清楚。</div></aside>
+<p>小结一下：so 加固把「读文件」变成了「看运行时」，内存 dump 是进入运行时分析的第一步，但 dump 出来的不是原文件，地址、段、重定位、符号都要重新理解。先从普通的 strip/混淆样本开始练，能熟练用 IDA 按运行时地址分析，再处理真正加密和自定义 linker 的壳。</p>
+
+<h2 id="sec-8">NE07.8 本章自测</h2>
+<ul>
+<li>strip 符号和加密代码段有什么区别？分别会导致什么分析困难？</li>
+<li>为什么内存 dump 出来的内容通常不能直接当 ELF 文件打开？至少说出三个原因。</li>
+<li>如果你在 IDA 里按运行时地址分析 dump，基址应该怎么设置？重启 App 后要注意什么？</li>
+<li>dump 太早和太晚分别会出现什么问题？怎么判断时机？</li>
+<li>反 dump 检测里 TracerPid 和 maps 检查分别看的是什么？</li>
+<li>什么情况下不需要做 so 内存 dump，直接用 Frida Hook 更合适？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>先判断保护类型，再决定是否 dump；dump 得到的是运行时内存镜像，不是原始 ELF。分析时优先用「按运行时地址加载」的方式快速看清代码，确需重打包或离线运行时再做 ELF 重建和重定位修复；能通过 Hook 拿到结果时，不必执着于完整静态还原。</div></aside>
 </article>
 <div class="pager"><a href="ne06-native-hook.html"><span class="dir">上一讲</span>NE06 Native Hook 进阶：inline、PLT/GOT 与 DBI</a><a href="ne08-native-debug.html" style="text-align:right"><span class="dir">下一讲</span>NE08 Native 调试与反调试：gdb/lldb、断点与信号</a></div>
 </main>

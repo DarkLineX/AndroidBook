@@ -221,66 +221,187 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">NE02</span><h1>动态链接：linker、PLT/GOT 与 init_array</h1><p class="ch-en">从 exec 到 JNI_OnLoad，看清 so 是怎么被装起来的</p></div>
-<p class="lead">第一篇的 linker 章节回答了“启动时发生了什么”，这一讲把镜头拉近：linker 如何解析依赖、分配地址、处理重定位、调用 init_array，以及 PLT/GOT 和命名空间如何影响 Hook 与调试。</p>
+<p class="lead">前一篇的 linker 章节回答了「启动时发生了什么」，这一讲把镜头拉近到单个 so：linker 如何找到依赖、把段映射进内存、填写重定位、调用 init_array，以及 PLT/GOT 和命名空间如何影响 Hook 与调试。理解这一套流程，你才能解释「为什么 Hook 没生效」「为什么符号找不到」「为什么同一个 so 有两份」。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-linker 像搬家公司的调度员：先按清单找齐家具（依赖库），再安排房间（地址空间），最后把需要接线的电器（重定位）逐个接好，最后才让主人进门（init_array / JNI_OnLoad）。
+<p>把一个 so 想象成一件需要组装的家具，linker 就是组装师傅：</p>
+<p>第一步，按说明书（程序头）把各个零件从包装箱（文件）搬到房间（内存）里；第二步，看零件清单（动态段）把缺的外购件（依赖的 so）先找来；第三步，按装配标签（重定位表）把螺丝孔对好，把该填的地址填上；第四步，组装完成后按顺序试运行几个预装功能（init_array）；最后，客户（Java 层）来点名要某个功能（JNI_OnLoad / 导出函数），才开始正式使用。</p>
+<p>后面的 PLT/GOT 延迟绑定，可以理解成「有些外购件先不装，等第一次用到时再装」，省得启动太慢。</p>
 </div></aside>
-<h2 id="sec-1">NE02.1 从映射到 soinfo</h2>
-<p>linker 为每个已加载 so 维护一个 <code>soinfo</code> 结构，记录加载基址、程序头、动态段、符号表、重定位表、依赖列表和 init 状态。Android 的 bionic linker 与 glibc ld.so 实现不同，但概念一致：先按名字解析依赖，再递归加载，全部就绪后按依赖顺序执行初始化。</p>
-<p>加载基址（load bias）是理解一切地址的钥匙：文件里的虚拟地址 vaddr 加上 base，才是运行时地址。Frida 里 <code>Module.findBaseAddress("libx.so")</code>、IDA 的 rebase 都是这个偏移。</p>
-<h2 id="sec-2">NE02.2 依赖解析与搜索路径</h2>
-<p>动态段中的 <code>NEEDED</code> 是直接依赖；linker 按搜索路径找库，Android 上包括 App 的 native 库目录、系统库目录、vendor 目录和 <code>classloader-namespace</code> 提供的路径。API 23 之后引入命名空间隔离：普通 App 只能看到白名单系统库和自己目录下的库，避免乱加载私有库。</p>
-<ul>
-<li><strong>DT_RUNPATH / DT_RPATH</strong>：库自身声明的搜索路径，会影响依赖解析顺序。</li>
-<li><strong>DT_SONAME</strong>：库的正式名字，依赖方按这个名字找，不是按文件名。</li>
-<li><strong>ClassLoader namespace</strong>：不同 ClassLoader 有不同命名空间，常导致 dlopen 失败或同一 so 被加载两份。</li>
-<li><strong>LD_LIBRARY_PATH</strong>：调试时可临时指定路径，但在 Android 上受 linker 配置和权限限制。</li>
-</ul>
-<h2 id="sec-3">NE02.3 PLT/GOT：延迟绑定的机关</h2>
-<p>位置无关代码不能把外部函数地址写死，于是编译器生成 PLT 桩：调用先跳到 PLT，PLT 通过 GOT 槽位取真实地址。首次调用时 GOT 槽仍指向解析桩，由 linker 找到符号并回填，这就是延迟绑定（lazy binding）。</p>
-<p>Android 较新版本和 RELRO 构建默认启用立即绑定（BIND_NOW），启动时就把 GOT 全部填好。Hook 导入函数有两种思路：改 GOT 槽（对已绑定调用有效）或改 PLT 桩；但 RELRO 保护会让 GOT 只读，需要先改内存权限，且容易被完整性检测发现。</p>
-<div class="code">
-<div class="code-title">观察 PLT/GOT 的常用方法</div>
-<pre><code># 静态看 PLT 调用与重定位
-objdump -d libtarget.so | grep -A3 &quot;&lt;.*@plt&gt;&quot;
-readelf -rW libtarget.so | grep JUMP_SLOT
 
-# Frida 运行时看导入函数地址
-# Interceptor.attach(Module.getExportByName(&quot;libtarget.so&quot;, &quot;open&quot;))</code></pre>
+<h2 id="sec-1">NE02.1 先看一眼全流程：一个 so 怎么「活」过来</h2>
+<p>在 Android 里，Java 代码调用 <code>System.loadLibrary("demo")</code> 时，最终会走到 Native 层的动态链接器（linker，路径通常是 <code>/system/bin/linker64</code> 或 <code>linker</code>）。整个过程可以拆成下面几步：</p>
+<ol>
+<li><strong>查找文件</strong>：根据库名、调用方的 ClassLoader 命名空间和搜索路径，找到对应的 <code>libdemo.so</code>。</li>
+<li><strong>打开并映射</strong>：<code>open</code> 文件，读取 ELF 头，把各个 <code>PT_LOAD</code> 段 <code>mmap</code> 到内存，设置读/写/执行权限。</li>
+<li><strong>加载依赖</strong>：遍历 <code>DT_NEEDED</code>，递归加载它依赖的其他 so（比如 <code>libc.so</code>、<code>liblog.so</code>）。</li>
+<li><strong>重定位</strong>：处理 <code>.rela.dyn</code> / <code>.rela.plt</code>，把 GOT 和数据区里的占位地址填成实际地址。</li>
+<li><strong>执行初始化</strong>：按顺序调用依赖库和本库的 <code>.init_array</code> / <code>DT_INIT</code>。</li>
+<li><strong>返回句柄</strong>：<code>dlopen</code> 成功返回 so 的句柄；之后 Java 层查找并调用 <code>JNI_OnLoad</code>，业务函数开始可用。</li>
+</ol>
+<p>失败时通常会在 logcat 看到 linker 的报错，例如 <code>dlopen failed: library "libfoo.so" not found</code> 或 <code>cannot locate symbol "xxx"</code>。看懂上面六步，你就知道每一类报错该去哪一步查。</p>
+
+<h2 id="sec-2">NE02.2 soinfo 与 linker 的账本</h2>
+<p>linker 在内存里维护一个结构体来描述每个已加载的 so，Android Bionic linker 里叫做 <code>soinfo</code>。不同 Android 版本字段会有变化，但核心信息差不多：</p>
+<ul>
+<li>库的名字、路径、加载基址（<code>base</code>）和映射大小；</li>
+<li>程序头指针、动态段指针；</li>
+<li>动态符号表、字符串表、哈希表的地址；</li>
+<li>依赖库列表（<code>DT_NEEDED</code> 解析后的 <code>soinfo</code> 指针）；</li>
+<li>重定位表、初始化函数列表；</li>
+<li>所属的 linker namespace。</li>
+</ul>
+<p>你不需要背下结构体布局，但要知道它的存在，因为很多 Hook 脚本和 dump 工具本质上就是在找 <code>soinfo</code> 链表或其中的字段。用 Frida 可以很直观地看到模块列表：</p>
+<div class="code">
+<div class="code-title">用 Frida 查看已加载模块的基址和大小</div>
+<pre><code>frida -U -n com.demo.app -e "
+Process.enumerateModules().filter(function (m) {
+  return m.name.indexOf('demo') !== -1 || m.name.indexOf('linker') !== -1;
+}).forEach(function (m) {
+  console.log(m.name, m.base, m.size);
+});"</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<h2 id="sec-4">NE02.4 init_array、JNI_OnLoad 与初始化顺序</h2>
-<p>加载完成后 linker 先执行依赖库的初始化，再执行自身的 <code>.init_array</code> 中的函数指针，随后 <code>JNI_OnLoad</code> 在 <code>System.loadLibrary</code> 时由 ART 调用。许多壳把解密、反调试、符号修复放在 <code>.init_array</code> 或 JNI_OnLoad 前半段。</p>
-<p>逆向时可以按顺序下断：<code>linker</code> 的加载完成点 → 目标 so 的 init_array 函数 → JNI_OnLoad → 业务函数。若 JNI_OnLoad 里有注册 natives（<code>RegisterNatives</code>），可以用 Frida 打印注册表，快速拿到 Java 方法与 native 实现的映射。</p>
-<h2 id="sec-5">NE02.5 符号解析、可见性与 interposition</h2>
-<p>全局符号默认可以被后续加载的库解析，这带来 interposition（符号抢占）：先加载的库导出同名函数会覆盖后面的。Android 命名空间和 <code>RTLD_LOCAL</code> 会限制可见性。分析 Hook 生效/失效时，要确认目标调用的是 PLT 导入、直接函数指针，还是被内联。</p>
+<p>输出里的 <code>base</code> 就是前一篇说的加载基址。用 <code>adb shell cat /proc/&lt;pid&gt;/maps</code> 也能看到同一段映射。不同工具显示方式不同，但对同名模块应该能对上地址范围。</p>
+
+<h2 id="sec-3">NE02.3 依赖解析与搜索路径：DT_NEEDED 和库去哪找</h2>
+<p>每个 so 的动态段里有一串 <code>DT_NEEDED</code>，写着它需要哪些库。先看一个 so 到底依赖谁：</p>
+<div class="code">
+<div class="code-title">查看依赖库</div>
+<pre><code>readelf -dW libdemo.so | grep NEEDED
+# 典型输出：
+# 0x0000000000000001 (NEEDED) Shared library: [liblog.so]
+# 0x0000000000000001 (NEEDED) Shared library: [libc.so]
+# 0x0000000000000001 (NEEDED) Shared library: [libnativehelper.so]</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>Android 和桌面 Linux 不一样：它没有简单粗暴的 <code>LD_LIBRARY_PATH</code> 全局搜索，而是由 <strong>linker namespace</strong> 决定搜索路径。App 自己打包的 so 通常在 APK 的 <code>lib/&lt;abi&gt;/</code> 里，安装后位于 <code>/data/app/.../lib/arm64/</code>；系统库在 <code>/system/lib64</code>、<code>/vendor/lib64</code> 等目录。调用方通过 <code>System.loadLibrary</code> 加载的库，会在对应 ClassLoader 的命名空间里查找，所以「文件明明在手机里」不一定等于「这个进程能加载到」。</p>
 <div class="tbl"><table>
-<thead><tr><th>可见性/方式</th><th>含义</th><th>对 Hook 的影响</th></tr></thead><tbody>
-<tr><td>default</td><td>可被外部解析</td><td>可通过 GOT/PLT 或 inline 拦截</td></tr>
-<tr><td>hidden</td><td>仅本库可见</td><td>外部不能直接 dlsym，需按偏移定位</td></tr>
-<tr><td>RTLD_LOCAL</td><td>dlopen 后不进入全局符号表</td><td>dlsym 需要句柄，全局查找不到</td></tr>
-<tr><td>static / 内联</td><td>编译期确定</td><td>只能改调用点或 hook 目标函数本体</td></tr>
+<thead><tr><th>报错 / 现象</th><th>常见原因</th><th>排查方向</th></tr></thead><tbody>
+<tr><td><code>library "libx.so" not found</code></td><td>APK 里缺对应 ABI，或没打包进去</td><td>解压 APK 看 <code>lib/arm64-v8a/</code> 是否有该文件</td></tr>
+<tr><td>找不到依赖的第三方 so</td><td>依赖库没有一起打包或路径不对</td><td><code>readelf -d</code> 看 <code>NEEDED</code>，确认每个依赖都在包里或系统里</td></tr>
+<tr><td>模拟器能跑真机不能</td><td>ABI 不匹配（x86_64 vs arm64）</td><td>看 <code>readelf -h</code> 的 <code>Machine</code> 和 APK 的 ABI 目录</td></tr>
+<tr><td>系统里能找到但 App 加载失败</td><td>命名空间隔离，不允许访问该路径</td><td>确认库是否允许从 App 命名空间访问，必要时放到 APK 的 lib 目录</td></tr>
 </tbody></table></div>
-<h2 id="sec-6">NE02.6 命名空间与双份加载</h2>
-<p>Android 的 ClassLoader 命名空间让同一个 so 可能在两个 ClassLoader 下各加载一份，基址不同、静态变量不共享。排查“Hook 了没反应”时先打印 <code>/proc/self/maps</code> 里目标 so 出现了几次、各自基址和路径；再用 <code>Process.findModuleByAddress</code> 确认你 Hook 的是哪一份。</p>
-<p>系统 WebView、Flutter、React Native 等场景常遇到命名空间问题。调试时可以通过 <code>dl_iterate_phdr</code> 枚举所有已加载对象，或读取 <code>maps</code> 后去重，确认模块列表和实际调用路径。</p>
-<h2 id="sec-7">NE02.7 排查链接失败的清单</h2>
-<ol>
-<li>确认 ABI：App 进程是 64 位还是 32 位，so 目录是否匹配。</li>
-<li>确认依赖：缺少 NEEDED 库、版本不匹配、符号未定义（<code>cannot locate symbol</code>）。</li>
-<li>确认命名空间：目标库是否在 App 可见路径，是否被系统命名空间隔离。</li>
-<li>确认权限：SELinux 拒绝、文件可执行位、data 分区 noexec 挂载。</li>
-<li>确认加载顺序：是否在依赖初始化前调用，或重复 dlopen 触发不同副本。</li>
-</ol>
-<aside class="note"><span class="note-tag">要点</span><div>遇到 dlopen 失败，先用 logcat 看 linker 的完整报错，再用 readelf -d 和 readelf -s 对照符号，比盲猜快得多。</div></aside>
-<h2 id="sec-8">NE02.8 本章自测</h2>
+
+<h2 id="sec-4">NE02.4 地址与重定位：GOT 表里的空白怎么补上</h2>
+<p>so 被加载到某个基址 <code>base</code> 后，linker 需要处理重定位表。用 <code>readelf -rW libdemo.so</code> 能看到每一行重定位，通常长这样（数值仅示意）：</p>
+<div class="code">
+<div class="code-title">重定位表片段（ARM64 示意）</div>
+<pre><code>Relocation section '.rela.dyn' at offset 0x3d0 contains 12 entries:
+    Offset          Info           Type           Sym. Value    Sym. Name + Addend
+000000010018  000000000403 R_AARCH64_RELATIVE                     1234
+000000010020  000200000401 R_AARCH64_GLOB_DAT     0000000000000000 memcpy@LIBC + 0
+000000010040  000300000402 R_AARCH64_JUMP_SLOT    0000000000000000 strcmp@LIBC + 0</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>几个关键点：</p>
 <ul>
-<li>soinfo 和 load bias 分别是什么？为什么 Hook 前要算基址？</li>
-<li>延迟绑定与立即绑定有什么区别？RELRO 如何影响 GOT Hook？</li>
-<li>init_array 和 JNI_OnLoad 的调用时机有什么不同？</li>
-<li>什么情况下同一个 so 会在进程里出现两份？如何确认？</li>
-<li>排查 dlopen 失败的常见步骤有哪些？</li>
+<li><code>Offset</code> 是「要往哪里写」，它是相对模块基址的偏移，实际地址是 <code>base + Offset</code>。</li>
+<li><code>R_AARCH64_RELATIVE</code> 不需要查外部符号，值通常是 <code>base + Addend</code>。</li>
+<li><code>R_AARCH64_GLOB_DAT</code> 用于全局数据符号，<code>R_AARCH64_JUMP_SLOT</code> 用于 PLT 跳转的函数符号，linker 会去符号表里找到目标地址写进去。</li>
+<li>这些「要填地址的位置」很多就在 GOT（Global Offset Table）里。GOT 本质上是一张指针表，代码通过「读 GOT 再跳过去」来调用外部函数。</li>
 </ul>
+<p>可以写个 Frida 小脚本观察某个导出函数的真实地址，验证「基址 + 偏移」：</p>
+<div class="code">
+<div class="code-title">打印导出函数地址</div>
+<pre><code>var mod = Process.findModuleByName('libdemo.so');
+var addr = mod.findExportByName('Java_com_demo_Native_sign');
+console.log('base =', mod.base, 'export =', addr,
+            'offset =', addr.sub(mod.base));</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>把 <code>offset</code> 和 <code>readelf -sW</code> 里符号的 <code>Value</code> 对比，通常能对上。理解这个关系，就能把 IDA 里的静态地址和运行中的动态地址互相换算。</p>
+
+<h2 id="sec-5">NE02.5 PLT/GOT 与延迟绑定：为什么第一次调用慢</h2>
+<p>外部函数在编译时不知道真实地址，编译器会生成一条经 <strong>PLT（Procedure Linkage Table）</strong> 的跳转，ARM64 上大致长这样：</p>
+<div class="code">
+<div class="code-title">ARM64 通过 GOT 调用外部函数（示意）</div>
+<pre><code>bl  strlen@plt        ; 跳到 PLT 桩
+
+; .plt 里对应的桩函数（概念示意）
+; adrp x16, got_page
+; ldr  x17, [x16, #got_offset]
+; add  x16, x16, #got_offset
+; br   x17</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>第一次调用时，GOT 里还没有 <code>strlen</code> 的真实地址，它指向 <strong>PLT0</strong> 的一个解析桩；解析桩保存现场，调用 linker 的 <code>_dl_runtime_resolve</code> 去查符号表，把真实地址填回 GOT，然后再跳过去执行。之后再次调用同一个函数，就会直接从 GOT 取到真实地址，不再经过解析器。这就是<strong>延迟绑定（lazy binding）</strong>。</p>
+<p>这带来两个重要影响：</p>
+<ol>
+<li><strong>GOT Hook 有窗口期</strong>：在目标函数还没被调用前，改 GOT 表项就能劫持它；如果已经解析完，改的仍然是 GOT 里最终地址，也能生效，但前提是该页可写。</li>
+<li><strong>Full RELRO 会封住 GOT 写入</strong>：很多现代 so 启用 <code>BIND_NOW</code> + Full RELRO，linker 启动时就把 GOT 重定位完并把整页改成只读。这时直接写 GOT 会触发段错误，需要改用 inline hook 或 PLT hook 等其他方案。</li>
+</ol>
+<p>可以用 <code>readelf -dW libdemo.so | grep -E "BIND_NOW|FLAGS"</code> 看有没有立即绑定标记，用 <code>readelf -lW</code> 看 <code>GNU_RELRO</code> 段。这能解释很多「同样一份 Hook 脚本，在别的 App 上能用，在这个 App 上崩溃」的问题。</p>
+
+<h2 id="sec-6">NE02.6 init_array 与 JNI_OnLoad：初始化先后顺序</h2>
+<p>一个 so 在真正被业务调用前，会经历两段初始化逻辑，顺序很关键：</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>谁触发</th><th>做什么</th></tr></thead><tbody>
+<tr><td><code>.init_array</code> / <code>DT_INIT</code></td><td><code>dlopen</code> 内部的 linker</td><td>执行 so 的构造函数、静态初始化函数；依赖库先于本库</td></tr>
+<tr><td><code>JNI_OnLoad</code></td><td>Java 层 <code>System.loadLibrary</code> 在 <code>dlopen</code> 成功后通过 <code>dlsym</code> 查找并调用</td><td>接收 <code>JavaVM*</code>，注册 native 方法，初始化 JNI 相关状态</td></tr>
+</tbody></table></div>
+<p>可以写一个最简单的 C 文件验证顺序：</p>
+<div class="code">
+<div class="code-title">constructor + JNI_OnLoad 顺序实验</div>
+<pre><code>#include &lt;android/log.h&gt;
+#include &lt;jni.h&gt;
+
+__attribute__((constructor))
+static void before_jni(void) {
+    __android_log_print(ANDROID_LOG_INFO, "DEMO", "init_array / constructor");
+}
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    __android_log_print(ANDROID_LOG_INFO, "DEMO", "JNI_OnLoad");
+    return JNI_VERSION_1_6;
+}</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>加载后在 <code>adb logcat -s DEMO</code> 里会先看到 constructor，再看到 JNI_OnLoad。这解释了两件事：第一，反调试或壳的早期检查常放在 <code>.init_array</code>，因为它更早；第二，如果你用 Frida 在 <code>JNI_OnLoad</code> 里注册的 native 方法上做 Hook，要确保 Hook 时机早于业务调用，必要时在 <code>dlopen</code> 或 <code>JNI_OnLoad</code> 本身下钩子。</p>
+
+<h2 id="sec-7">NE02.7 符号可见性与 interposition：为什么你的 hook 会被抢先</h2>
+<p>符号按照可见性（visibility）分为 <code>DEFAULT</code>、<code>HIDDEN</code>、<code>PROTECTED</code> 等，绑定属性有 <code>LOCAL</code>、<code>GLOBAL</code>、<code>WEAK</code>。用 <code>readelf -sW --dyn-syms libdemo.so | grep -i sign</code> 可以看到导出符号的可见性。</p>
+<p>关键规则是：</p>
+<ul>
+<li><code>HIDDEN</code> 的符号只在库内部可见，<code>dlsym</code> 和别的库都找不到，适合隐藏内部函数；</li>
+<li><code>PROTECTED</code> 表示这个符号在本库内部引用时优先绑定到自身，不容易被同名符号覆盖；</li>
+<li><code>DEFAULT</code> 的全局符号可能参与全局符号查找，名字冲突时取决于加载顺序和可见性；</li>
+<li>编译选项 <code>-fvisibility=hidden</code> 和 <code>-Bsymbolic</code> 会改变这些行为，常被加固或防 Hook 使用。</li>
+</ul>
+<p>Android linker 的命名空间也会影响符号查找：不同命名空间里的库默认不能随便互相解析符号。所以有时你在一个 so 里明明导出了函数，另一个 so 却 <code>dlsym</code> 不到，问题不一定在函数本身，而在命名空间隔离。遇到这种情况，先查 <code>readelf -sW --dyn-syms</code> 确认符号是否导出，再查两个库是不是在同一个命名空间、同一个 Loader 下加载。</p>
+
+<h2 id="sec-8">NE02.8 命名空间：Android linker 的隔离与「双份加载」</h2>
+<p>从 Android 7 开始，linker 引入了命名空间（namespace）机制，用来限制哪些库能访问哪些库。对逆向分析来说，最值得注意的现象是：<strong>同一个 so 可能在进程里被加载两次，地址不同</strong>。</p>
+<p>常见原因有：</p>
+<ul>
+<li>两份文件路径不同（例如 APK 里带一份，系统里也有一份）；</li>
+<li>不同 ClassLoader / 不同 linker namespace 各自加载了一份；</li>
+<li>壳或插件框架故意加载副本，绕开原库的 Hook 或检测。</li>
+</ul>
+<p>现象是：你用 Frida Hook 了模块 A 的地址，日志却显示业务走了另一个地址；或 <code>Process.enumerateModules()</code> 里看到两个同名模块。排查方法：</p>
+<div class="code">
+<div class="code-title">列出同名模块并查看文件路径 / inode</div>
+<pre><code>frida -U -n com.demo.app -e "
+Process.enumerateModules().filter(function (m) {
+  return m.name.indexOf('libdemo') !== -1;
+}).forEach(function (m) {
+  console.log(m.name, m.base, m.size, m.path);
+});"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>如果同一路径出现多个基址，就要怀疑双份加载；如果路径不同，就是两个不同文件。判断业务到底用了哪一份，可以在两份的导出函数上都下 Hook，看哪边触发；或者结合 <code>/proc/&lt;pid&gt;/maps</code> 的映射权限和调用栈确认。</p>
+
+<h2 id="sec-9">NE02.9 排查链接失败的清单</h2>
+<p>遇到 linker 相关报错时，按下面顺序逐项排查，通常比漫无目的地改代码快得多：</p>
+<div class="tbl"><table>
+<thead><tr><th>报错关键词</th><th>优先检查</th><th>可能有用的命令</th></tr></thead><tbody>
+<tr><td><code>library "..." not found</code></td><td>ABI 目录、依赖是否打包、命名空间</td><td><code>unzip -l app.apk | grep lib/</code>；<code>readelf -dW</code></td></tr>
+<tr><td><code>cannot locate symbol</code></td><td>符号是否导出、是否被 hidden、依赖版本是否匹配</td><td><code>readelf -sW --dyn-syms</code>；<code>nm -D</code></td></tr>
+<tr><td><code>undefined symbol</code></td><td>依赖库缺失或加载顺序问题</td><td>看 <code>DT_NEEDED</code> 和加载日志 <code>adb logcat | grep -i linker</code></td></tr>
+<tr><td><code>has text relocations</code></td><td>老式非 PIC 代码，新系统不允许</td><td>看编译参数，确认是否启用了 PIE/PIC</td></tr>
+<tr><td><code>wrong ELF class</code> / ABI 错</td><td>32/64 位混用，或加载了错架构的 so</td><td><code>readelf -h</code> 看 <code>Class</code> 和 <code>Machine</code></td></tr>
+<tr><td>启动就崩溃在 linker 附近</td><td>程序头/动态段被破坏，或加固壳改了加载流程</td><td><code>readelf -lW</code>、<code>readelf -dW</code>；看 logcat 的 tombstone</td></tr>
+</tbody></table></div>
 <figure class="flow" data-key="ne02_link">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -299,7 +420,18 @@ readelf -rW libtarget.so | grep JUMP_SLOT
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">调用 JNI_OnLoad，必要时注册 native 方法</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>动态链接的核心就是“找到库、映射段、修地址、跑初始化”。理解 PLT/GOT、init_array 和命名空间后，很多 Hook 失效、dlopen 失败和双份加载问题都能快速定位。</div></aside>
+<p>排错时记住一条原则：<strong>先用工具确认失败发生在哪一步</strong>——是文件没找到、依赖没加载、符号没解析，还是初始化函数里崩了。不同步骤的修复方法完全不同，不要把所有 linker 报错都当成「so 放错目录」。</p>
+
+<h2 id="sec-10">NE02.10 本章自测</h2>
+<ul>
+<li>从 <code>System.loadLibrary</code> 到 <code>JNI_OnLoad</code> 被调用，中间大致经历哪几个阶段？</li>
+<li><code>DT_NEEDED</code>、<code>.init_array</code>、<code>JNI_OnLoad</code> 分别在哪一步被 linker 或 Java 层使用？</li>
+<li>什么是延迟绑定？为什么 Full RELRO 会让 GOT Hook 变难？</li>
+<li><code>R_AARCH64_RELATIVE</code> 和 <code>R_AARCH64_JUMP_SLOT</code> 的计算方式有什么不同？</li>
+<li>为什么同一个 so 会在进程里出现两份？你会怎么确认业务用了哪一份？</li>
+<li>遇到 <code>cannot locate symbol</code>，你会用哪三条命令或思路排查？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>动态链接的主线是「找到文件 → 映射段 → 加载依赖 → 处理重定位 → 执行初始化 → 调用 JNI_OnLoad」。PLT/GOT 解决的是「外部地址运行时才知道」的问题，命名空间解决的是「库之间能不能互相访问」的问题，init_array 的先后顺序决定了 Hook 和反调试的时机必须提前判断。</div></aside>
 </article>
 <div class="pager"><a href="ne01-elf.html"><span class="dir">上一讲</span>NE01 ELF 文件结构：段、节、符号与重定位</a><a href="ne03-arm32.html" style="text-align:right"><span class="dir">下一讲</span>NE03 ARM32 / Thumb 汇编快速对照</a></div>
 </main>

@@ -221,54 +221,114 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">NE06</span><h1>Native Hook 进阶：inline、PLT/GOT 与 DBI</h1><p class="ch-en">从“能 Hook”到“稳定 Hook”，理解每种方案的边界</p></div>
-<p class="lead">Frida 的 Interceptor 让 Hook 变得简单，但真正做对抗和工程化时，必须知道底层发生了什么：inline Hook 改的是指令还是地址？PLT/GOT Hook 为什么对某些调用无效？DBI 和 Stalker 的开销与风险在哪里？这一讲把三条路线拆开对比。</p>
+<p class="lead">Frida 的 Interceptor 让 Hook 变得简单，但工程化和对抗场景要求你知道底层发生了什么：inline Hook 改的是指令还是地址？PLT/GOT Hook 为什么对某些调用无效？DBI 和 Stalker 的开销与风险在哪里？这一讲把三条路线拆开对比。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-Hook 的本质是“在函数执行前后插一脚”。三种做法分别是：改函数入口的指令（inline）、改调用方手里的地址（PLT/GOT）、或者把整段代码放到虚拟机/翻译器里跑（DBI）。
+<p>Hook 的目标只有一个：<strong>让程序在执行到某个函数时，先跑到我们的代码，再决定要不要继续执行原函数</strong>。做到这件事有三种常见办法：</p>
+<p>第一种是「改门牌」——把目标函数开头几条指令换成一条跳转，跳去我们的处理函数，这叫 inline Hook；第二种是「改通讯录」——函数通过 GOT 表查外部地址时，我们把表里的地址换成自己的，这叫 PLT/GOT Hook；第三种是「在旁边看监控」——不修改程序，逐条或逐块跟踪执行，这叫 DBI / Stalker。</p>
+<p>每种办法都有自己的死角，理解死角比背 API 更重要。</p>
 </div></aside>
+
 <h2 id="sec-1">NE06.1 三条技术路线总览</h2>
 <div class="tbl"><table>
-<thead><tr><th>路线</th><th>改动位置</th><th>优点</th><th>局限</th></tr></thead><tbody>
-<tr><td>Inline Hook</td><td>目标函数入口指令</td><td>拦截所有调用路径，粒度细</td><td>指令重定位复杂，受 PAC/BTI/只读检测影响</td></tr>
-<tr><td>PLT/GOT Hook</td><td>调用方的 PLT 或 GOT 项</td><td>实现简单，恢复容易</td><td>只对经过 PLT 的调用有效，需改页权限</td></tr>
-<tr><td>DBI / Stalker</td><td>运行时代码翻译或插桩</td><td>可做指令级 trace 与动态分析</td><td>开销大，易被检测，稳定性要求高</td></tr>
-<tr><td>WX / 硬件断点</td><td>调试寄存器或页异常</td><td>不改目标代码</td><td>断点数量有限，依赖内核/调试接口</td></tr>
+<thead><tr><th>路线</th><th>改什么</th><th>能 Hook 谁</th><th>主要限制</th></tr></thead><tbody>
+<tr><td>Inline Hook</td><td>目标函数开头的机器码</td><td>几乎任何可执行函数（内部函数也行）</td><td>要处理指令重定位、并发、内存权限、完整性检测</td></tr>
+<tr><td>PLT/GOT Hook</td><td>GOT 表或 PLT 桩里的目标地址</td><td>通过 PLT/GOT 调用的外部函数</td><td>同一模块内部直接调用、内联函数无效；Full RELRO 阻止写</td></tr>
+<tr><td>DBI / Stalker</td><td>不修改原代码，插桩跟踪执行</td><td>任意指令流</td><td>开销大，长时间跟踪可能极慢；实现复杂</td></tr>
 </tbody></table></div>
+<p>Frida 的 <code>Interceptor.attach</code> 底层默认就是 inline Hook：它在目标函数开头打一段跳转，把原指令搬到 trampoline（跳板）里，从而在进入和离开时回调你的 JS。理解这一点，就能解释很多「Frida Hook 偶尔崩溃」「Hook 被完整性检测发现」的问题。</p>
+
 <h2 id="sec-2">NE06.2 Inline Hook 的难点</h2>
-<p>AArch64 指令定长 4 字节，但一条跳转指令装不下 64 位目标地址，通常需要在入口附近找一块空间放 trampoline：先保存被覆盖的原指令，再跳回原函数剩余部分。如果被覆盖的指令是 PC 相对寻址、条件分支或 <code>ADRP</code>+<code>ADD</code> 组合，直接搬走会算错地址，必须做指令重定位。</p>
-<p>此外还要考虑：指令缓存一致性（修改代码后刷新 I-cache）、并发线程正好执行到入口、目标页只读（需 <code>mprotect</code>）、以及 Android 新架构的 BTI/PAC 对合法跳转目标的要求。</p>
-<h2 id="sec-3">NE06.3 PLT/GOT Hook 的适用边界</h2>
-<p>PLT/GOT Hook 不改目标函数本体，而是让调用方跳到你的函数。它适合拦截库导入函数（<code>open</code>、<code>memcpy</code>、<code>strcmp</code>）或跨库调用，但有两种失效场景：一是调用被编译器内联或直接按相对地址调用；二是目标库启用了 RELRO 且你只改了 GOT 没处理权限/时机。</p>
-<p>实际操作时常配合“先 mprotect 改读写，再写 GOT，再恢复”的流程，或者改 PLT 桩代码页。注意多线程下改指令/指针的原子性，尽量在目标模块尚未被其他线程调用前完成，或者使用暂停线程/双字原子写。</p>
-<h2 id="sec-4">NE06.4 DBI 与 Stalker 的定位</h2>
-<p>DBI（动态二进制插桩）把基本块翻译成带回调的代码，能记录每条指令或每个基本块。Frida Stalker 属于此类，适合算法路径还原、控制流跟踪和反混淆；但翻译后的代码与原代码不同，容易被检测伪造代码执行，而且性能开销可能达到数倍到数十倍。</p>
-<p>使用 Stalker 时尽量限定范围：只 follow 目标线程、只开启一段短时间、及时 <code>unfollow</code>；对高频函数用 <code>Stalker.exclude</code> 排除，否则 App 很容易卡死或 ANR。</p>
-<h2 id="sec-5">NE06.5 指令修复与 trampoline 细节</h2>
-<p>以 4 字节指令为例，常见做法是覆盖入口前 1–3 条指令，把完整指令写进 trampoline 并补跳回原函数。修复 PC 相对指令时，要按“原指令所在地址 → 新指令地址”的差值重算偏移；遇到 128 位 <code>LDR</code> 字面量加载和 <code>B</code>/<code>BL</code> 范围限制，可能需要多条指令替换。</p>
-<p>如果不想自己写指令重定位器，可以研究 Frida Gum、Dobby、ShadowHook 等开源实现的处理策略：它们对常见序言模式和 PC 相对指令有针对性修复，但仍不能覆盖所有编译产物，遇到异常要先看反汇编确认入口指令。</p>
-<h2 id="sec-6">NE06.6 并发、崩溃与稳定性</h2>
-<ul>
-<li><strong>线程竞争</strong>：写入入口时其他线程可能正在取指，需暂停线程或通过原子替换/断点过渡。</li>
-<li><strong>指令缓存</strong>：AArch64 上修改代码后必须确保 I-cache 同步，否则可能执行旧指令。</li>
-<li><strong>栈与寄存器</strong>：替换函数时要保存/恢复所有被调用者保存寄存器和调用约定；JNI 函数还要处理 <code>JNIEnv*</code> 与 local ref。</li>
-<li><strong>异常与展开</strong>：覆盖入口会破坏栈回溯，崩溃日志可能不完整；调试时保留原始字节和 trampoline 映射。</li>
-<li><strong>卸载/恢复</strong>：恢复原指令前确认没有线程停留在 trampoline 中，必要时延迟恢复。</li>
-</ul>
-<h2 id="sec-7">NE06.7 如何选型</h2>
+<p>最直观的 inline Hook 是在函数开头写一条绝对跳转。ARM64 上一条 <code>b</code> 指令只有 26 位偏移，跳转范围约 ±128MB，未必够远；而且一条指令只有 4 字节，无法直接放 64 位地址。所以常见做法是写入一段更长的跳板，例如：</p>
+<div class="code">
+<div class="code-title">ARM64 常见绝对跳转 stub（16 字节，示意）</div>
+<pre><code>ldr x17, #8      ; 从 PC+8 处加载目标地址到 x17
+br  x17          ; 跳过去
+.quad target     ; 8 字节目标地址</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>问题来了：你覆盖了目标函数开头 16 字节（4 条指令），这 4 条指令不能直接丢掉。如果函数开头是 <code>stp x29, x30, [sp, #-0x10]!</code> 这类普通指令，可以复制到 trampoline 里；但如果是 <strong>PC 相对指令</strong>（<code>adrp</code>、<code>adr</code>、<code>b</code>、<code>bl</code>、<code>cbz</code>、<code>ldr literal</code>），直接复制会算错地址，必须重定位——根据原指令的地址和目标指令的新地址重新计算偏移，或者改写指令序列。</p>
+<p>这带来几个实操难点：</p>
 <ol>
-<li>只关心某个导出函数或跨库调用：优先 PLT/GOT Hook，改动小、恢复快。</li>
-<li>需要拦截内部函数、所有调用路径：用 inline Hook，并准备指令修复与并发处理。</li>
-<li>需要观察完整算法路径或反混淆：用 Stalker/DBI，限定线程与时间窗口。</li>
-<li>目标有强完整性检测：优先硬件断点/页异常或考虑内核态方案，并评估被检测风险。</li>
-<li>任何方案上线前都做多版本、多架构、并发场景回归。</li>
+<li><strong>指令边界</strong>：ARM64 固定 4 字节对齐好办；ARM32/Thumb 有 2 字节和 4 字节混合指令，必须正确识别指令长度，不能从中间切断。</li>
+<li><strong>跳板空间与距离</strong>：要在目标函数附近分配可执行内存，或者用绝对跳转避免距离限制。</li>
+<li><strong>原函数调用</strong>：Hook 后你还需要能调用原函数。如果直接跳回被覆盖的开头会再次触发 Hook，所以必须通过 trampoline 执行被搬走的原指令，再跳回原函数后续位置。</li>
+<li><strong>多线程竞争</strong>：改代码时如果其他线程正在执行这段指令，可能取到半条新指令导致崩溃，需要暂停线程或使用更安全的打补丁方式。</li>
 </ol>
-<h2 id="sec-8">NE06.8 本章自测</h2>
+<p>所以自己写 inline Hook 的难度不在「写跳转」，而在「正确搬迁指令 + 处理并发 + 恢复原状」。这也是为什么实际工程里通常优先用成熟的 Hook 框架（如 Frida Interceptor、Dobby 等），除非有特殊需求。</p>
+
+<h2 id="sec-3">NE06.3 PLT/GOT Hook 的适用边界</h2>
+<p>PLT/GOT Hook 不碰目标函数代码，而是改「函数指针表」。例如 <code>libdemo.so</code> 调用 <code>strcmp</code>，编译后通常通过 PLT 跳到 GOT 表里记录的 <code>strcmp</code> 真实地址。我们把 GOT 表项改成自己的函数地址，调用就会先进入我们的处理函数。</p>
+<p>它的优点是实现简单、不需要处理指令重定位，也不会破坏目标函数自身代码；但边界很明确：</p>
 <ul>
-<li>Inline Hook 为什么要做指令重定位？举一个 PC 相对指令的例子。</li>
-<li>PLT/GOT Hook 在什么情况下会失效？RELRO 有什么影响？</li>
-<li>DBI/Stalker 的代价是什么？如何降低开销？</li>
-<li>修改代码后为什么需要处理 I-cache 与线程竞争？</li>
-<li>面对强完整性检测，选型时应该考虑哪些替代方案？</li>
+<li><strong>只影响通过 GOT/PLT 的外部调用</strong>。如果函数在同一个 so 内部直接 <code>bl</code> 调用，或者被编译器内联，改 GOT 没用；</li>
+<li><strong>只影响「还没被编译器优化掉」的调用</strong>。比如常量字符串比较有时会被内联成几条指令，根本不走 <code>strcmp@plt</code>；</li>
+<li><strong>Full RELRO 让 GOT 只读</strong>。启用 <code>BIND_NOW</code> + Full RELRO 的库，重定位后 GOT 所在页被设为只读，直接写会崩溃，需要 <code>mprotect</code> 临时改权限（可能被 SELinux/W^X 策略拦住），或者改用其他方案；</li>
+<li><strong>延迟绑定窗口</strong>：在函数第一次被调用前，GOT 表项可能还指向 PLT 解析桩，这时改的是槽位本身，时机不同结果略有差异；</li>
+<li><strong>容易误伤</strong>：如果你 Hook 的是全局库（如 <code>open</code>、<code>strcmp</code>），所有调用者都会被影响，必须根据返回地址或参数判断调用方，只处理目标模块的调用。</li>
 </ul>
+<p>判断一个调用是否经过 PLT/GOT，可以在 IDA 里看调用目标是不是 <code>strcmp@plt</code> 这类名字；如果是 <code>bl 0x1234</code> 直接指向本模块内部，就不适合 GOT Hook。看 GOT 是否可写，可以检查程序头有没有 <code>GNU_RELRO</code>，以及动态段有没有 <code>BIND_NOW</code>/<code>FLAGS</code> 立即绑定标记。</p>
+
+<h2 id="sec-4">NE06.4 DBI 与 Stalker 的定位</h2>
+<p>DBI（Dynamic Binary Instrumentation）不修改原函数入口，而是通过重写或翻译指令流，在每条指令/每个基本块执行时插入回调。Frida 的 <strong>Stalker</strong> 就是这类能力：它可以跟踪一个线程、一个函数或一段地址范围的执行，记录调用、分支、内存访问等。</p>
+<p>它特别适合做这些事：</p>
+<ul>
+<li>跟踪一段混淆代码实际走了哪些分支，识别真实控制流；</li>
+<li>记录某个算法的输入输出中间值，辅助还原；</li>
+<li>观察间接跳转的目标，定位 VMP Handler 或动态解析的函数。</li>
+</ul>
+<p>但 Stalker 的开销非常大：每条指令都可能被翻译和插桩，原本毫秒级的代码可能慢几十倍甚至上百倍；长时间跟踪还可能耗尽内存。因此它通常只用于「短窗口、小范围」的跟踪，而不是常驻 Hook。另一个风险是自修改代码、JIT、反调试检测和 Stalker 自身的兼容问题，可能导致目标程序行为异常。</p>
+
+<h2 id="sec-5">NE06.5 指令修复与 trampoline 细节</h2>
+<p>如果你确实需要自己实现 inline Hook，下面这些点必须注意：</p>
+<ol>
+<li><strong>先反汇编要覆盖的指令</strong>：从函数入口开始，至少覆盖跳转 stub 所需的字节数，并且保证落在完整指令边界上。ARM64 就是 4 的倍数条；ARM32/Thumb 要逐条解码确定长度。</li>
+<li><strong>重定位 PC 相对指令</strong>：<code>adrp</code> 按页计算地址，搬到新位置后页基址变了，必须重算；<code>adr</code> 范围小，可能需要改写为绝对加载；<code>b</code>/<code>bl</code> 要重新计算偏移，超出范围时用跳板；<code>ldr literal</code> 要把它引用的常量一并搬过去或改成新地址加载。</li>
+<li><strong>分配可执行 trampoline</strong>：常见方式是 <code>mmap</code> 一块可读写可执行内存（或先 RW 写好再改 RX），或复用目标模块附近的空洞。现代 Android 的 W^X 和 SELinux 可能限制 RWX，需要按平台规则处理。</li>
+<li><strong>保证写入原子性</strong>：改代码时暂停其他线程，或先写一个不可达的临时跳转再写完整 stub，避免其他线程执行到半成品。ARM 指令缓存需要清理（在用户态可用 <code>__builtin___clear_cache</code> 等，具体看环境）。</li>
+<li><strong>支持卸载/恢复</strong>：恢复原字节前，确认没有线程还停在跳板里，否则会崩溃或执行错乱。</li>
+</ol>
+<p>可以记住一个判断：<strong>hook 一个函数开头，本质是在做「热补丁」</strong>。热补丁的所有麻烦——指令边界、相对地址、缓存一致、并发——都会原样出现。这也是为什么「Frida 能 hook」和「我能写一个稳定的 hook 引擎」差距很大。</p>
+
+<h2 id="sec-6">NE06.6 并发、崩溃与稳定性</h2>
+<p>Native Hook 最常见的崩溃原因不是 API 用错，而是以下几类：</p>
+<div class="tbl"><table>
+<thead><tr><th>崩溃现象</th><th>可能原因</th><th>排查方向</th></tr></thead><tbody>
+<tr><td>刚 Hook 就 SIGSEGV / SIGILL</td><td>覆盖了不完整指令、跳转地址错、内存不可执行</td><td>反汇编确认指令边界；打印目标地址和 trampoline 地址</td></tr>
+<tr><td>偶发崩溃，多线程下才出现</td><td>打补丁时其他线程正在执行该函数</td><td>暂停线程或使用框架的并发安全机制；避免在频繁执行的函数上反复 hook/unhook</td></tr>
+<tr><td>Hook 生效但程序逻辑错乱</td><td>调用原函数方式不对、参数/返回值没按 ABI 处理</td><td>检查 ARM64 参数寄存器与返回值；trampoline 是否正确执行原指令</td></tr>
+<tr><td>Hook 一会儿就失效</td><td>代码被恢复、或完整性检测把代码改回去/触发风控</td><td>检查 .text 是否被校验；确认是否有反 Hook 逻辑</td></tr>
+<tr><td>Hook 后日志刷屏卡死</td><td>回调里做了重操作或递归触发</td><td>回调里只做轻量记录，避免再次调用被 Hook 的函数</td></tr>
+</tbody></table></div>
+<p>稳定性原则：<strong>回调要轻、范围要小、恢复要完整</strong>。不要在 Hook 回调里执行复杂逻辑或阻塞 IO，不要在不知道原函数会不会重入的情况下反复调用它；对关键流程先在测试机验证，再上目标环境。</p>
+
+<h2 id="sec-7">NE06.7 如何选型</h2>
+<div class="tbl"><table>
+<thead><tr><th>场景</th><th>优先方案</th><th>理由</th></tr></thead><tbody>
+<tr><td>快速观察一个函数参数返回值</td><td>Frida <code>Interceptor.attach</code></td><td>现成、稳定、支持 Java/Native 一起用</td></tr>
+<tr><td>内部函数不知道符号，只知道地址</td><td>Frida inline Hook（基址+偏移）或自研 inline Hook</td><td>只要地址可执行就能挂，不依赖导出名</td></tr>
+<tr><td>想拦截某个库的 <code>open/strcmp</code> 调用</td><td>PLT/GOT Hook</td><td>不用改函数代码，实现简单；注意 RELRO 和全局误伤</td></tr>
+<tr><td>要跟踪一段混淆算法的执行路径</td><td>Stalker / DBI</td><td>能记录分支和中间值，短窗口使用</td></tr>
+<tr><td>生产环境长期稳定运行</td><td>成熟 Hook 引擎 + 最小化回调</td><td>自行实现容易踩并发和指令修复的坑</td></tr>
+</tbody></table></div>
+<p>动手时，用 Frida 找一个内部函数的实例：</p>
+<div class="code">
+<div class="code-title">按模块基址 + 偏移 Hook 内部函数</div>
+<pre><code>var mod = Process.findModuleByName('libdemo.so');
+var target = mod.base.add(0x5678);  // 偏移来自 IDA 静态分析
+
+Interceptor.attach(target, {
+  onEnter: function (args) {
+    console.log('x0 =', args[0], 'x1 =', args[1]);
+    this.arg0 = args[0];
+  },
+  onLeave: function (retval) {
+    console.log('ret =', retval, 'arg0 =', this.arg0);
+  }
+});</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>如果是 ARM32/Thumb 函数，可能需要确认地址的最低位；Frida 通常会自动处理，但自己计算指针或做跳转时别忘了这个细节。Hook 稳定后再把调用栈打印出来，能帮你确认真实调用路径：<code>console.log(Thread.backtrace(this.context, Backtracer.ACCURATE).map(DebugSymbol.fromAddress).join('\n'));</code>。</p>
+
 <figure class="flow" data-key="ne06_hook">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -287,7 +347,16 @@ Hook 的本质是“在函数执行前后插一脚”。三种做法分别是：
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">多版本、多线程与检测场景回归</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>Hook 方案没有银弹：inline 强在全覆盖但最复杂，PLT/GOT 简单却受调用方式限制，DBI 适合分析不适合长跑。理解入口指令、重定位、并发和检测面，才能把“能 Hook”变成“稳定 Hook”。</div></aside>
+<h2 id="sec-8">NE06.8 本章自测</h2>
+<ul>
+<li>Inline Hook 和 PLT/GOT Hook 各改的是什么？为什么 PLT/GOT Hook 对模块内部直接调用无效？</li>
+<li>ARM64 inline Hook 覆盖函数入口时，最麻烦的是哪类指令？为什么不能直接复制到 trampoline？</li>
+<li>什么是 trampoline？它和「调用原函数」有什么关系？</li>
+<li>Full RELRO 为什么会影响 GOT Hook？你会怎么判断一个 so 是否启用了它？</li>
+<li>Stalker/DBI 适合什么场景？为什么不建议长期挂在所有线程上？</li>
+<li>Hook 后出现偶发崩溃，你会按什么顺序排查？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>Inline Hook 改代码，能力最广但要做指令修复与并发处理；PLT/GOT Hook 改地址表，轻量但只覆盖外部调用且受 RELRO 限制；DBI/Stalker 看执行流，适合短时分析但开销大。先选对路线，再谈稳定性；对生产环境，优先使用成熟框架而不是手写热补丁。</div></aside>
 </article>
 <div class="pager"><a href="ne05-cpp.html"><span class="dir">上一讲</span>NE05 C++ 逆向：RTTI、虚表与结构体恢复</a><a href="ne07-so-pack.html" style="text-align:right"><span class="dir">下一讲</span>NE07 so 加固、ELF 混淆与内存 dump 修复</a></div>
 </main>

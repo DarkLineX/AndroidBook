@@ -220,63 +220,128 @@
 </aside>
 <main class="content">
 <article class="chapter">
-<div class="ch-head"><span class="ch-no">NE04</span><h1>IDA / Ghidra：so 静态分析工作流</h1><p class="ch-en">从加载选项到结构体恢复，把工用成体系</p></div>
-<p class="lead">很多人用 IDA 只看反汇编、用 Ghidra 只看反编译，结果换一个样本就从零开始。这一讲给出一套可复用的 so 静态分析流程：怎么加载、怎么标符号、怎么用脚本批量处理，以及什么时候必须回到动态验证。</p>
+<div class="ch-head"><span class="ch-no">NE04</span><h1>IDA / Ghidra：so 静态分析工作流</h1><p class="ch-en">从加载选项到结构体恢复，把工具用成体系</p></div>
+<p class="lead">很多人用 IDA 只看反汇编、用 Ghidra 只看反编译，结果换一个样本就从零开始。这一讲给出一套新手也能照着跑的 so 静态分析流程：分析前准备、加载选项、找入口、恢复类型、写脚本，以及什么时候必须回到动态验证。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-工具不是越贵越好：IDA 强在交互和生态，Ghidra 强在免费、开源和脚本化。把两者组合成流水线，比争论谁更强更有价值。
+<p>把 IDA 和 Ghidra 想成一台「高级显微镜」。它们不会自动告诉你哪个函数重要，但能帮你把二进制的每个字节放大、重命名、画引用关系。新手最容易犯的错，是一打开文件就盯着几万行汇编从第一行看起，像读一本没有目录的书。</p>
+<p>正确做法是先找「目录」：导出函数、字符串、导入函数、初始化函数。先确定要看的函数，再带着问题读那一段代码；读完一段，把变量改名、补上注释，让下一次打开还能看懂。</p>
 </div></aside>
-<h2 id="sec-1">NE04.1 分析前的准备与加载选项</h2>
-<p>拿到 so 先做三件事：确认位数/架构，检查是否 strip、是否有节表，记录文件哈希和大小。IDA 加载时处理器选 ARM Little-endian（AArch64 或 ARM），勾选 <code>Manually</code> 指定基址、关闭自动重定位分析前先核对入口；Ghidra 加载时选对 processor 后，用 <code>Auto Analyze</code> 运行基础分析即可。</p>
-<p>不要一上来就全自动分析大库：System.loadLibrary 的依赖库和壳的 so 往往很大，先关掉耗时的反编译器全量分析，只对目标区域按需分析，能省很多时间。</p>
-<h2 id="sec-2">NE04.2 符号、命名与类型恢复</h2>
-<p>优先导入调试符号或从 Java 层的 JNI 声明反推签名：Java 的 <code>native void foo(long p)</code> 对应 so 里的 <code>JNIEnv* env, jobject thiz, jlong p</code>，即 rdi/rsi（AArch64 为 x0/x1/x2）。手工把 <code>JNIEnv*</code>、<code>jobject</code> 类型设好，反编译结果可读性会立刻提升。</p>
-<p>内部函数命名遵循“入口 + 调用关系”策略：先命名 JNI_OnLoad、导出函数和 <code>Init</code>/<code>Check</code>/<code>Encrypt</code> 等语义明确的函数，再沿调用图反推。不要给未确认的函数起似是而非的名字，宁可保留 <code>sub_XXXX</code> 并在注释里写证据。</p>
-<h2 id="sec-3">NE04.3 交叉引用、字符串与 JNI 入口</h2>
-<p>JNI 动态注册的场景里，导出表可能只有 <code>JNI_OnLoad</code>，真正的 Java 方法名在 <code>RegisterNatives</code> 的 <code>JNINativeMethod</code> 表里。定位这张表：字符串窗口搜方法名，找交叉引用；或者在 JNI_OnLoad 里找 <code>RegisterNatives</code> 的调用，顺着参数找 <code>{name, sig, fnPtr}</code> 数组。</p>
-<p>Ghidra 里可以直接给 <code>JNINativeMethod</code> 建结构体，把 fnPtr 成员设成指针类型并执行 <code>Create Function</code>，就能批量让目标函数出现在函数列表。IDA 则用结构体视图和 <code>Make Name</code>（快捷键 N）。</p>
-<h2 id="sec-4">NE04.4 反编译器使用要点</h2>
-<ul>
-<li><strong>先看控制流，再看变量名</strong>：反编译器的变量命名不可靠，先读分支、循环和调用关系。</li>
-<li><strong>修正类型</strong>：看到 <code>(void*)(a1 + 8)</code> 时判断是结构体成员还是数组，改对类型反编译会明显变好。</li>
-<li><strong>处理 ARM64 内联汇编/系统调用</strong>：遇到 <code>svc #0</code> 或 stub，回到反汇编确认调用号。</li>
-<li><strong>不要相信“看不懂的优化”</strong>：OLLVM、间接跳转和异常表可能让反编译器产生错误控制流，必须对照汇编。</li>
-<li><strong>保存数据库</strong>：每个样本保存 .i64/.gzf 和一份命名/类型脚本，方便复盘。</li>
-</ul>
-<h2 id="sec-5">NE04.5 脚本化与批处理</h2>
-<p>Ghidra 支持 Python(Java) 和 Java 脚本，适合批量识别导出函数、JNI 表和字符串引用。例如遍历函数、找出引用 <code>RegisterNatives</code> 的函数并打印参数；或者识别 ARM64 <code>BL</code> 调用图导出为 JSON，供后续图分析。</p>
-<div class="code">
-<div class="code-title">Ghidra 脚本骨架（Python）</div>
-<pre><code># 在 Script Manager 中运行
-from ghidra.program.model.symbol import RefType
 
-fm = currentProgram.getFunctionManager()
-for f in fm.getFunctions(True):
-    name = f.getName()
-    if &quot;RegisterNatives&quot; in name:
-        print(&quot;candidate&quot;, f.getEntryPoint())</code></pre>
+<h2 id="sec-1">NE04.1 分析前的准备与加载选项</h2>
+<p>拿到一个 so 后，先别急打开 IDA，花一分钟做三件事：</p>
+<ol>
+<li><strong>记录样本信息</strong>：文件名、SHA-256、来源 APK 版本、ABI（arm64-v8a / armeabi-v7a）、文件大小。以后复现或对比版本时，没有这些信息会非常痛苦。</li>
+<li><strong>确认架构</strong>：用 <code>readelf -h libdemo.so</code> 看 <code>Class</code> 和 <code>Machine</code>。ARM64 选 <code>AArch64</code> 小端，ARM32 选 <code>ARM</code> 小端；Thumb 函数地址要留意最低位。</li>
+<li><strong>确认是否被加固或混淆</strong>：先看节表和符号是否正常（参考 NE01）。如果只剩几百字节或全是壳符号，先把重心放在脱壳/内存 dump，而不是硬啃壳代码。</li>
+</ol>
+<p>IDA 加载 ELF 时，大部分选项默认即可：<code>Processor type</code> 会自动识别为 ARM Little-endian 或 AArch64，<code>Load file as</code> 保持 <code>ELF for ARM</code>，<code>Loading address</code> 默认按文件虚拟地址（通常从 0 开始）。不要随便改基址，除非你明确知道运行时加载基址并想对照动态地址；平时统一使用「模块基址 + 文件偏移」记录更安全。</p>
+<p>Ghidra 导入时同样检查 Language（<code>AARCH64:LE:64:v8A</code> 或 <code>ARM:LE:32:v7</code>），默认分析器全开即可。大型 so 分析可能需要几分钟，别反复重复导入。</p>
+
+<h2 id="sec-2">NE04.2 先找入口：导出、字符串、导入和初始化</h2>
+<p>刚打开二进制时，不要从第一行函数看起，而是按下面的顺序找线索：</p>
+<div class="tbl"><table>
+<thead><tr><th>入口</th><th>怎么找</th><th>适合回答的问题</th></tr></thead><tbody>
+<tr><td>JNI 导出函数</td><td>IDA 的 Exports / Ghidra 的 Symbol Tree；搜 <code>Java_</code></td><td>Java 层调用的 native 方法入口在哪</td></tr>
+<tr><td>字符串</td><td>IDA Strings 窗口（Alt+T / 菜单）；Ghidra 的 Defined Strings</td><td>接口路径、错误日志、签名提示、加密关键词</td></tr>
+<tr><td>导入函数</td><td>Imports 列表，搜 <code>open/read/memcmp/strcmp/strncmp</code> 等</td><td>哪里在比较、哪里在设计数、哪里在写文件</td></tr>
+<tr><td>初始化函数</td><td><code>.init_array</code> 里的指针交叉引用</td><td>壳、反调试、早期检查在哪里执行</td></tr>
+<tr><td>函数调用图</td><td>从入口函数往下看引用，逐步缩小范围</td><td>谁调用了谁，参数从哪里来</td></tr>
+</tbody></table></div>
+<p>例如要找一个签名函数，可以先在 jadx 里看到 <code>private static native String sign(String s)</code> 所在类<code>com.demo.Native</code>，然后在 so 的 Exports 里找 <code>Java_com_demo_Native_sign</code>。如果导出名是混淆过的，就从字符串窗口搜接口路径或错误日志，按交叉引用（Xrefs）反推哪个函数使用了它。IDA 里按 <kbd>X</kbd> 看交叉引用，Ghidra 里右键 <code>References > Show References</code>。</p>
+
+<h2 id="sec-3">NE04.3 符号、命名与类型恢复</h2>
+<p>反编译/反汇编里出现 <code>sub_1234</code>、<code>unk_4567</code> 很正常，因为符号被 strip 了。建议边读边改名，不要等全部读完再整理。命名可以遵守一个简单规则：<code>动词_对象</code>，必要时加前缀，比如 <code>parse_sign_input</code>、<code>check_license</code>、<code>vtable_Signer</code>。</p>
+<p>类型恢复能让伪代码从「一堆指针运算」变成人能看懂的逻辑。IDA 里常用：</p>
+<ul>
+<li>在函数上按 <kbd>N</kbd> 改名；在局部变量上按 <kbd>N</kbd> 改局部名；</li>
+<li>按 <kbd>Y</kbd> 修改函数原型和参数类型，例如把第二个参数改成 <code>const char *</code>；</li>
+<li>在 Structures 窗口新建结构体，按偏移填字段，然后把函数里的指针变量设成该结构体指针；</li>
+<li>在伪代码里右键修改变量类型，或者按 <kbd>F5</kbd> 重新生成伪代码看效果。</li>
+</ul>
+<p>Ghidra 里对应的是 Rename、Retype Variable、Data Type Manager，以及 <code>Edit Function Signature</code>。不要一口气完美恢复所有类型，先恢复「影响理解」的几个：输入缓冲区、长度、字符串指针、返回结构体、全局上下文对象。</p>
+<p>一个非常实用的技巧是<strong>从访问偏移反推结构体</strong>：如果某个函数里反复出现 <code>[x0 + 0x10]</code>、<code>[x0 + 0x18]</code>、<code>[x0 + 0x20]</code>，说明 <code>x0</code> 指向一个对象或结构体。把这些访问点列出来，猜测每个偏移存的是什么字段，再在 IDA 里建 struct，伪代码会立刻清爽很多。</p>
+
+<h2 id="sec-4">NE04.4 反编译器使用要点</h2>
+<p>IDA 的 F5（Hex-Rays）和 Ghidra 的 Decompile 很有用，但它们给的只是<strong>近似 C 代码</strong>，不是原始源码。新手常见的误解是「伪代码里没看到，所以不存在」；实际可能被优化、内联、异常处理或间接跳转隐藏了。使用反编译器时注意：</p>
+<ol>
+<li><strong>先核对汇编</strong>：遇到看不懂的伪代码，按 Tab 切回汇编，看真正的寄存器和跳转。</li>
+<li><strong>关注调用约定</strong>：ARM64 下参数从 <code>x0</code> 开始，返回在 <code>x0</code>；如果伪代码里参数数量看起来不对，检查函数原型是否缺少参数。</li>
+<li><strong>识别编译器优化</strong>：比如把乘法变成移位、把字符串比较内联成几段加载、把函数参数复制到别的寄存器。不要把这些当成混淆。</li>
+<li><strong>给调用点补注释</strong>：遇到 <code>sub_xxxx(v3, v4)</code> 时，先点进去确认参数含义，回来把变量名改掉，再继续。</li>
+<li><strong>用交叉引用确认全局数据</strong>：字符串或全局表可能通过基址 + 偏移访问，Ghidra 的 <code>image base</code> 和 IDA 的段地址不同会导致显示差异，要对地址而不是只看名字。</li>
+</ol>
+<aside class="note"><span class="note-tag">坑</span><div>不要迷信 F5 的「好看」。有些加固或混淆会制造伪代码看起来像正常逻辑、但实际跳转在别处的假象。凡是关键结论（比如「这里没校验」「这个常量就是密钥」），都要在汇编层或动态运行里复核。</div></aside>
+
+<h2 id="sec-5">NE04.5 交叉引用、字符串与 JNI 入口</h2>
+<p>逆向的核心动作其实是「顺着引用走」。比如你在 Strings 窗口看到一个字符串 <code>"sign="</code>，双击它，然后按 X 看谁引用了它，通常能定位到拼接请求的地方；再按 X 看谁调用了这个函数，就能一层层找到业务入口。</p>
+<p>对于 JNI 函数，常见的调用链是：</p>
+<div class="code">
+<div class="code-title">从 Java 到 native 的典型链路</div>
+<pre><code>Java: Native.sign(str)
+  → JNI 导出函数 Java_com_demo_Native_sign(env, obj, jstr)
+    → 调用内部函数 do_sign(str)
+      → 调用 MD5/SHA/AES 实现或自定义变换
+        → 返回结果</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<p>IDA 用 IDAPython 同理：<code>idautils.XrefsTo</code> 找字符串引用，<code>ida_funcs</code> 遍历函数，<code>ida_typeinf</code> 导入头文件。把常用逻辑写成脚本，下一次换样本能省掉重复点击。</p>
-<h2 id="sec-6">NE04.6 与动态验证配合</h2>
-<p>静态分析给出假设，动态验证负责证实。常用组合：在 IDA/Ghidra 里找到函数偏移，用 Frida 在 <code>Module.findBaseAddress() + offset</code> 下 Hook，打印参数和返回值；或者在可疑分支下断，观察真实执行路径。若静态反编译看到大量不可达分支，很可能是运行时解密或自修改代码，必须动态看内存中的实际指令。</p>
-<aside class="note"><span class="note-tag">要点</span><div>静态分析的结论要写成“地址 + 证据 + 验证方法”。例如：<code>0x1234 处疑似签名检查，参数 x1 指向 32 字节哈希，待 Frida 验证</code>。</div></aside>
-<h2 id="sec-7">NE04.7 一份可复用的分析记录模板</h2>
+<p>在 IDA 里看 JNI 函数时，参数含义是固定的：<code>x0</code> 是 <code>JNIEnv*</code>，<code>x1</code> 是 <code>jobject</code>（或 <code>jclass</code>），从 <code>x2</code> 开始才是 Java 传入的参数。很多新手会把 <code>JNIEnv*</code> 当成业务参数，结果越看越乱。Ghidra 里可以给 JNI 函数应用 JNI 类型库，或者手动把前两个参数改名成 <code>env</code>、<code>thiz</code>。</p>
+<p>如果 so 里大量使用 <code>JNIEnv</code> 函数，IDA 的反编译可能显示为函数指针调用，例如 <code>(*env)→findClass(...)</code>。这属于正常现象，可以把 <code>JNIEnv</code> 的结构体补上，或者直接查 AOSP 的 <code>jni.h</code> 中函数偏移来对号入座。</p>
+
+<h2 id="sec-6">NE04.6 脚本化与批处理</h2>
+<p>当你要分析十几个样本、或者重复导出同样信息时，手工点界面效率很低。IDA 支持 IDAPython，Ghidra 支持 GhidraScript（Java/Python）和无界面 <code>analyzeHeadless</code>。下面是一个最小 IDAPython 示例，用来列出所有导出函数并打印地址：</p>
+<div class="code">
+<div class="code-title">dump_exports.py（IDA Python）</div>
+<pre><code>import idaapi, idautils, idc
+
+for index, ordinal, ea, name in idautils.Entries():
+    if name:
+        print('%08x  %s' % (ea, name))
+
+# 列出所有包含 "sign" 的函数名
+for ea, name in idautils.Names():
+    if 'sign' in name.lower():
+        print('candidate:', hex(ea), name)</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>在 IDA 里通过 <code>File > Script file...</code> 运行，或在无界面模式下用 <code>idat64 -A -S dump_exports.py libdemo.so</code>（路径和参数按你的安装调整）。Ghidra 的 headless 用法类似：</p>
+<div class="code">
+<div class="code-title">Ghidra 无界面批处理的基本形式</div>
+<pre><code>analyzeHeadless /tmp/ghidra_proj demo_proj \
+  -import libdemo.so \
+  -postScript DumpExports.java</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>脚本不需要写得很复杂。最值得自动化的三件事：批量导出符号/字符串、批量搜索可疑 API 调用、批量生成函数调用图。把脚本和样本一起存进笔记，比临场复制粘贴可靠得多。</p>
+
+<h2 id="sec-7">NE04.7 与动态验证配合</h2>
+<p>静态分析给你「假设」，动态运行给你「证据」。一个常见循环是：</p>
+<ol>
+<li>在 IDA 里看到一个函数像是签名入口，记下它的导出名或文件偏移；</li>
+<li>用 Frida 查模块基址，计算运行地址；</li>
+<li>在函数入口 attach，打印参数和返回值；</li>
+<li>如果日志显示参数对不上，说明假设错了，回到静态分析看调用链；如果对上了，把动态看到的真实数据补回静态注释。</li>
+</ol>
+<p>计算运行地址不用手算：</p>
+<div class="code">
+<div class="code-title">从静态偏移换算运行地址</div>
+<pre><code>var mod = Process.findModuleByName('libdemo.so');
+var addr = mod.base.add(0x1234);   // 0x1234 是 IDA 里的文件虚拟地址偏移
+console.log('runtime =', addr);</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>如果静态里看到的是 ARM64 函数，地址就是「基址 + 文件虚拟地址」；如果是 Thumb 函数，Frida 通常会处理最低位，但自己在 Native 层算地址时要留意。动态确认后，可以把真实参数类型、字符串内容、调用顺序写回 IDA 注释，下一次分析同版本样本就快很多。</p>
+
+<h2 id="sec-8">NE04.8 一份可复用的分析记录模板</h2>
+<p>建议每个样本都建一个 Markdown 笔记，至少包含这些字段：</p>
 <div class="tbl"><table>
-<thead><tr><th>项目</th><th>记录内容</th></tr></thead><tbody>
-<tr><td>样本信息</td><td>文件名、SHA256、ABI、是否加壳、系统版本</td></tr>
-<tr><td>入口线索</td><td>JNI_OnLoad、Java_* 导出、init_array、动态注册表</td></tr>
-<tr><td>关键函数</td><td>偏移、命名依据、参数/返回值、调用者</td></tr>
-<tr><td>数据结构</td><td>已建结构体、偏移含义、来源证据</td></tr>
-<tr><td>待验证点</td><td>动态 Hook 地址、预期结果、实际结果</td></tr>
+<thead><tr><th>字段</th><th>填写内容</th><th>为什么重要</th></tr></thead><tbody>
+<tr><td>样本信息</td><td>包名、版本、ABI、SHA-256</td><td>后续复现、对比版本</td></tr>
+<tr><td>目标</td><td>要解决的问题（如还原 sign）</td><td>防止分析跑偏</td></tr>
+<tr><td>已确认入口</td><td>类名、方法名、so 导出名、偏移</td><td>连接静态与动态</td></tr>
+<tr><td>关键调用链</td><td>Java → JNI → 内部函数</td><td>方便别人接手</td></tr>
+<tr><td>假设与证据</td><td>假设什么，用什么日志/截图/内存验证</td><td>区分猜测与事实</td></tr>
+<tr><td>未解决问题</td><td>卡在哪里、试过什么</td><td>下次继续的起点</td></tr>
 </tbody></table></div>
-<h2 id="sec-8">NE04.8 本章自测</h2>
-<ul>
-<li>IDA 与 Ghidra 各适合什么场景？加载 so 时最容易选错什么？</li>
-<li>如何从 JNI 声明反推 native 函数参数类型？</li>
-<li>JNI_OnLoad 中没有 Java_* 导出时，怎么找业务函数？</li>
-<li>反编译结果明显错误时，应该回到哪一层确认？</li>
-<li>为什么分析结论要记录地址、证据和验证方法？</li>
-</ul>
 <figure class="flow" data-key="ne04_ida">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -297,7 +362,18 @@ for f in fm.getFunctions(True):
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">把地址、证据和结论写入记录</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>静态分析不是“打开工具等反编译”，而是带着假设做定位和验证。先把架构/符号/入口搞清楚，再用类型和脚本提高效率，最后用动态 Hook 证实关键结论。</div></aside>
+<p>最后记住静态分析的三条边界：第一，工具显示的函数边界不完全可靠，尤其是手写汇编、混淆和函数尾部跳转；第二，字符串可能被加密，搜索不到不代表没有；第三，反编译伪代码只是辅助，关键逻辑要回汇编或动态验证。把「找入口 → 读调用链 → 做假设 → 动态验证 → 记录」变成固定动作，你分析新样本的速度会稳定很多。</p>
+
+<h2 id="sec-9">NE04.9 本章自测</h2>
+<ul>
+<li>打开一个 so 前，至少要记录哪些样本信息？</li>
+<li>IDA 里 JNI 导出函数的前两个参数通常是什么？为什么容易看错？</li>
+<li>伪代码里看到 <code>sub_1234</code> 被调用，你会怎么确认它做什么？</li>
+<li>举两个反编译器结果不可信的场景，以及怎么复核。</li>
+<li>IDAPython 批处理适合做哪三类重复工作？</li>
+<li>静态找到的函数偏移 <code>0x5678</code>，怎么在 Frida 里算出实际地址并验证？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>好的静态分析不是「把整个 so 读完」，而是有目标地找入口、顺引用、补类型、记证据。IDA 和 Ghidra 只是放大器，真正的分析流程是：准备样本 → 找入口 → 读调用链 → 命名与建结构 → 动态验证 → 写下结论。</div></aside>
 </article>
 <div class="pager"><a href="ne03-arm32.html"><span class="dir">上一讲</span>NE03 ARM32 / Thumb 汇编快速对照</a><a href="ne05-cpp.html" style="text-align:right"><span class="dir">下一讲</span>NE05 C++ 逆向：RTTI、虚表与结构体恢复</a></div>
 </main>

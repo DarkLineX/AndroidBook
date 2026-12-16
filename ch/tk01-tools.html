@@ -221,65 +221,216 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">TK01</span><h1>Android 逆向工具链地图</h1><p class="ch-en">每类任务对应什么工具，怎么组合最省时间</p></div>
-<p class="lead">工具不在于多，而在于知道每类工具的边界与替代方案。静态反编译、动态调试、抓包、脱壳、模拟执行、游戏与跨平台，各有主力工具和备选。</p>
+<p class="lead">这一讲讲清楚三件事：每个工具到底解决什么问题、新手的最小工具链怎么搭、拿到一个陌生 App 时按什么顺序用它们。工具名字可以忘，排查顺序要能记住。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>工具会过时、会版本不兼容，选型原则比工具清单更重要：能用命令行批量做的就别手工点，能定位到原理的就别只会点按钮，能交叉验证的就别只信一个工具。</p>
+<p>很多人学逆向的第一反应是把 jadx、IDA、Frida、mitmproxy、unidbg 全装一遍，然后打开一个 App 不知道从哪下手。工具不是收藏品，它们只是同一条流水线上的不同工位：看文件、看代码、让程序跑起来、看它发了什么、把算法搬出来离线跑。</p>
+<p>这一讲不要求你立刻精通每个工具，只要求你记住：<strong>遇到一个问题，先判断它属于哪一类，再选主力工具，并准备一个备选方案</strong>。</p>
 </div></aside>
-<h2 id="sec-1">TK01.1 静态分析工具</h2>
+
+<h2 id="sec-1">TK01.1 先看一次完整逆向：工具在什么时候出场</h2>
+<p>先不谈菜单和快捷键。假设你拿到一个练习 App，登录接口里有一个 <code>sign</code> 参数，你要搞明白它是怎么算出来的。真实过程通常是这样一条线：</p>
+<ol>
+<li><strong>拿到安装包</strong>：在手机上用 <code>adb shell pm path com.demo.app</code> 找到 APK 路径，再 <code>adb pull</code> 拉到电脑。</li>
+<li><strong>看文件结构</strong>：用解压工具或 apktool 看清 <code>classes.dex</code>、<code>lib/</code>、<code>AndroidManifest.xml</code> 都在哪里。</li>
+<li><strong>静态找线索</strong>：用 jadx 打开 APK，搜 <code>sign</code>、<code>login</code> 或接口路径，看 Java 层有没有对应方法。</li>
+<li><strong>找不到就看 native</strong>：如果 Java 层只是 <code>native</code> 声明，就去 <code>lib/arm64-v8a/</code> 里找到对应 <code>.so</code>，用 IDA 或 Ghidra 看导出函数。</li>
+<li><strong>动态验证</strong>：用 Frida hook 候选方法，打印输入和返回值，确认「是不是它算的」。</li>
+<li><strong>看网络请求</strong>：用 mitmproxy 抓包，对照 <code>sign</code> 在实际请求里的位置和长度。</li>
+<li><strong>离线复现</strong>：如果算法在 so 里，可以用 unidbg 在电脑上直接调用 so 验证；最后用 Python 或 Java 重写算法。</li>
+</ol>
+<p>这张表把工具和阶段对应起来。新手最需要的不是「所有工具」，而是先形成这条主线：</p>
 <div class="tbl"><table>
-<thead><tr><th>工具</th><th>用途</th><th>适用/局限</th></tr></thead><tbody>
-<tr><td>jadx / jadx-gui</td><td>APK/DEX 反编译为 Java</td><td>首选，大型包慢</td></tr>
-<tr><td>JEB</td><td>交互式反编译、调试</td><td>商业，强在交互与脚本</td></tr>
-<tr><td>apktool</td><td>资源与 smali 反编译/回编</td><td>重打包标配</td></tr>
-<tr><td>IDA Pro</td><td>native 反汇编/反编译</td><td>商业，脚本生态强</td></tr>
-<tr><td>Ghidra</td><td>开源反汇编/反编译</td><td>免费，适合批量与协作</td></tr>
-<tr><td>Binary Ninja</td><td>现代反汇编平台</td><td>商业，API 友好</td></tr>
-<tr><td>radare2 / rizin</td><td>命令行逆向</td><td>适合自动化</td></tr>
-<tr><td>Il2CppDumper</td><td>Unity IL2CPP dump</td><td>见游戏部分</td></tr>
-<tr><td>blutter</td><td>Flutter libapp.so 分析</td><td>见跨平台部分</td></tr>
+<thead><tr><th>阶段</th><th>你要回答的问题</th><th>主力工具</th><th>产出证据</th></tr></thead><tbody>
+<tr><td>静态 Java 分析</td><td>代码里有没有相关类和方法？</td><td>jadx</td><td>类名、方法名、调用链</td></tr>
+<tr><td>资源与 smali</td><td>Manifest、资源、smali 怎么改？</td><td>apktool</td><td>可回编的目录</td></tr>
+<tr><td>Native 分析</td><td>so 里哪个函数负责算法？</td><td>IDA / Ghidra</td><td>函数地址、导出名、伪代码</td></tr>
+<tr><td>运行时验证</td><td>运行时参数和返回值是什么？</td><td>Frida</td><td>hook 日志、调用栈</td></tr>
+<tr><td>网络分析</td><td>请求里到底发了什么？</td><td>mitmproxy / Wireshark</td><td>请求与响应原文</td></tr>
+<tr><td>离线复现</td><td>脱离手机还能不能算出同一结果？</td><td>unidbg / Unicorn</td><td>可重复运行的调用脚本</td></tr>
 </tbody></table></div>
-<h2 id="sec-2">TK01.2 动态调试与分析</h2>
+<aside class="note"><span class="note-tag">要点</span><div>工具只是放大镜，证据才是结果。每次操作后都问自己一句：「我现在拿到的证据是什么？它能排除哪些可能？」否则装再多工具也只是在界面上乱点。</div></aside>
+
+<h2 id="sec-2">TK01.2 最小可用环境：先装这些就能开始</h2>
+<p>推荐的学习环境是：<strong>Windows 或 macOS 电脑 + 一台已 root 的 Android 真机</strong>。模拟器可以用来练基础操作，但真实 App 的风控经常检查模拟器特征，初学阶段用真机可以少一半莫名其妙的失败。下面按「必须 / 很快会用到」列一份最小清单：</p>
 <div class="tbl"><table>
-<thead><tr><th>工具</th><th>用途</th><th>备注</th></tr></thead><tbody>
-<tr><td>Frida</td><td>hook、内存、调用跟踪</td><td>最核心的动态工具</td></tr>
-<tr><td>objection</td><td>基于 Frida 的常用检查/绕过</td><td>快速检查常用项</td></tr>
-<tr><td>LLDB / gdb</td><td>native 调试</td><td>配合 jdb 或 Android Studio 调试 smali</td></tr>
-<tr><td>smalidea</td><td>IntelliJ/Android Studio 的 smali 调试插件</td><td>调试 Java 层</td></tr>
-<tr><td>scrcpy</td><td>投屏与控制</td><td>自动化解题辅佐</td></tr>
-<tr><td>adb</td><td>安装、日志、shell</td><td>基础工具</td></tr>
+<thead><tr><th>类别</th><th>工具</th><th>作用</th><th>什么时候装</th></tr></thead><tbody>
+<tr><td>基础</td><td>Android Platform Tools（adb）</td><td>装包、拉文件、看日志、进 shell</td><td>第一天</td></tr>
+<tr><td>基础</td><td>Java 17（JDK）</td><td>运行 jadx、apktool、签名工具</td><td>第一天</td></tr>
+<tr><td>静态</td><td>jadx / jadx-gui</td><td>把 dex 反编译成可读 Java</td><td>第一天</td></tr>
+<tr><td>动调</td><td>Python 3 + frida-tools + frida-server</td><td>运行时 hook、调用跟踪</td><td>第一周</td></tr>
+<tr><td>抓包</td><td>mitmproxy（或 Reqable / Charles）</td><td>看 HTTPS 请求响应</td><td>第一周</td></tr>
+<tr><td>改包</td><td>apktool</td><td>反编译/回编资源与 smali</td><td>需要改包时</td></tr>
+<tr><td>Native</td><td>IDA Free / Ghidra</td><td>看 so 反汇编和伪代码</td><td>遇到 native 时</td></tr>
 </tbody></table></div>
-<h2 id="sec-3">TK01.3 抓包与网络</h2>
+<p>Windows 上安装时，最容易出问题的不是「装不上」，而是「命令行找不到」。建议建一个固定目录（例如 <code>C:\re\tools</code>），把 jadx、apktool、platform-tools 解压进去，再把各自目录加到系统环境变量 <code>Path</code>。装完以后新开一个 PowerShell，逐条自检：</p>
+<div class="code">
+<div class="code-title">环境自检命令（Windows PowerShell）</div>
+<pre><code>adb version
+java -version
+python --version
+jadx --version
+apktool --version
+frida --version</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>每一条都应该输出版本号。如果提示「无法将 xxx 项识别为 cmdlet」，说明 Path 没配好，或者你还没重开终端。接下来连手机：</p>
+<div class="code">
+<div class="code-title">检查设备与 root</div>
+<pre><code>adb devices
+# 正常输出类似：a1b2c3d4        device
+# 如果显示 unauthorized：解锁手机，在弹窗里点「允许 USB 调试」
+# 如果显示 offline：执行 adb kill-server; adb start-server 后重插数据线
+
+adb shell su -c id
+# 正常输出里包含 uid=0(root)，说明 root 可用
+# 如果没有 su，说明当前 ROM 没 root，或需要先刷 Magisk / KernelSU</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>Frida 是最容易版本不匹配的工具。记住一个死规矩：<strong>电脑上的 <code>frida</code> 版本和手机上的 <code>frida-server</code> 版本必须完全一致（至少大版本、小版本一致）</strong>。把对应架构的 <code>frida-server</code> 推到手机并启动：</p>
+<div class="code">
+<div class="code-title">启动 frida-server 并用 frida-ps 验证</div>
+<pre><code>adb push frida-server-16.5.0-android-arm64 /data/local/tmp/fs
+adb shell chmod 755 /data/local/tmp/fs
+adb shell su -c "/data/local/tmp/fs &amp;"
+
+# 另开一个终端，确认能列出手机进程
+frida-ps -U | head</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>能看到进程列表，就说明 Frida 通道打通了。如果 <code>frida-ps -U</code> 卡住或报 <code>unable to connect to remote frida-server</code>，按顺序查三件事：手机上的进程在不在（<code>adb shell ps -A | grep fs</code>）、版本是否一致、端口是否被占用。</p>
+
+<h2 id="sec-3">TK01.3 静态分析工具：不运行 App 先看代码</h2>
+<p><strong>jadx 是 Java 层静态分析的首选。</strong>APK 里的代码不是普通 Java 字节码，而是 dex。jadx 会把 dex 反编译成接近 Java 的代码，方便你搜索和阅读。要清醒地知道：反编译结果是「近似还原」，不是原始源码，混淆过的代码可能连变量名都变成 <code>a</code>、<code>b</code>，控制流也可能被拆得七零八落。</p>
+<p>图形界面用法：打开 jadx-gui，直接把 APK 拖进去，左侧展开包名，右上角搜索类名/方法名/字符串。命令行用法适合批量处理：</p>
+<div class="code">
+<div class="code-title">用 jadx 导出反编译结果</div>
+<pre><code>jadx -d out_demo app.apk
+# 输出目录通常包含：
+# out_demo/sources/      反编译出的 Java 源码
+# out_demo/resources/    资源文件
+# 如果反编译结果里有大量错误，可加 --show-bad-code 查看不完整的代码
+jadx --show-bad-code -d out_demo app.apk</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p><strong>apktool 解决的是另一个问题：资源与 smali 的「可回编」。</strong>jadx 适合读，apktool 适合改。执行解码后你会得到 <code>AndroidManifest.xml</code>（已经还原成文本）、<code>res/</code>、<code>smali/</code> 或 <code>smali_classes2/</code> 等目录：</p>
+<div class="code">
+<div class="code-title">apktool 解码与回编</div>
+<pre><code>apktool d app.apk -o app_dec
+# 查看目录结构
+ls app_dec
+# 修改完成后重新打包
+apktool b app_dec -o app_patched.apk</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="note"><span class="note-tag">坑</span><div>apktool 打出来的包<strong>没有有效签名</strong>，直接安装会报 <code>INSTALL_PARSE_FAILED_NO_CERTIFICATES</code>。改包后必须自己签名，且签名和原包不同会让系统的「签名校验」类检测直接命中。</div></aside>
+<p><strong>IDA / Ghidra 是 Native 层的主场。</strong>先确认 APK 里有哪些 ABI：</p>
+<div class="code">
+<div class="code-title">先确认 so 的架构，再决定用哪个分析器</div>
+<pre><code>unzip -l app.apk | grep "lib/"
+# 典型输出：
+# lib/arm64-v8a/libnative.so
+# lib/armeabi-v7a/libnative.so
+readelf -h libnative.so | head -20</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>把对应架构的 so 拖进 IDA 或导入 Ghidra，先在 Exports / Symbol Tree 里找 <code>Java_...</code> 形式的 JNI 导出函数，或者在 Strings 里搜接口关键字。IDA 的 F5 和 Ghidra 的 Decompile 给出的是伪代码，能帮你理解逻辑，但不要把它当成能直接编译的 C 源码。</p>
 <div class="tbl"><table>
-<thead><tr><th>工具</th><th>用途</th><th>场景</th></tr></thead><tbody>
-<tr><td>mitmproxy</td><td>HTTPS 代理、脚本修改</td><td>自动化抓包/改包</td></tr>
-<tr><td>Charles / Reqable</td><td>GUI 抓包</td><td>快速排查</td></tr>
-<tr><td>tcpdump</td><td>网卡层抓包</td><td>代理失效时</td></tr>
-<tr><td>Wireshark</td><td>pcap 分析</td><td>协议与 TLS 解密</td></tr>
-<tr><td>unidbg</td><td>模拟执行 so 算法</td><td>签名/协议离线复现</td></tr>
-<tr><td>tls hook 脚本</td><td>打印 TLS 明文/密钥</td><td>native 自建 TLS</td></tr>
+<thead><tr><th>工具</th><th>输入</th><th>最适合</th><th>局限</th></tr></thead><tbody>
+<tr><td>jadx</td><td>APK / dex</td><td>快速搜 Java 逻辑、看调用链</td><td>混淆代码可读性差；不还原资源修改流程</td></tr>
+<tr><td>apktool</td><td>APK</td><td>修改 Manifest、资源、smali 后回编</td><td>不负责把代码变成可读 Java</td></tr>
+<tr><td>IDA / Ghidra</td><td>.so / ELF</td><td>Native 函数、JNI 导出、伪代码</td><td>大型 so 分析慢；需要汇编基础</td></tr>
+<tr><td>readelf / nm / strings</td><td>.so / ELF</td><td>看架构、导出符号、快速找字符串</td><td>只能看静态信息，不能执行</td></tr>
 </tbody></table></div>
-<h2 id="sec-4">TK01.4 脱壳与修复</h2>
+
+<h2 id="sec-4">TK01.4 动态分析工具：让 App 跑起来，看它到底做了什么</h2>
+<p>静态分析像读菜谱，动态分析像站在灶台边看厨师操作。很多参数、密钥、运行时拼接的字符串只在内存里出现，静态看不到，这时候就要上动态工具。</p>
+<p><strong>adb 是动态分析的入口。</strong>它负责装包、启动 Activity、看日志、进 shell。几个高频命令先背下来：</p>
+<div class="code">
+<div class="code-title">adb 高频操作</div>
+<pre><code>adb shell pm list packages | grep demo       # 找包名
+adb shell pm path com.demo.app               # 找 APK 路径
+adb shell dumpsys activity activities | head # 看当前前台 Activity
+adb shell am force-stop com.demo.app         # 杀掉进程，保证下次冷启动
+adb shell am start -n com.demo.app/.MainActivity
+adb logcat -c; adb logcat | grep -i -E "demo|sign"  # 清空日志并过滤</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p><strong>Frida 是最核心的 hook 工具。</strong>「hook」可以先用一句话理解：在目标方法执行前后插一段我们自己的代码，既能看参数，也能改返回值。下面是一段最小 Java hook：假设 App 里有个 <code>SignUtil.sign(String)</code>：</p>
+<div class="code">
+<div class="code-title">hook.js：打印输入输出，不改原逻辑</div>
+<pre><code>Java.perform(function () {
+  var SignUtil = Java.use('com.demo.app.SignUtil');
+  SignUtil.sign.implementation = function (input) {
+    console.log('[+] sign input =', input);
+    var result = this.sign(input);   // 调用原方法
+    console.log('[+] sign output =', result);
+    return result;
+  };
+});</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="code">
+<div class="code-title">运行脚本</div>
+<pre><code># 先启动 App 再 attach
+frida -U -n com.demo.app -l hook.js
+# 或者由 Frida 直接拉起 App（更早介入）
+frida -U -f com.demo.app -l hook.js --no-pause</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>第一次跑常遇到三个问题：<code>ClassNotFoundException</code> 说明类还没加载或者被别的 ClassLoader 加载；<code>TypeError: cannot read property 'implementation' of undefined</code> 多半是方法名写错或被混淆；hook 没触发说明你挂的方法不是实际调用的那个。不要急着加 <code>sleep</code>，先用 <code>Java.perform</code> 和日志确认类加载时机。</p>
+<p><strong>objection 和 scrcpy 是顺手工具。</strong>objection 基于 Frida，封装了一批常用检查命令（如 <code>android sslpinning disable</code>、<code>android root disable</code>），适合快速验证环境；scrcpy 把手机画面投到电脑，配合鼠标键盘操作，省得低头看小屏。它们都不是必需品，但能提高效率。</p>
+
+<h2 id="sec-5">TK01.5 抓包与网络工具：看 App 发出了什么</h2>
+<p>抓包工具解决的是「App 和服务器之间到底传了什么」。最常用的是代理式抓包：让手机的网络流量经过电脑上的代理，代理在中间解密 HTTPS 并展示请求。</p>
+<p><strong>mitmproxy 的典型流程：</strong></p>
+<div class="code">
+<div class="code-title">启动 mitmproxy 并保存流量</div>
+<pre><code># 启动交互界面，默认监听 8080
+mitmproxy -p 8080
+# 或者用 mitmdump 只落盘，适合自动化
+mitmdump -p 8080 -w flows.mitm</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<ol>
+<li>手机和电脑连同一个 Wi-Fi，手机 Wi-Fi 设置里把代理改成电脑 IP、端口 8080。</li>
+<li>手机浏览器访问 <code>http://mitm.it</code>，按提示安装证书。</li>
+<li>Android 7 以后，App 默认<strong>不信任用户安装的证书</strong>。要么把证书装到系统证书分区（需要 root），要么用 Frida hook 掉证书校验。</li>
+<li>打开 App 操作，mitmproxy 里出现请求后，看 URL、请求头、请求体和响应体。</li>
+</ol>
+<p><strong>抓不到包时，按顺序排除：</strong>手机代理有没有生效（浏览器能否打开网页）、证书是否被 App 信任、App 是否做了 SSL Pinning、是否走了 QUIC 或自定义协议。</p>
+<p>如果代理确实抓不到，可以在 root 手机上用 <code>tcpdump</code> 抓网卡层数据，再用 Wireshark 分析：</p>
+<div class="code">
+<div class="code-title">root 手机抓包并拉回电脑</div>
+<pre><code>adb shell su -c "tcpdump -i any -s 0 -w /sdcard/cap.pcap"
+# 操作 App 后按 Ctrl+C 停止
+adb pull /sdcard/cap.pcap
+# 用 Wireshark 打开 cap.pcap</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<aside class="plain"><span class="plain-tag">说人话</span><div><p>代理抓包就像在收发室加了一个登记员；tcpdump 是在网线门口架摄像机。前者能看到解密后的信件，但 App 可能拒绝经过登记员（pinning）；后者一定能拍到包裹，但包裹可能被 TLS 加密，只能先看连接和握手。</p></div></aside>
+<p>还有一个工具经常被误会：<strong>unidbg 不是抓包工具</strong>。它是把 Android 的 so 放到电脑的 Java 环境里模拟执行，用来离线调算法。只有当你已经知道算法在某个 so 里，想在电脑上批量算结果时才需要它。</p>
+
+<h2 id="sec-6">TK01.6 进阶工具：脱壳、模拟执行与游戏逆向</h2>
+<p>下面这些工具很强，但<strong>不建议第一天就碰</strong>。先能在普通 App 上完成「静态找类 → 动态验证 → 抓包对照」，再去碰加固和虚拟化，否则很容易卡在环境上怀疑人生。</p>
+<ul>
+<li><strong>脱壳工具（frida-dexdump、BlackDex 等）</strong>：加固壳会把真实 dex 加密或从内存加载，常规 jadx 只能看到壳的代码。脱壳工具的思路是在运行时把内存里的 dex 搜出来并 dump 到文件。典型命令：<code>frida-dexdump -U -f com.demo.app</code>，产物再用 jadx 打开检查。</li>
+<li><strong>Unicorn</strong>：一个 CPU 模拟器。你要自己映射内存、写寄存器、设置 PC 让代码跑起来，学习曲线很陡，适合做单段算法模拟或去混淆。</li>
+<li><strong>unidbg</strong>：在 Unicorn 之上补了 Android linker、JNI 等环境，可以直接 <code>dlopen</code> 一个 so 并调用导出函数，适合还原 native 签名算法、做批量验证。</li>
+<li><strong>Il2CppDumper / blutter</strong>：分别面向 Unity IL2CPP 和 Flutter。它们处理的是「游戏或跨平台框架自己的二进制格式」，不是通用 APK 逆向的第一步。</li>
+</ul>
+<p>判断什么时候该上进阶工具，可以看症状：如果 jadx 里搜不到业务方法、<code>classes.dex</code> 只有寥寥几个类、或 <code>lib/</code> 里出现来路不明的加固 so，才需要考虑脱壳；如果 Java 方法只是 <code>native</code> 声明，目标逻辑在 so 里，才需要 IDA/Ghidra 或 unidbg。</p>
+
+<h2 id="sec-7">TK01.7 选型与组合：按问题找工具，不要按工具找问题</h2>
+<p>把前面的工具放回工作流里，遇到问题时可以照着下面这张「症状 → 第一步」的表走：</p>
 <div class="tbl"><table>
-<thead><tr><th>工具</th><th>用途</th><th>说明</th></tr></thead><tbody>
-<tr><td>frida-dexdump / BlackDex</td><td>内存 dump dex</td><td>整体壳、抽取壳</td></tr>
-<tr><td>FART / JDex</td><td>主动调用脱壳</td><td>见 D05</td></tr>
-<tr><td>FRIDA-DEXDump</td><td>Frida 版 dex dump</td><td>快速获取内存 dex</td></tr>
-<tr><td>Custom Linker / soinfo 工具</td><td>还原 so</td><td>见 D06</td></tr>
-<tr><td>apktool + 文本对比</td><td>回编与验证</td><td>脱壳后的修复</td></tr>
+<thead><tr><th>你遇到的情况</th><th>第一步</th><th>下一步</th></tr></thead><tbody>
+<tr><td>完全不知道功能在哪个类</td><td>jadx 搜界面文案、接口路径、日志字符串</td><td>看交叉引用，找调用入口</td></tr>
+<tr><td>Java 层只是 native 声明</td><td>unzip 看 lib/ 下的 so</td><td>IDA/Ghidra 看导出，或 Frida hook JNI</td></tr>
+<tr><td>想知道运行时实际参数</td><td>Frida hook 候选方法打印参数</td><td>结合调用栈反推上层入口</td></tr>
+<tr><td>接口有奇怪参数或签名</td><td>mitmproxy 抓包确认参数形态</td><td>Frida 跟踪生成位置，必要时 unidbg</td></tr>
+<tr><td>抓不到 HTTPS 包</td><td>先确认代理和证书</td><td>再判断 pinning，hook 证书校验</td></tr>
+<tr><td>jadx 打开只看到壳</td><td>确认是不是加固</td><td>用 frida-dexdump 等做内存 dump</td></tr>
 </tbody></table></div>
-<h2 id="sec-5">TK01.5 模拟执行与符号分析</h2>
-<div class="tbl"><table>
-<thead><tr><th>工具</th><th>用途</th><th>适用</th></tr></thead><tbody>
-<tr><td>Unicorn</td><td>CPU 模拟</td><td>单段代码/算法</td></tr>
-<tr><td>unidbg</td><td>Android so 模拟执行</td><td>JNI 补环境、算法复现</td></tr>
-<tr><td>Qiling</td><td>系统级模拟</td><td>更完整的执行环境</td></tr>
-<tr><td>angr</td><td>符号执行与约束求解</td><td>路径探索/反混淆</td></tr>
-<tr><td>Triton</td><td>动态符号执行</td><td>算法/混淆还原</td></tr>
-</tbody></table></div>
-<h2 id="sec-6">TK01.6 游戏与跨平台工具</h2>
-<p>Il2CppDumper（Unity IL2CPP dump）、dnSpy（Mono DLL）、AssetStudio（资源解包）、blutter（Flutter）、hbctool（Hermes 字节码）、Lua 反编译工具（unluac 等）。</p>
-<h2 id="sec-7">TK01.7 怎么选型与组合</h2>
-<p>按任务选主力：看 Java 逻辑用 jadx/JEB，看 native 用 IDA/Ghidra，动态验证用 Frida，协议回放用 unidbg，抓包用 mitmproxy/tcpdump。再为每一步准备一个备选工具，防止版本或环境问题卡住。</p>
 <figure class="flow" data-key="tk01_choose">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -300,16 +451,47 @@
     <div class="flow-node"><span class="flow-num">6</span><span class="flow-text">用交叉验证确认结论</span></div>
   </div>
 </figure>
-<p>把常用工具与脚本封装成自己的环境（Docker、虚拟机快照或脚本集合），比每次临时安装更省时间。</p>
-<h2 id="sec-8">TK01.8 本章自测</h2>
+<p>组合工具有三个原则，能帮你少走很多弯路：</p>
+<ol>
+<li><strong>先观察，再修改。</strong>能只打印参数就先别改返回值，能只 hook 一个方法就先别批量 hook。变量越多，越分不清是谁导致的变化。</li>
+<li><strong>每一步都留证据。</strong>把关键命令、脚本、版本号、日志保存到同一个任务目录，第二天还能复现。</li>
+<li><strong>交叉验证。</strong>静态看到的方法名，用动态日志确认它真的被调用；抓包看到的参数，用 Frida 确认它确实由那个方法生成。</li>
+</ol>
+<p>最后，把常用环境固定下来：用虚拟机快照或 Docker 保存干净的抓包/分析环境，把常用 Frida 脚本放进一个仓库并按 App 版本分类。真正的效率来自「下次不用重新配」，而不是收藏更多工具。</p>
+
+<h2 id="sec-8">TK01.8 新手最容易踩的 8 个坑</h2>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>常见原因</th><th>处理办法</th></tr></thead><tbody>
+<tr><td>命令提示找不到</td><td>没加 Path 或没重开终端</td><td>把工具目录加入 Path，新开 PowerShell 再试</td></tr>
+<tr><td>adb devices 显示 unauthorized</td><td>手机没允许 USB 调试</td><td>解锁手机，在弹窗中点允许；必要时撤销 USB 调试授权重来</td></tr>
+<tr><td>frida 连不上手机</td><td>frida-server 没跑或版本不一致</td><td>检查进程、杀进程重启、两端版本对齐</td></tr>
+<tr><td>jadx 打不开或很卡</td><td>JDK 版本不对、内存不足</td><td>换 JDK 17；调大 <code>JAVA_OPTS</code> 的 <code>-Xmx</code></td></tr>
+<tr><td>抓包工具里没流量</td><td>代理没设成功或证书不信任</td><td>先用浏览器确认代理；再检查证书和 pinning</td></tr>
+<tr><td>重打包后装不上</td><td>没有签名或签名不一致</td><td>用 apksigner 重新签名；卸载原包再装测试包</td></tr>
+<tr><td>Frida 报 ClassNotFoundException</td><td>类由其他 ClassLoader 加载或尚未加载</td><td>用 <code>Java.enumerateClassLoaders</code> 查加载器，或在加载后再 hook</td></tr>
+<tr><td>Hook 不生效</td><td>方法写错、被混淆、不是实际调用点</td><td>先 hook 类构造/加载过程，确认类和方法真实存在</td></tr>
+</tbody></table></div>
+<aside class="note"><span class="note-tag">实战提醒</span><div>逆向分析只应在自己拥有授权的应用、靶场或 CTF 题目上进行。真实商业 App 的风控、加固与隐私数据都有法律和合规边界，不要在未授权目标上练习抓包或绕过。</div></aside>
+
+<h2 id="sec-9">TK01.9 动手任务与本章自测</h2>
+<p><strong>动手任务（约 30 分钟）：</strong>找任意一个自己编写的练习 APK 或公开靶场 APK，完成下面的清单，并把输出贴到笔记里：</p>
+<ol>
+<li>用 <code>adb shell pm path</code> 找到路径并 <code>adb pull</code> 到电脑。</li>
+<li>用 <code>unzip -l</code> 列出 APK 里的 dex、so 和资源。</li>
+<li>用 jadx 打开，随便搜一个界面字符串，找到对应的类或资源。</li>
+<li>用 <code>frida-ps -U</code> 确认 Frida 能连上手机，并写一个最简单的 hook 打印某个方法被调用的次数。</li>
+<li>用 mitmproxy 抓一次 App 的启动请求（如果是练习 App），记录请求 URL 和响应状态码。</li>
+</ol>
+<p><strong>本章自测：</strong></p>
 <ul>
-<li>静态分析、动态调试、抓包、脱壳各有哪些主力工具？</li>
-<li>Frida 与 objection 是什么关系？</li>
-<li>unidbg 适合解决哪类问题？</li>
-<li>为什么每个环节都要准备备选工具？</li>
-<li>工具选型的原则是什么？</li>
+<li>jadx 和 apktool 分别解决什么问题？什么时候用哪一个？</li>
+<li>为什么 Frida 能绕过重打包签名校验？它和静态改包的本质区别是什么？</li>
+<li>手机代理设置好了，mitmproxy 里却没有 App 的请求，按什么顺序排查？</li>
+<li>unidbg 适合解决哪类问题？它能不能替代抓包？</li>
+<li>拿到一个完全陌生的 APK，你的前五步操作是什么？</li>
+<li>为什么说「每一步都要留下证据」？举一个只用静态分析会误判的例子。</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>工具服务于问题。先把任务分类，再选主力与备选工具，最后用交叉验证确认结论；版本与脚本沉淀下来，才是真正可复用的能力。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>工具服务于问题。先把任务分类（看代码、看运行、看网络、看 native、做离线复现），再选主力与备选工具，最后用交叉验证确认结论。版本、脚本和排错记录沉淀下来，才是真正可复用的能力。</div></aside>
 </article>
 <div class="pager"><a href="tk06-history.html" style="text-align:right"><span class="dir">下一讲</span>TK06 Android 加固与逆向对抗发展史</a></div>
 </main>

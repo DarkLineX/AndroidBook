@@ -221,92 +221,203 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">NE01</span><h1>ELF 文件结构：段、节、符号与重定位</h1><p class="ch-en">从文件头到重定位表，建立 so 的静态结构模型</p></div>
-<p class="lead">一个 Android so 不是“二进制黑盒”，而是一份有严格布局的 ELF 文件：文件头告诉系统怎么加载，程序头描述运行时映射哪些段，节表与符号表服务于链接和调试。逆 so 之前先把这层结构看懂，后面看 linker、Hook 和 dump 才不会迷路。</p>
+<p class="lead">一个 Android so 不是「二进制黑盒」，而是一份有严格布局的 ELF 文件。文件头告诉系统怎么加载，程序头描述运行时映射哪些段，节表与符号表服务于链接和调试，重定位表记录哪些地址要在运行时补上。分析 so 之前先看懂这层结构，后面看 linker、Hook 和 dump 才不会迷路。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-把 so 想成一份搬家清单：程序头是“哪些箱子必须搬到内存、搬到哪”，节表是“箱子里分类标签”，符号和重定位是“哪些地址到了新家要重新填”。
+<p>可以把一个 <code>.so</code> 文件想成一个搬家公司的「打包箱」：外箱上有标签（文件头），写着这是什么箱子、给什么机器用；箱子里有一张「装车分区图」（程序头），告诉系统哪几块要原样搬到内存里、每块有什么权限；还有一张更细的「物品清单」（节表），记录代码、数据、符号都放在哪。</p>
+<p>程序运行时，系统只关心「装车分区图」，也就是程序头；但逆向工具和人调试时更关心「物品清单」，也就是节和符号表。很多加固壳会故意把物品清单撕掉或写错，但装车图不能乱改，否则程序根本跑不起来。</p>
 </div></aside>
-<h2 id="sec-1">NE01.1 先分清节与段</h2>
-<p>ELF 里有两种“分区”视角：<strong>节（section）</strong>偏链接与调试，例如 <code>.text</code>、<code>.data</code>、<code>.symtab</code>；<strong>段（segment）</strong>偏运行时加载，由程序头表描述，例如 <code>PT_LOAD</code>、<code>PT_DYNAMIC</code>、<code>PT_INTERP</code>。ld.so 只看程序头和动态段，不看节表；IDA、Ghidra 和 readelf 则依赖节表与符号做展示。</p>
-<p>这解释了一个常见现象：有些加固 so 被抹掉了节表头，但 App 仍能正常运行，因为动态链接器并不需要它。逆向前先确认自己看到的是文件视图还是内存视图。</p>
-<aside class="note"><span class="note-tag">要点</span><div>判断一个 so 是否被“动过”：节表缺失、节名异常、可执行段与文件大小不一致、入口点落在非常规位置，都是信号。</div></aside>
-<h2 id="sec-2">NE01.2 ELF 头与程序头</h2>
-<p>用 <code>readelf -h</code> 看文件头，重点关注 <code>Class</code>（ELF32/ELF64）、<code>Machine</code>（AArch64/ARM）、<code>Type</code>（DYN 共享库）、<code>Entry point</code> 和程序头数量。Android 的 so 大多是 <code>ET_DYN</code>，也就是位置无关的共享对象。</p>
-<div class="code">
-<div class="code-title">常用查看命令</div>
-<pre><code>readelf -h libtarget.so
-readelf -lW libtarget.so
-readelf -SW libtarget.so
-readelf -dW libtarget.so</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<div class="tbl"><table>
-<thead><tr><th>程序头类型</th><th>作用</th><th>逆向时关注什么</th></tr></thead><tbody>
-<tr><td>PT_LOAD</td><td>把文件区间映射进内存</td><td>权限 R/W/X、偏移、vaddr、memsz 与 filesz 差异</td></tr>
-<tr><td>PT_DYNAMIC</td><td>指向动态段</td><td>依赖库、符号表、重定位、init_array</td></tr>
-<tr><td>PT_NOTE</td><td>厂商/构建备注</td><td>Build ID、ABI 标记、加固痕迹</td></tr>
-<tr><td>PT_TLS</td><td>线程局部存储</td><td>TLS 变量与线程相关逻辑</td></tr>
-</tbody></table></div>
-<h2 id="sec-3">NE01.3 节、符号表与字符串表</h2>
-<p><code>.dynsym</code> 是运行时动态符号表，<code>.symtab</code> 是链接期符号表（经常被 strip）。每个符号都指向 <code>.dynstr</code> 里的名字，未导出的内部函数在 strip 后往往连名字都没有，只剩地址。</p>
-<p>定位入口时优先找三类符号：<code>JNI_OnLoad</code>、<code>Java_包名_类名_方法名</code>，以及 C++ 的导出包装函数。找不到名字时，从 <code>.init_array</code>、<code>JNI_OnLoad</code> 的交叉引用和字符串引用倒推。</p>
-<div class="code">
-<div class="code-title">符号查看</div>
-<pre><code>readelf -sW libtarget.so | head -40
-nm -D --defined-only libtarget.so
-objdump -T libtarget.so</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-4">NE01.4 重定位：地址是怎么被填回去的</h2>
-<p>so 被映射到内存时并不在固定地址，所有绝对地址都需要修正，这就是重定位。AArch64 上常见类型：<code>R_AARCH64_RELATIVE</code> 用于基址加偏移，<code>R_AARCH64_GLOB_DAT</code> 用于全局变量/函数地址，<code>R_AARCH64_JUMP_SLOT</code> 用于 PLT 跳转槽。</p>
-<p>看 <code>readelf -rW</code> 时把每个重定位理解成“在 offset 处写入 symbol + addend 的结果”。很多壳或混淆会在运行时解密后手动补重定位，若重定位表被破坏，静态反汇编会出现大量指向 0 或错误地址的调用。</p>
-<div class="code">
-<div class="code-title">查看重定位</div>
-<pre><code>readelf -rW libtarget.so | head -40</code></pre>
-<button class="copy" type="button">复制</button>
-</div>
-<h2 id="sec-5">NE01.5 动态段：依赖、初始化与导出</h2>
-<p><code>readelf -d</code> 里的 <code>NEEDED</code> 列出依赖库，<code>SONAME</code> 是本库名字，<code>RUNPATH/RPATH</code> 影响搜索路径，<code>INIT_ARRAY</code>/<code>INIT_ARSIZE</code> 指向构造数组，<code>INIT</code>/<code>FINI</code> 是旧式入口。<code>DT_FLAGS</code> 里的 BIND_NOW 决定是否立即绑定 PLT 槽位。</p>
-<p>Android 还有 <code>DT_ANDROID_REL</code>/<code>DT_ANDROID_RELA</code>（APS2 压缩重定位格式）和 <code>DT_ANDROID_RELR</code>。较新的系统与 NDK 构建默认使用打包重定位，readelf 旧版本可能显示不完整，分析时注意工具版本。</p>
-<h2 id="sec-6">NE01.6 加固与混淆下的异常特征</h2>
-<ul>
-<li><strong>节表被清空</strong>：<code>readelf -S</code> 报错或只剩少数节，但 <code>readelf -l</code> 仍能列出 PT_LOAD。</li>
-<li><strong>段权限异常</strong>：可写又可执行（W+X）的段，常见于自修改代码或壳。</li>
-<li><strong>入口与调用异常</strong>：<code>.init_array</code> 指向 decrypt stub，或者 JNI_OnLoad 先跳到一段没有符号的代码。</li>
-<li><strong>大小异常</strong>：文件中某个段 filesz 很小，但 memsz 很大，说明运行时可能解压或解密到 BSS 区。</li>
-<li><strong>重定位异常</strong>：<code>.rela.plt</code> 缺失但存在大量 PLT 调用，或重定位目标落在可写数据区。</li>
-</ul>
-<h2 id="sec-7">NE01.7 最小 ELF 解析脚本</h2>
-<p>逆向前用十几行 pyelftools 就能批量统计 so 的段、节、符号和依赖，比挨个打开 GUI 更适合样本筛选。下面脚本输出基础信息，便于在批量分析时打标签。</p>
-<div class="code">
-<div class="code-title">elf_summary.py</div>
-<pre><code>from elftools.elf.elffile import ELFFile
 
-def summarize(path):
-    with open(path, &quot;rb&quot;) as f:
-        elf = ELFFile(f)
-        print(&quot;class&quot;, elf.elfclass, &quot;machine&quot;, elf.header.e_machine)
-        for seg in elf.iter_segments():
-            if seg[&quot;p_type&quot;] == &quot;PT_LOAD&quot;:
-                print(&quot;LOAD&quot;, hex(seg[&quot;p_vaddr&quot;]), hex(seg[&quot;p_memsz&quot;]), seg[&quot;p_flags&quot;])
-        dyn = elf.get_section_by_name(&quot;.dynamic&quot;)
-        if dyn:
-            for tag in dyn.iter_tags():
-                if tag.entry.d_tag in (&quot;DT_NEEDED&quot;, &quot;DT_SONAME&quot;):
-                    print(tag.entry.d_tag, tag.needed)
-        symtab = elf.get_section_by_name(&quot;.dynsym&quot;)
-        if symtab:
-            names = [s.name for s in symtab.iter_symbols() if s.name]
-            print(&quot;exports&quot;, names[:20])</code></pre>
+<h2 id="sec-1">NE01.1 先建立直觉：so 到底是什么</h2>
+<p><code>.so</code> 是 <strong>Shared Object</strong>（共享库）的缩写，相当于 Windows 上的 DLL。它不直接运行，而是由可执行文件或 Java 层通过 <code>dlopen</code> / <code>System.loadLibrary</code> 加载进进程，再调用里面的函数。Android 里，Java 的 <code>native</code> 方法最终就藏在 <code>libxxx.so</code> 中。</p>
+<p>写一个最小例子帮助理解。假设有一个 C 文件 <code>calc.c</code>：</p>
+<div class="code">
+<div class="code-title">calc.c</div>
+<pre><code>#include &lt;stdio.h&gt;
+
+int add(int a, int b) {
+    printf("add called: %d + %d\n", a, b);
+    return a + b;
+}</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<h2 id="sec-8">NE01.8 本章自测</h2>
+<p>用 NDK 的 clang 编译成 ARM64 的 so 后，它就是一个 ELF 文件。先别急着反汇编，先用 <code>readelf</code> 看它的「身份证」：</p>
+<div class="code">
+<div class="code-title">查看 ELF 头部</div>
+<pre><code>readelf -h libcalc.so</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>输出里你会看到 <code>Class: ELF64</code>、<code>Data: 2's complement, little endian</code>、<code>Machine: AArch64</code>、<code>Type: DYN (Shared object file)</code>、<code>Entry point address: 0x0</code> 等字段。这些词在后面都会拆开讲，现在只需要记住：<strong>ELF 文件开头有一张固定格式的头部，系统靠它判断文件类型、架构和后续表格的位置</strong>。</p>
+
+<h2 id="sec-2">NE01.2 节（Section）与段（Segment）到底差在哪</h2>
+<p>这是初学者最先绕晕的一对概念。一句话版本：</p>
 <ul>
-<li>节和段有什么区别？为什么删掉节表 so 还能运行？</li>
-<li>PT_LOAD 的 filesz 与 memsz 不相等通常意味着什么？</li>
-<li>R_AARCH64_RELATIVE 与 R_AARCH64_JUMP_SLOT 分别解决什么问题？</li>
-<li>如何快速判断一个 so 是否被加固或混淆过？</li>
-<li>strip 掉 .symtab 后，还有哪些途径定位内部函数？</li>
+<li><strong>段（Segment）是给加载器看的</strong>：程序启动时，linker 按程序头里的 <code>PT_LOAD</code> 段把文件内容映射（mmap）到内存，并设置读/写/执行权限。</li>
+<li><strong>节（Section）是给链接器和工具看的</strong>：它把文件划分成 <code>.text</code>（代码）、<code>.data</code>（已初始化数据）、<code>.bss</code>（未初始化数据）、<code>.rodata</code>（只读数据）、<code>.symtab</code>（符号表）等更细的逻辑块。</li>
 </ul>
+<p>一个段可以包含多个节。比如一个只读可执行的 <code>PT_LOAD</code> 段，里面通常装着 <code>.text</code>、<code>.plt</code>、<code>.rodata</code> 等节；一个可读写的 <code>PT_LOAD</code> 段，则装着 <code>.data</code>、<code>.got</code>、<code>.bss</code> 等。用命令看：</p>
+<div class="code">
+<div class="code-title">查看节表与程序头</div>
+<pre><code>readelf -SW libcalc.so     # 节表（S=Section）
+readelf -lW libcalc.so     # 程序头 / 段表（l=segments）</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>对比两份输出，你会看到 <code>LOAD</code> 段的 <code>Flg</code> 里有 <code>R</code>、<code>E</code> 或 <code>W</code>，表示权限；节表里的每行则有 <code>Name</code>、<code>Type</code>、<code>Address</code>、<code>Offset</code>、<code>Size</code>。注意 <code>.bss</code> 在文件里不占实际字节（节类型是 <code>NOBITS</code>），但内存里要占空间，所以程序的 <code>MemSiz</code> 会大于 <code>FileSiz</code>。</p>
+<aside class="note"><span class="note-tag">坑</span><div>加固或混淆常会破坏节表：例如把节名删掉、把节表清空（<code>shnum=0</code>），甚至写假节表。但这不影响程序运行，因为加载器主要看程序头。分析被处理过的 so 时，不要因为 <code>readelf -S</code> 看不到东西就断定文件坏了，先看 <code>readelf -l</code> 还能不能正常映射。</div></aside>
+
+<h2 id="sec-3">NE01.3 ELF 头：64 字节的「身份证」</h2>
+<p>ELF64 的文件头固定 64 字节，开头 4 个字节是魔数 <code>0x7F 'E' 'L' 'F'</code>。后面依次描述：这是 32 位还是 64 位（<code>EI_CLASS</code>）、小端还是大端（<code>EI_DATA</code>）、目标机器架构（<code>e_machine</code>）、文件类型（<code>e_type</code>）、入口地址（<code>e_entry</code>）、程序头表位置和数量（<code>e_phoff</code>、<code>e_phnum</code>）、节表位置和数量（<code>e_shoff</code>、<code>e_shnum</code>）等。</p>
+<div class="tbl"><table>
+<thead><tr><th>字段</th><th>常见值</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>e_ident[0..3]</code></td><td><code>7f 45 4c 46</code></td><td>魔数，确认是 ELF</td></tr>
+<tr><td><code>EI_CLASS</code></td><td>1=32 位，2=64 位</td><td>决定后续结构体布局</td></tr>
+<tr><td><code>EI_DATA</code></td><td>1=小端，2=大端</td><td>Android ARM 通常是小端</td></tr>
+<tr><td><code>e_type</code></td><td>3=<code>ET_DYN</code></td><td>共享库 / PIE 可执行文件</td></tr>
+<tr><td><code>e_machine</code></td><td>183=ARM64，40=ARM</td><td>代码架构</td></tr>
+<tr><td><code>e_entry</code></td><td>so 通常为 0</td><td>入口；so 通过导出函数被调用，不从这里启动</td></tr>
+<tr><td><code>e_phoff/e_phnum</code></td><td>偏移 + 数量</td><td>程序头表的位置</td></tr>
+<tr><td><code>e_shoff/e_shnum</code></td><td>偏移 + 数量</td><td>节表的位置；加固文件可能为 0</td></tr>
+</tbody></table></div>
+<p>如果手边有十六进制查看器，可以看文件最前面的字节：</p>
+<div class="code">
+<div class="code-title">查看 ELF 魔数与位数</div>
+<pre><code># Linux / macOS
+xxd -l 64 libcalc.so
+# 也可以直接让 readelf 帮你解析
+readelf -h libcalc.so | grep -E "Class|Data|Machine|Type"</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>知道 <code>e_machine</code> 和 <code>EI_CLASS</code> 很实用：拿到一个来路不明的 so，第一件事就是确认它是 32 位还是 64 位、ARM 还是 ARM64、有没有可能是 x86 模拟器用的库，避免拿错架构的 IDA 或 Frida 脚本。</p>
+
+<h2 id="sec-4">NE01.4 程序头与 LOAD 段：内核怎么把它映射进内存</h2>
+<p>程序头表（Program Header Table）是一个数组，每一项描述一个段。最常见的是 <code>PT_LOAD</code>，表示「这段要映射到内存」。其他常见类型包括 <code>PT_DYNAMIC</code>（动态链接信息）、<code>PT_INTERP</code>（解释器，so 里通常没有）、<code>PT_NOTE</code>、<code>PT_GNU_STACK</code> 等。</p>
+<p><code>readelf -lW libcalc.so</code> 会输出类似下面的结构（数值仅示意）：</p>
+<div class="code">
+<div class="code-title">程序头里的 LOAD 段（示意）</div>
+<pre><code>Type   Offset   VirtAddr   PhysAddr   FileSiz  MemSiz   Flg  Align
+LOAD   0x000000 0x00000000 0x00000000 0x01234  0x01234  R E  0x1000
+LOAD   0x001000 0x00001000 0x00001000 0x00210  0x00210  R    0x1000
+LOAD   0x002000 0x00002000 0x00002000 0x00100  0x00400  RW   0x1000</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>读这张表的要点：</p>
+<ol>
+<li><strong>Offset 和 VirtAddr 要按页对齐</strong>：Android 常见页大小是 0x1000（4KB），所以 <code>Offset % 0x1000 == VirtAddr % 0x1000</code>。映射时内核会把文件偏移按页映射到虚拟地址。</li>
+<li><strong>Flg 决定权限</strong>：<code>R E</code> 是可读可执行（代码），<code>RW</code> 是可读写（数据）。如果某个「代码段」居然同时可写可执行（RWX），往往值得警惕，可能是壳或自修改代码。</li>
+<li><strong>MemSiz ≥ FileSiz</strong>：多出来的部分就是 <code>.bss</code> 这类未初始化数据，映射后清零，不占文件体积。</li>
+<li><strong>运行时地址会有基准偏移</strong>：so 是位置无关代码（PIE/DSO），运行时会被加载到某个随机基址 <code>base</code>。文件里的 <code>VirtAddr</code> 是相对地址，实际地址等于 <code>base + VirtAddr</code>。可以用 <code>adb shell cat /proc/&lt;pid&gt;/maps | grep libcalc</code> 看进程里实际的映射范围和权限。</li>
+</ol>
+<p>这就是为什么在 IDA 里看到的地址（比如 <code>0x1234</code>）和在 Frida 里看到的实际地址不一样：IDA 默认按文件里的虚拟地址展示，而 Frida 需要加上模块基址。所有 Hook 地址计算、GOT 定位、崩溃分析，都建立在这个「基址 + 偏移」的模型上。</p>
+
+<h2 id="sec-5">NE01.5 节表、符号表与字符串表：工具眼里的 so</h2>
+<p>节表把文件切成更细的块，常见节有：</p>
+<div class="tbl"><table>
+<thead><tr><th>节名</th><th>内容</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>.text</code></td><td>机器码</td><td>反汇编主要看的区域</td></tr>
+<tr><td><code>.rodata</code></td><td>只读常量、字符串</td><td>搜索字符串常去这里</td></tr>
+<tr><td><code>.data</code></td><td>已初始化全局变量</td><td>运行时可读写</td></tr>
+<tr><td><code>.bss</code></td><td>未初始化全局变量</td><td>文件不占空间，运行时清零</td></tr>
+<tr><td><code>.dynsym</code> / <code>.dynstr</code></td><td>动态符号表 / 字符串表</td><td>导出、导入符号都在这里，运行时链接需要</td></tr>
+<tr><td><code>.symtab</code> / <code>.strtab</code></td><td>静态符号表 / 字符串表</td><td>调试和链接用，发布版常被 strip 掉</td></tr>
+<tr><td><code>.rela.dyn</code> / <code>.rela.plt</code></td><td>重定位表</td><td>告诉 linker 运行时往哪填地址</td></tr>
+<tr><td><code>.init_array</code></td><td>初始化函数指针数组</td><td>加载后、JNI_OnLoad 前执行的构造函数</td></tr>
+</tbody></table></div>
+<p><strong>符号表</strong>是分析 so 时最常用的入口。每个符号项包含名字（在字符串表里的偏移）、值（通常是地址或偏移）、大小、类型（函数/对象）和绑定（本地/全局/弱符号）。用命令查看：</p>
+<div class="code">
+<div class="code-title">查看动态符号与静态符号</div>
+<pre><code>readelf -sW --dyn-syms libcalc.so    # 动态符号（运行时链接使用）
+readelf -sW libcalc.so               # 全部符号（如果没被 strip）
+nm -D libcalc.so                     # 另一种查看动态符号的方式
+strings libcalc.so | grep -i sign    # 快速找可见字符串</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>JNI 函数通常以 <code>Java_包名_类名_方法名</code> 的形式导出，例如 <code>Java_com_demo_Native_sign</code>，所以在 <code>.dynsym</code> 里能直接看到。很多发布版 so 会 strip 掉 <code>.symtab</code>，但 <code>.dynsym</code> 不能随便删，因为动态链接器还要用它解析导出和导入符号。如果连 <code>.dynsym</code> 里都看不到目标函数，常见原因有两种：函数不是导出而是内部调用（需要从字符串或调用点反推），或者加了混淆/加固在运行时还原符号。</p>
+
+<h2 id="sec-6">NE01.6 重定位：为什么代码里的地址不是写死的</h2>
+<p>共享库加载到哪个地址，编译时并不知道。如果代码里把所有函数地址、全局变量地址都写死，换一个加载基址就会全错。解决办法叫<strong>重定位（Relocation）</strong>：编译时先在需要填地址的位置留空或留占位值，并生成一条重定位记录，告诉 linker「运行时请把某个值填到这里」。</p>
+<p>用 <code>readelf -rW libcalc.so</code> 可以看重定位表，常见类型（ARM64）包括：</p>
+<ul>
+<li><code>R_AARCH64_RELATIVE</code>：填入「加载基址 + addend」，常用于内部指针或跳转表；</li>
+<li><code>R_AARCH64_GLOB_DAT</code>：填入某个全局符号的地址，常见于 GOT 中的数据引用；</li>
+<li><code>R_AARCH64_JUMP_SLOT</code>：填入外部函数地址，PLT/GOT 延迟绑定使用；</li>
+<li><code>R_AARCH64_ABS64</code>：绝对地址重定位。</li>
+</ul>
+<p>每条重定位记录里最关键的字段是 <code>r_offset</code>（要填的位置，相对基址的偏移）、<code>r_info</code>（符号索引 + 重定位类型）和 <code>r_addend</code>（加数）。linker 遍历这些记录，把计算出的地址写进 GOT 或数据区。理解这一点后，你就能明白为什么：</p>
+<ul>
+<li>so 里的函数地址要写「基址 + 偏移」；</li>
+<li>GOT hook 本质上是在改重定位完成后的函数指针；</li>
+<li>Full RELRO 会把 GOT 在重定位后改成只读，让 GOT 写入失败；</li>
+<li>dump 内存时，有些指针值已经和文件里不一样了。</li>
+</ul>
+
+<h2 id="sec-7">NE01.7 动态段与 init_array：so 被加载后先跑什么</h2>
+<p>动态段（<code>PT_DYNAMIC</code> / <code>.dynamic</code>）可以理解为 linker 的「任务清单」，里面是一组键值对。常用命令 <code>readelf -dW libcalc.so</code> 查看，重点项有：</p>
+<div class="tbl"><table>
+<thead><tr><th>标签</th><th>作用</th></tr></thead><tbody>
+<tr><td><code>DT_NEEDED</code></td><td>依赖的其他 so 名字，linker 需要先加载它们</td></tr>
+<tr><td><code>DT_SONAME</code></td><td>这个 so 自己的逻辑名字</td></tr>
+<tr><td><code>DT_STRTAB</code> / <code>DT_SYMTAB</code></td><td>动态字符串表 / 符号表位置</td></tr>
+<tr><td><code>DT_HASH</code> / <code>DT_GNU_HASH</code></td><td>符号查找用的哈希表</td></tr>
+<tr><td><code>DT_INIT</code> / <code>DT_INIT_ARRAY</code></td><td>初始化函数 / 初始化函数指针数组</td></tr>
+<tr><td><code>DT_FINI</code> / <code>DT_FINI_ARRAY</code></td><td>卸载时的清理函数</td></tr>
+</tbody></table></div>
+<p><code>.init_array</code> 里存的是函数指针数组，linker 在 so 加载时（更准确地说，在 <code>dlopen</code> 完成映射和重定位之后）会依次调用这些函数；依赖库的构造函数先执行，然后才轮到当前库。之后调用方再通过 <code>dlsym</code> 找到并调用 <code>JNI_OnLoad</code>。所以一个 so 的启动顺序大致是：</p>
+<ol>
+<li>映射 <code>PT_LOAD</code> 段并设置权限；</li>
+<li>解析依赖、完成重定位；</li>
+<li>按依赖顺序执行各库的 <code>.init_array</code> / <code>DT_INIT</code>；</li>
+<li>Java 层的 <code>System.loadLibrary</code> 在 <code>dlopen</code> 成功后查找并调用 <code>JNI_OnLoad</code>。</li>
+</ol>
+<p>这也解释了为什么一些壳和反调试逻辑喜欢放进 <code>.init_array</code>：它比 <code>JNI_OnLoad</code> 更早执行，很多分析工具还没来得及挂上 Hook，检查已经跑完了。想看一个 so 的初始化函数列表，可以读节内容：</p>
+<div class="code">
+<div class="code-title">查看 init_array 里的函数地址</div>
+<pre><code>readelf -x .init_array libcalc.so
+# 在 ARM64 上，每个 8 字节条目就是一个函数地址（相对基址的指针，可能带重定位）</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+
+<h2 id="sec-8">NE01.8 动手：用 Python 解析 ELF 头（不依赖 readelf）</h2>
+<p>真正理解结构最好的办法，是亲手读一遍字节。下面这段 Python 只读取前 64 字节，就能解析出 64 位 ELF 的关键字段：</p>
+<div class="code">
+<div class="code-title">parse_elf_header.py</div>
+<pre><code>import struct, sys
+
+path = sys.argv[1]
+with open(path, 'rb') as f:
+    head = f.read(64)
+
+if head[:4] != b'\x7fELF':
+    raise SystemExit('not an ELF file')
+
+ei_class = head[4]          # 1=32bit, 2=64bit
+ei_data = head[5]           # 1=little, 2=big
+endian = '&lt;' if ei_data == 1 else '&gt;'
+e_type, e_machine = struct.unpack_from(endian + 'HH', head, 16)
+e_entry, e_phoff, e_shoff = struct.unpack_from(endian + 'QQQ', head, 24)
+e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = \
+    struct.unpack_from(endian + 'HHHHH', head, 54)
+
+print('class   =', 'ELF64' if ei_class == 2 else 'ELF32')
+print('endian  =', 'little' if ei_data == 1 else 'big')
+print('machine =', hex(e_machine), '(183=ARM64, 40=ARM)')
+print('type    =', hex(e_type), '(3=ET_DYN)')
+print('entry   =', hex(e_entry))
+print('phoff   =', hex(e_phoff), 'phnum =', e_phnum)
+print('shoff   =', hex(e_shoff), 'shnum =', e_shnum)</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>运行 <code>python -X utf8 parse_elf_header.py libcalc.so</code>，把输出和 <code>readelf -h</code> 对一遍，你应该能看到完全一致的 class、machine、entry、phoff/phnum 等值。如果对不上，先检查是不是 32 位文件（偏移会不同），或者文件被截断。这个练习能让你以后看到「ELF 头被改坏」「shnum=0」之类的现象时，第一反应是去看字节，而不是只依赖工具界面。</p>
+
+<h2 id="sec-9">NE01.9 加固或混淆下的 ELF 异常特征</h2>
+<p>正常的 so 结构规整，而加固/混淆过的 so 往往会故意破坏一些字段。认识这些异常特征，能帮你在分析初期判断方向：</p>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>可能含义</th><th>下一步怎么看</th></tr></thead><tbody>
+<tr><td><code>shnum=0</code> 或节表被清空</td><td>节表被抹掉，防静态分析</td><td>看程序头还能不能正常映射；用内存 dump 或从 <code>PT_DYNAMIC</code> 手工恢复信息</td></tr>
+<tr><td>节名乱码或与内容不符</td><td>节名混淆</td><td>不要信节名，直接按 <code>PT_LOAD</code> 和地址找代码/数据</td></tr>
+<tr><td>出现 RWX 段</td><td>运行时会改代码或解密</td><td>先下断点看谁在写这段内存</td></tr>
+<tr><td><code>DT_NEEDED</code> 含异常库名</td><td>壳的运行时库或隐藏依赖</td><td>顺着依赖图找加载入口</td></tr>
+<tr><td><code>.dynsym</code> 里导出很少或只有壳符号</td><td>真实函数被隐藏或运行时解析</td><td>从字符串、JNI_OnLoad、init_array 反推</td></tr>
+<tr><td>文件尾部附加额外数据</td><td>可能藏有加密数据或壳资源</td><td>用 binwalk/十六进制查看，结合加载代码验证</td></tr>
+</tbody></table></div>
 <figure class="flow" data-key="ne01_elf_map">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -325,7 +436,18 @@ def summarize(path):
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">发现节表缺失或 W+X 段时转入动态验证</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>逆 so 的第一课是分清“文件视图”和“内存视图”：程序头决定加载，节表服务分析，重定位和动态段决定运行时行为。看到异常段权限、缺失节表或异常重定位时，先怀疑壳与混淆，再决定静态还是动态路线。</div></aside>
+<p>最后提醒：这些特征只是线索，不是结论。某个 so 有 RWX 段也可能是正常的 JIT 或特定性能优化；节表被删也可能是简单的 strip 工具。分析时要始终回到「程序实际怎么加载、怎么执行」上，用动态行为验证静态判断。</p>
+
+<h2 id="sec-10">NE01.10 本章自测</h2>
+<ul>
+<li>节和段分别给谁看？为什么加载器主要看程序头而不是节表？</li>
+<li>ELF64 文件头里 <code>e_machine</code>、<code>e_type</code>、<code>e_phoff</code> 分别表示什么？</li>
+<li>为什么 <code>.bss</code> 不占文件空间，但程序运行时需要为它分配内存？</li>
+<li>什么是重定位？<code>R_AARCH64_GLOB_DAT</code> 和 <code>R_AARCH64_JUMP_SLOT</code> 大概在做什么？</li>
+<li><code>.init_array</code> 和 <code>JNI_OnLoad</code> 谁先执行？这个顺序对 Hook 时机有什么影响？</li>
+<li>如果一个 so 的节表被清空，你会用什么命令和思路继续分析？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>把 so 看成「文件头 + 程序头 + 节 + 符号 + 重定位 + 动态段」的组合。加载器看程序头把代码搬进内存，linker 看重定位和动态段补地址、跑初始化，逆向工具靠符号和节来帮你定位。结构清楚了，后面的 linker、Hook、dump 都只是在这张图上操作。</div></aside>
 </article>
 <div class="pager"><a href="ar08-tools.html"><span class="dir">上一讲</span>AR08 反汇编与动态验证</a><a href="ne02-linker.html" style="text-align:right"><span class="dir">下一讲</span>NE02 动态链接：linker、PLT/GOT 与 init_array</a></div>
 </main>

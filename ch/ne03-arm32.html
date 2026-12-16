@@ -221,75 +221,203 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">NE03</span><h1>ARM32 / Thumb 汇编快速对照</h1><p class="ch-en">遇到 32 位 so 不再发怵，能和 ARM64 对上号</p></div>
-<p class="lead">尽管主流新机已是 64 位，但大量老 SDK、加固壳、游戏库和 CTF 题仍带 32 位 so。ARM32 与 Thumb 的寄存器、指令宽度、调用约定都和 ARM64 不同，这一讲用对照表把差异压缩到一眼能看懂。</p>
+<p class="lead">尽管主流新机已经是 64 位，但很多老 SDK、加固壳、游戏库、IoT 固件和 CTF 题仍然带着 32 位 so。ARM32 与 Thumb 的寄存器、指令宽度、调用约定都和 ARM64 不同，这一讲用对照表、例子和一个小实战，把差异压缩到 beginner 也能看懂的程度。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-ARM32 像手动挡，Thumb 像省油模式：前者指令整齐、功能全，后者把常用指令压成 16 位省空间；两者可以随时切换，PC 的最低位和 BX 指令决定当前模式。
+<p>ARM32 和 ARM64 就像同一门语言的「老版」和「新版」：很多概念是通的（寄存器、栈、函数调用、返回值放在哪），但写法变了，规则也变了一点。</p>
+<p>老版还有一个特别之处：同一个 so 里可以同时存在两种指令格式，<strong>ARM 指令</strong>每条固定 4 字节，<strong>Thumb 指令</strong>大多是 2 字节（也有 4 字节的）。CPU 靠状态位知道当前按哪种格式解码，跳转时还会用地址最低位来标记「接下来用 Thumb」。所以你会看到反汇编器里的函数地址出现奇数，别以为文件坏了，那是在标记 Thumb 模式。</p>
 </div></aside>
-<h2 id="sec-1">NE03.1 寄存器、状态与模式</h2>
-<p>ARM32 有 16 个 32 位寄存器 <code>r0–r15</code>：<code>r0–r3</code> 传参和返回值，<code>r4–r11</code> 保存变量，<code>r11</code> 常作帧指针 FP，<code>r12</code> 是临时寄存器 IP，<code>r13</code> SP，<code>r14</code> LR，<code>r15</code> PC。CPSR 保存条件码、中断屏蔽和 T 位（Thumb 状态）。</p>
-<div class="tbl"><table>
-<thead><tr><th>类别</th><th>ARM32</th><th>ARM64</th></tr></thead><tbody>
-<tr><td>参数寄存器</td><td>r0–r3（超出走栈）</td><td>x0–x7（超出走栈）</td></tr>
-<tr><td>返回地址</td><td>LR (r14)</td><td>LR (x30)</td></tr>
-<tr><td>程序计数</td><td>PC (r15)</td><td>PC (不可直接读)</td></tr>
-<tr><td>帧指针</td><td>r11 / r7 (Thumb)</td><td>FP (x29)</td></tr>
-<tr><td>栈指针</td><td>SP (r13)</td><td>SP</td></tr>
-<tr><td>指令宽度</td><td>ARM 4 字节，Thumb 2/4 字节</td><td>固定 4 字节</td></tr>
-</tbody></table></div>
-<h2 id="sec-2">NE03.2 ARM 与 Thumb 的切换</h2>
-<p>函数指针的最低有效位用于指示处理器状态：最低位为 1 表示 Thumb，跳转时通过 <code>BX</code>/<code>BLX</code> 切换；返回时 <code>BX LR</code> 读取 LR 的最低位。反汇编器如果模式判断错了，会把 Thumb 代码按 ARM 解码，结果就是满屏无效指令。</p>
-<p>IDA/Ghidra 里遇到跳转目标奇怪或指令乱码时，先看目标地址最低位和附近是否有 <code>PUSH {r7, lr}</code> 一类典型 Thumb 序言。必要时手动把对应区域设为 Thumb 或 ARM 模式。</p>
-<h2 id="sec-3">NE03.3 常见指令模式</h2>
-<ul>
-<li><strong>函数序言/尾声</strong>：Thumb 常见 <code>PUSH {r7,lr}</code>/<code>POP {r7,pc}</code>，ARM 常见 <code>STMFD SP!, {r4,lr}</code>。</li>
-<li><strong>PC 相对取数</strong>：ARM 的 PC 值通常为当前指令地址 +8，Thumb 为 +4（以实际流水线为准），反汇编器会显示 literal pool 引用。</li>
-<li><strong>条件执行</strong>：ARM 指令可带条件后缀（EQ/NE/GT），Thumb 多数通过条件跳转实现。</li>
-<li><strong>跳转与切换</strong>：<code>BX</code>/<code>BLX</code> 用于切模式，<code>BL</code> 保存返回地址到 LR。</li>
-<li><strong>系统调用</strong>：ARM 用 <code>SVC #0</code>，调用号放在 r7，参数按 r0–r3 传递。</li>
-</ul>
+
+<h2 id="sec-1">NE03.1 为什么今天还要学 ARM32</h2>
+<p>先学会判断一个 so 是不是 32 位，避免拿错工具。最直接的方法：</p>
 <div class="code">
-<div class="code-title">ARM32 常见片段</div>
-<pre><code>PUSH {r4-r7, lr}
-MOVS r0, #0
-BLX r3
-CMP r0, #1
-BNE loc_fail
-SVC #0
-POP {r4-r7, pc}</code></pre>
+<div class="code-title">判断 so 的架构</div>
+<pre><code>file libnative.so
+# 可能输出：ELF 32-bit LSB shared object, ARM, EABI5 version 1 (SYSV), ...
+readelf -h libnative.so | grep -E "Class|Machine"
+# Class: ELF32
+# Machine: ARM</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<h2 id="sec-4">NE03.4 AAPCS32 调用约定与栈帧</h2>
-<p>AAPCS32 规定 r0–r3 传参、r0 返回，r4–r11 为被调用者保存寄存器，栈按 8 字节对齐。浮点参数可能走 VFP 寄存器 s0–s31 或栈，取决于 ABI 变体（softfp/hardfp）。看到 <code>VMOV</code>、<code>VLDR</code>、<code>VSTR</code> 就要想到浮点和 NEON 运算。</p>
-<p>Thumb-2 里帧指针常是 r7，IDA 反编译时如果栈变量识别错，可以手动把 r7 标成帧指针，再重新反编译。</p>
-<h2 id="sec-5">NE03.5 PIC、GOT 与地址计算</h2>
-<p>Android so 是位置无关的，ARM32 通过 <code>adr</code>、<code>ldr rt, [pc, #imm]</code> 从 literal pool 取常量，通过 GOT 取外部函数/全局变量地址。看到一段跳转表（<code>LDR PC, [PC, r*, LSL #2]</code> 或 Thumb 的 <code>TBB</code>/<code>TBH</code>）通常是 switch 或混淆控制流。</p>
-<p>读 Thumb-2 的 <code>TBB</code>/<code>TBH</code> 时，把基址和偏移表长度记下来，手动建跳转表能还原 switch 的每个分支；这也是去平坦化时常见的手工步骤。</p>
-<h2 id="sec-6">NE03.6 ARM32 与 ARM64 对照速查</h2>
+<p>在 APK 里，32 位库通常放在 <code>lib/armeabi-v7a/</code>（部分老包用 <code>armeabi/</code>），64 位库在 <code>lib/arm64-v8a/</code>。看到 <code>armeabi-v7a</code>，就要用 ARM32 的视角看；不要拿 ARM64 的寄存器表去套，否则从第一眼就会混乱。</p>
+<p>哪些场景会碰到它？老版本 App 或只发 32 位包的应用、某些加固壳的 32 位壳、Unity/第三方游戏 SDK、学习用的 CrackMe、CTF 题目，以及很多其他嵌入式设备。把 ARM32 看懂，不只是「应付旧东西」，也能反过来加深对 ARM64 的理解。</p>
+
+<h2 id="sec-2">NE03.2 先认寄存器：r0–r15 和 CPSR</h2>
+<p>ARM32 是 32 位架构，通用寄存器有 16 个，名字是 <code>r0</code> 到 <code>r15</code>。其中有几个有固定别名：</p>
 <div class="tbl"><table>
-<thead><tr><th>场景</th><th>ARM32</th><th>ARM64</th></tr></thead><tbody>
-<tr><td>函数返回</td><td>POP {..., pc} / BX LR</td><td>RET</td></tr>
-<tr><td>栈对齐</td><td>8 字节</td><td>16 字节（调用边界）</td></tr>
-<tr><td>传递大参数</td><td>r0–r3 + 栈</td><td>x0–x7 + 栈</td></tr>
-<tr><td>64 位运算</td><td>成对寄存器或 NEON</td><td>原生 x 寄存器</td></tr>
-<tr><td>直接切换状态</td><td>低位 1 表示 Thumb</td><td>无 Thumb 概念</td></tr>
-<tr><td>常见帧指针</td><td>r11 / r7</td><td>x29</td></tr>
+<thead><tr><th>寄存器</th><th>别名 / 作用</th><th>和 ARM64 的对应</th></tr></thead><tbody>
+<tr><td><code>r0–r3</code></td><td>前 4 个参数，也常作返回值 / 临时寄存器</td><td><code>x0–x3</code>（前 8 个参数）</td></tr>
+<tr><td><code>r4–r11</code></td><td>被调用者保存（callee-saved）的通用寄存器</td><td><code>x19–x28</code></td></tr>
+<tr><td><code>r12</code></td><td><code>ip</code>，临时寄存器</td><td><code>x16/x17</code>（IP0/IP1）</td></tr>
+<tr><td><code>r13</code></td><td><code>sp</code>，栈指针</td><td><code>sp</code></td></tr>
+<tr><td><code>r14</code></td><td><code>lr</code>，链接寄存器，保存返回地址</td><td><code>x30</code>（LR）</td></tr>
+<tr><td><code>r15</code></td><td><code>pc</code>，程序计数器，指向当前指令</td><td><code>pc</code></td></tr>
 </tbody></table></div>
-<h2 id="sec-7">NE03.7 实战：识别 32 位 so 中的目标函数</h2>
-<ol>
-<li>用 <code>readelf -h</code> 确认 Machine 为 ARM，检查导出表找 JNI 入口。</li>
-<li>在 IDA/Ghidra 中确认 ARM/Thumb 模式，必要时手动切换。</li>
-<li>用字符串和导入函数交叉引用缩小范围，标记参数寄存器 r0–r3。</li>
-<li>对疑似分支用 Frida 32 位或 gdbserver 下断验证。</li>
-<li>记录地址时同时保存模块基址与偏移，避免 ASLR 影响复现。</li>
-</ol>
-<h2 id="sec-8">NE03.8 本章自测</h2>
+<p>除了通用寄存器，还有一个程序状态寄存器 <strong>CPSR</strong>（当前程序状态寄存器）。初学阶段重点看两个信息：</p>
 <ul>
-<li>ARM32 的 r13/r14/r15 分别是什么？Thumb 模式由哪个位表示？</li>
-<li>如何判断一段代码是 ARM 还是 Thumb？判断错了会怎样？</li>
-<li>AAPCS32 中 r0–r3 和 r4–r11 的职责是什么？</li>
-<li>Thumb-2 的 TBB/TBH 常见于什么结构？如何还原？</li>
-<li>为什么 32 位 so 里浮点参数可能出现在 VFP 寄存器？</li>
+<li><strong>条件标志位</strong> N（负）、Z（零）、C（进位）、V（溢出）：<code>cmp</code> 指令会根据比较结果更新它们，后面的 <code>beq</code>、<code>bne</code>、<code>bgt</code> 等条件跳转靠它们判断；</li>
+<li><strong>T 位</strong>：表示当前 CPU 是按 ARM 还是 Thumb 状态解码指令。后面讲模式切换会用到。</li>
 </ul>
+<p>在 GDB 里可以用 <code>info registers</code> 看这些寄存器，在 IDA 或 Ghidra 里鼠标悬停在寄存器名上也会看到当前值。调试时，<code>r0</code> 往往是函数返回值，<code>r0–r3</code> 是传参区，记住这一点就能读懂很多函数入口的快照。</p>
+
+<h2 id="sec-3">NE03.3 ARM 与 Thumb：两种指令宽度和状态切换</h2>
+<p>ARM32 支持两种指令集状态：</p>
+<ul>
+<li><strong>ARM 状态</strong>：每条指令固定 4 字节，功能完整，代码密度低；</li>
+<li><strong>Thumb 状态</strong>：指令主要是 2 字节，部分复杂指令是 4 字节，代码更紧凑，更适合内存有限的设备。ARMv7 的 Thumb-2 已经支持大部分 ARM 指令功能。</li>
+</ul>
+<p>CPU 怎么知道当前是哪种状态？看 CPSR 的 T 位。跳转指令 <code>bx</code>（Branch and Exchange）或 <code>blx</code> 可以根据目标地址的最低位切换状态：</p>
+<ul>
+<li>目标地址最低位是 <strong>0</strong>：跳到 ARM 状态；</li>
+<li>目标地址最低位是 <strong>1</strong>：跳到 Thumb 状态，并且 CPU 实际从 <code>地址 &amp; ~1</code> 取指令。</li>
+</ul>
+<p>这就是为什么在反汇编里会看到 Thumb 函数符号的值是奇数（例如 <code>0x1235</code>），或者 Frida 打印出的函数地址末尾是 <code>+1</code>。那不是对齐错误，而是 Thumb 标记位。看一段简单函数在两种模式下的样子：</p>
+<div class="code">
+<div class="code-title">同一个函数：ARM 状态 vs Thumb-2 状态（示意）</div>
+<pre><code>; ARM 状态：每条 4 字节
+add r0, r0, r1
+bx  lr
+
+; Thumb 状态：常见的 2 字节编码
+adds r0, r0, r1
+bx   lr</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>在 IDA 里，如果某段代码反汇编出来全是奇怪指令，八成是把 Thumb 代码当 ARM 解了。可以按 <kbd>T</kbd>（或通过菜单）切换 Thumb/ARM 模式，或者按 <kbd>C</kbd> 重新分析代码；Ghidra 里也有对应的处理器模式设置。记住：<strong>先看函数地址最低位，再决定按哪种模式看</strong>，能省很多时间。</p>
+
+<h2 id="sec-4">NE03.4 读常见指令：把 ARM32 和 ARM64 对起来</h2>
+<p>不要试图一次背完指令集。先把最常出现的十几条和 ARM64 对照起来，读汇编就能顺畅很多：</p>
+<div class="tbl"><table>
+<thead><tr><th>ARM32 / Thumb 常见形式</th><th>ARM64 对应</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>push {r4, lr}</code></td><td><code>stp x29, x30, [sp, #-16]!</code></td><td>保存寄存器到栈，r4 是被调用者保存，lr 是返回地址</td></tr>
+<tr><td><code>pop {r4, pc}</code></td><td><code>ldp x29, x30, [sp], #16; ret</code></td><td>恢复 r4，并把返回地址弹进 pc，相当于返回</td></tr>
+<tr><td><code>mov r0, #0</code></td><td><code>mov w0, #0</code></td><td>把立即数 0 放到 r0</td></tr>
+<tr><td><code>mov r0, r1</code></td><td><code>mov w0, w1</code></td><td>寄存器之间复制</td></tr>
+<tr><td><code>ldr r0, [r1]</code></td><td><code>ldr w0, [x1]</code></td><td>从 r1 指向的内存读 4 字节到 r0</td></tr>
+<tr><td><code>str r0, [r1, #4]</code></td><td><code>str w0, [x1, #4]</code></td><td>把 r0 写到 r1+4 的内存</td></tr>
+<tr><td><code>add r0, r1, r2</code></td><td><code>add w0, w1, w2</code></td><td>r0 = r1 + r2</td></tr>
+<tr><td><code>sub sp, sp, #0x10</code></td><td><code>sub sp, sp, #0x10</code></td><td>在栈上分配 16 字节局部空间</td></tr>
+<tr><td><code>cmp r0, #0</code> + <code>beq target</code></td><td><code>cbz w0, target</code> 或 <code>cmp; b.eq</code></td><td>r0 等于 0 就跳到 target</td></tr>
+<tr><td><code>bl sub_1234</code></td><td><code>bl sub_1234</code></td><td>调用函数，返回地址写入 lr</td></tr>
+<tr><td><code>bx lr</code></td><td><code>ret</code></td><td>返回调用者</td></tr>
+<tr><td><code>ldr r0, [r1, r2, lsl #2]</code></td><td><code>ldr w0, [x1, x2, lsl #2]</code></td><td>变址寻址：r1 + (r2 &lt;&lt; 2)</td></tr>
+</tbody></table></div>
+<p>下面看一个完整的 C 函数：</p>
+<div class="code">
+<div class="code-title">C 源码与 ARM32 汇编（示意）</div>
+<pre><code>int add(int a, int b) {
+    return a + b;
+}
+
+; ARM32 编译器可能生成：
+add:
+    add r0, r0, r1     ; 返回值放 r0，参数已经在 r0、r1 里
+    bx  lr             ; 返回
+
+; 如果函数里有局部变量或调用了别的函数，才需要压栈：
+add_call:
+    push {r4, lr}
+    bl   helper
+    add  r0, r0, r1
+    pop  {r4, pc}</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>这个例子说明了调用约定的核心：<strong>参数从 r0 开始放，返回值放到 r0</strong>；只有保存现场或调用子函数时才需要动栈。读函数入口时，先看参数怎么进来、栈上分配了多少、返回值放哪，再看中间逻辑，效率最高。</p>
+
+<h2 id="sec-5">NE03.5 调用约定 AAPCS32：参数怎么传，栈怎么长</h2>
+<p>ARM32 的调用约定叫 <strong>AAPCS32</strong>（ARM Architecture Procedure Call Standard）。记住下面几条就能应付大部分分析：</p>
+<ol>
+<li><strong>前 4 个参数</strong>依次放进 <code>r0–r3</code>；超过 4 个的参数放在栈上，调用者负责分配和清理。</li>
+<li><strong>返回值</strong>放在 <code>r0</code>；如果返回 64 位整数，通常用 <code>r0:r1</code> 两个寄存器。</li>
+<li><strong>r4–r11</strong> 是被调用者保存的：函数如果要用它们，入口要先压栈、返回前恢复，保证调用者原来的值不变。</li>
+<li><strong>sp</strong> 在对外接口处要满足 8 字节对齐；函数内部可以临时压栈，但调用其他函数前要恢复对齐。</li>
+<li><strong>lr</strong> 存返回地址；如果函数内部还要调用其他函数，必须先把 lr 压栈，否则返回地址会被覆盖。</li>
+</ol>
+<p>和 ARM64 对比：ARM64 前 8 个参数放 <code>x0–x7</code>，前 4 个参数用 32 位寄存器 <code>w0–w3</code> 也一样；被调用者保存寄存器是 <code>x19–x28</code>，而且帧指针通常用 <code>x29</code>。所以看惯了 ARM64 再看 ARM32，最大的变化是「参数变少了、寄存器编号变小了、经常看到 push/pop 一次保存多个寄存器」。</p>
+<p>举个多参数的例子。调用 <code>calc(int a, int b, int c, int d, int e, int f)</code> 时，AAPCS32 大致会这样安排：<code>r0=a, r1=b, r2=c, r3=d</code>，<code>e</code> 和 <code>f</code> 按调用约定放到栈顶附近。分析时如果在函数开头看到 <code>ldr r4, [sp, #0x10]</code> 之类读取栈上参数，不要以为它在读局部变量，那可能是第 5 个及之后的参数。</p>
+
+<h2 id="sec-6">NE03.6 栈帧与局部变量：没有 frame pointer 怎么认</h2>
+<p>调试版本（-O0）的函数通常有清晰的序言和尾声，像这样：</p>
+<div class="code">
+<div class="code-title">带帧指针的典型序言与尾声（ARM32）</div>
+<pre><code>push {r11, lr}        ; 保存帧指针和返回地址
+add  r11, sp, #4      ; r11 作为当前栈帧基准（不同编译器略有差异）
+sub  sp, sp, #0x20    ; 给局部变量分配 32 字节
+
+; ... 函数体，通过 [r11, #-x] 或 [sp, #x] 访问局部变量 ...
+
+mov  sp, r11          ; 恢复栈指针
+pop  {r11, pc}        ; 恢复帧指针，直接返回到 lr 保存的地址</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>优化后的发布版经常省略帧指针，变成：</p>
+<div class="code">
+<div class="code-title">优化后的函数可能只调 sp</div>
+<pre><code>push {r4, r5, lr}
+sub  sp, sp, #0x14
+; 局部变量通过 [sp, #0x08] 这样的偏移访问
+add  sp, sp, #0x14
+pop  {r4, r5, pc}</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>在 IDA/Ghidra 里，工具会自动把 <code>[sp, #0x08]</code> 标成 <code>var_8</code> 之类的名字，并换算成相对帧的位置。初学者只要知道：<strong>函数开头减 sp 多出来的空间就是局部变量区；结束前加回来是为了平衡栈</strong>。如果看到分配了很大一块栈（比如 <code>sub sp, sp, #0x1000</code>），可能是局部数组或结构体，要留意越界读写。</p>
+
+<h2 id="sec-7">NE03.7 PIC、GOT 与地址计算</h2>
+<p>ARM32 的 so 也是位置无关代码（PIC），代码里不能写死绝对地址。常见做法有：</p>
+<ul>
+<li><strong>立即数 / 字面量池</strong>：<code>ldr r0, =0x12345678</code> 这种写法，反汇编器会把它变成从 PC 附近的一个「字面量池」加载常量；你在反汇编里会看到 <code>ldr r0, [pc, #0x20]</code> 和旁边存放的数据。</li>
+<li><strong>PC 相对跳转</strong>：<code>bl</code> 指令的偏移是相对当前 PC 的，所以函数在内存里搬到哪都能用。</li>
+<li><strong>GOT 访问</strong>：访问外部全局变量或通过 PLT 调用外部函数时，会先从 GOT 取出地址。典型模式是先从 PC 相对位置拿到 GOT 表基址，再按偏移取表项。</li>
+<li><strong>长跳转 veneer</strong>：<code>bl</code> 的编码范围有限，如果目标太远，编译器会生成一小段跳板代码（veneer）来中转。</li>
+</ul>
+<p>分析时如果看到 <code>ldr r3, [pc, #0x10]</code> 后面跟着 <code>ldr r3, [r3]</code> 再 <code>blx r3</code>，通常就是通过 GOT 调用外部函数。你可以在 IDA 里跳转到对应的地址看数据交叉引用，用 <code>readelf -rW</code> 对照重定位表确认它指向哪个符号。</p>
+
+<h2 id="sec-8">NE03.8 实战：识别 32 位 so 中的目标函数</h2>
+<p>下面按「拿到一个 32 位 so，找登录签名函数」的流程走一遍：</p>
+<ol>
+<li><strong>确认架构</strong>：<code>file libnative.so</code> 或 <code>readelf -h</code> 确认是 <code>ELF32 + ARM</code>。</li>
+<li><strong>看导出符号</strong>：<code>readelf -sW --dyn-syms libnative.so | grep -i -E "Java_|sign|login"</code>。如果看到 JNI 导出函数，直接记下名字和地址。</li>
+<li><strong>看字符串</strong>：<code>strings libnative.so | grep -i -E "sign|token|md5|sha"</code>，找可能的提示。</li>
+<li><strong>导入 IDA / Ghidra</strong>：打开后检查代码段是否被识别为 Thumb；如果发现指令奇怪，切换模式重新分析。搜索字符串或导出函数，看交叉引用。</li>
+<li><strong>动态验证</strong>：用 Frida hook 导出函数，打印参数和返回值：</li>
+</ol>
+<div class="code">
+<div class="code-title">Frida Hook 32 位 so 的导出函数</div>
+<pre><code>var p = Module.findExportByName('libnative.so', 'Java_com_demo_Native_sign');
+if (p === null) {
+  console.log('export not found');
+} else {
+  console.log('addr =', p);
+  Interceptor.attach(p, {
+    onEnter: function (args) {
+      console.log('arg0 =', args[0], 'arg1 =', args[1]);
+    },
+    onLeave: function (retval) {
+      console.log('ret =', retval);
+    }
+  });
+}</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>几点注意：Frida 会自动处理 Thumb 的奇偶地址和调用约定，Script 里一般不需要手动改 <code>+1</code>；但如果手动算函数地址或用 <code>Interceptor.replace</code> 写回调，要确保目标函数指针保留正确的最低位。如果 hook 的导出函数不是业务实际调用的那个，优先查是不是存在「同名双份加载」或内部包装函数。</p>
+<div class="tbl"><table>
+<thead><tr><th>反汇编里看到的模式</th><th>可能含义</th></tr></thead><tbody>
+<tr><td>函数地址为奇数，指令是 2 字节</td><td>Thumb 函数，正常现象</td></tr>
+<tr><td>很多 <code>cmp rX, #0</code> 后接 <code>beq/bne</code></td><td>条件判断，常是开关或校验</td></tr>
+<tr><td>大量 <code>ldrb/strb</code> 循环</td><td>逐字节处理，可能是编码/哈希/字符串变换</td></tr>
+<tr><td>出现大常量（如 0x9e3779b9）</td><td>可能是加密/哈希/随机算法常量</td></tr>
+<tr><td><code>push</code> 保存一堆寄存器后调用函数</td><td>函数调用前保存现场</td></tr>
+<tr><td>读 <code>[pc, #x]</code> 取常量</td><td>字面量池加载，常量藏在代码附近</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-9">NE03.9 常见坑与本章自测</h2>
+<div class="tbl"><table>
+<thead><tr><th>坑</th><th>说明</th><th>避免方法</th></tr></thead><tbody>
+<tr><td>把 Thumb 当 ARM 看</td><td>反汇编结果像乱码</td><td>看地址最低位和符号标记，切换模式</td></tr>
+<tr><td>用 ARM64 的参数规则套 ARM32</td><td>以为前 8 个参数都在寄存器</td><td>记住 AAPCS32 只有 r0–r3，多余参数在栈上</td></tr>
+<tr><td>忽略 lr 被覆盖</td><td>看不懂返回地址为什么变了</td><td>函数内部有 bl 时，lr 会被新返回值覆盖，要看是否压栈保存</td></tr>
+<tr><td>看到 <code>pop {rX, pc}</code> 觉得奇怪</td><td>以为 pc 不能出栈</td><td>这是 ARM32 的返回惯用法，等价于把 lr 弹回 pc</td></tr>
+<tr><td>忽略栈对齐</td><td>分析带 SIMD 或调用库的函数时崩溃</td><td>调用前保证 sp 8 字节对齐</td></tr>
+</tbody></table></div>
 <figure class="flow" data-key="ne03_arm32">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -308,7 +436,16 @@ POP {r4-r7, pc}</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">用调试器或 Frida 验证分支与参数</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>ARM32 与 ARM64 的最大差别在寄存器数量、指令宽度和模式切换。抓住 r0–r3 传参、LR/PC/SP 与 Thumb 最低位，再配合反汇编器手动切模式，32 位 so 的阅读门槛就低了很多。</div></aside>
+<p><strong>本章自测：</strong></p>
+<ul>
+<li>ARM32 的前 4 个参数放在哪些寄存器？返回值放在哪？和 ARM64 有什么不同？</li>
+<li>为什么 Thumb 函数的地址经常是奇数？CPU 实际从哪里取指令？</li>
+<li><code>push {r4, lr}</code> 和 <code>pop {r4, pc}</code> 分别完成了什么？</li>
+<li>AAPCS32 里哪些寄存器由被调用者负责保存？为什么函数入口要 push 它们？</li>
+<li>在 IDA 里遇到一段看起来像乱码的 ARM 代码，你会先检查什么？</li>
+<li>用 Frida hook 32 位 so 的导出函数，需要手动处理 Thumb 最低位吗？什么时候需要？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>ARM32 先记三件事：寄存器 r0–r15、前 4 参数 r0–r3 与返回值 r0、Thumb 地址最低位标记。其余指令可以边看边查对照表；读函数时先找函数入口、栈分配、参数和返回值，再顺着调用关系往下看。</div></aside>
 </article>
 <div class="pager"><a href="ne02-linker.html"><span class="dir">上一讲</span>NE02 动态链接：linker、PLT/GOT 与 init_array</a><a href="ne04-ida-ghidra.html" style="text-align:right"><span class="dir">下一讲</span>NE04 IDA / Ghidra：so 静态分析工作流</a></div>
 </main>

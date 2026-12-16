@@ -221,44 +221,116 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">TK06</span><h1>Android 加固与逆向对抗发展史</h1><p class="ch-en">从整体加密到 AI 对抗：看清技术演进的方向</p></div>
-<p class="lead">Android 加固大致经历了整体加密/壳、抽取与定制 linker、VMP 与 RASP、企业级虚拟化与 AI 辅助对抗几个阶段。每一次加固升级，都对应着逆向工具与方法的变化。</p>
+<p class="lead">很多人把逆向当成「工具操作」，但每一种工具的出现都对应着一个具体问题：代码能直接看懂，于是出现了加固；代码进了内存，于是出现了 dump；检测越来越多，于是出现了隐藏。把这条攻防线看懂，你就知道今天学的每个技术为什么存在。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-<p>很多今天看起来“经典”的方法，在当年都是针对特定保护的新解法。理解历史能帮你看清现状：为什么有些壳用老方法还能脱，为什么新壳越来越难，为什么工具链也在不断变化。</p>
+<p>可以把 Android 加固和逆向想象成一场持续了十几年的「锁匠和开锁匠」的较量：</p>
+<p>最早 App 的代码是明文，谁都能反编译，于是有人做了「壳」把代码锁起来；开锁的人发现程序运行时总得把代码解出来，于是改去内存里找；做锁的人又加检测、加反调试；开锁的人再隐藏自己……每一代技术都不是凭空冒出来的，而是被上一代问题逼出来的。</p>
+<p>这一讲不考你背年份，而是帮你建立一张「问题—对策—下一轮问题」的地图。以后看到一个陌生壳或一个检测点，你能大致判断它属于哪一代思路。</p>
 </div></aside>
-<h2 id="sec-1">TK06.1 早期：整体加密与“壳”（约 2012–2015）</h2>
-<p>早期加固思路简单：把原始 DEX 加密或压缩，用一个自定义的 ClassLoader 或替换 DexFile 的方式在运行时解密并加载。应用层通常表现为：Application 被替换、自定义 DexClassLoader、assets 里有加密 blob、内存中解密 dex。</p>
-<p>对应逆向方法：内存 dump dex（如早期 frida-dexdump 类思路）、从内存里找 dex 魔数、dump 后修复、使用自定义 linker 加载。这一时期的保护后来被广泛工具化，单靠“整体加密”已不够。</p>
-<h2 id="sec-2">TK06.2 中期：抽取壳、指令抽取与定制 linker（约 2016–2019）</h2>
-<p>壳开始把 dex 结构保留在文件里，只清空方法体（指令抽取），运行时在方法调用时再从别处恢复；同时在 so 层做自定义 linker，把 dex 以内存映射方式加载，或者从加密段还原 so，避免简单 dump。</p>
-<p>对应方法：FART/JDex 类的主动调用脱壳（遍历所有类并主动调用方法触发指令回填）、hook OpenDexFile 或 ArtMethod 相关函数、自定义 linker 重建 soinfo、扫描内存中的 DexFile 结构。</p>
-<p>这一阶段的加固还开始引入反调试、反注入、签名校验，攻防从“脱壳”扩展到“过检测”。</p>
-<h2 id="sec-3">TK06.3 现代：企业壳、RASP、VMP 与全链路保护（约 2020–2026）</h2>
-<p>当前的商业加固通常包含多层：整体加密 + 抽取 + 自定义 linker + 关键函数 VMP + 字符串加密 + 控制流混淆 + RASP（运行时自保护）+ 完整性校验 + 环境检测 + 风控。不同厂商的壳在细节上差异很大，也越来越依赖服务端。</p>
-<div class="tbl"><table>
-<thead><tr><th>保护能力</th><th>技术手段</th><th>对抗难点</th></tr></thead><tbody>
-<tr><td>DEX 保护</td><td>指令抽取、Dex 加密、内存加载</td><td>需要主动调用或运行时 dump 并修复</td></tr>
-<tr><td>SO 保护</td><td>自定义 linker、so 加密、符号裁剪</td><td>难以直接从磁盘拿到完整 so</td></tr>
-<tr><td>代码虚拟化</td><td>关键函数 VMP/自定义解释器</td><td>需要语义表与字节码还原</td></tr>
-<tr><td>运行时保护</td><td>RASP 检测、完整性校验</td><td>多点检测、延迟触发</td></tr>
-<tr><td>环境检测</td><td>root/模拟器/多开/Hook/调试</td><td>需要环境一致性与隐藏</td></tr>
-<tr><td>服务端风控</td><td>设备指纹、行为、协议签名</td><td>客户端修改无效</td></tr>
-</tbody></table></div>
-<h2 id="sec-4">TK06.4 法律与合规的发展</h2>
-<p>移动应用安全的法律环境也在变化：数据保护与隐私法规（如个人信息保护法、GDPR）对 SDK 收集行为提出要求；应用商店对面向上架应用的加固与隐私合规审核更严格；逆向工程用于互操作、安全研究时的合法边界因地区而异。</p>
-<p>做技术研究时，要明确授权范围、数据合规与开源/分享边界。很多企业也设立了漏洞赏金与安全响应流程，让白帽研究在合法框架内进行。</p>
-<h2 id="sec-5">TK06.5 学术研究关注点</h2>
-<p>学术界在移动安全上的研究包括：自动化脱壳、VMP 还原与虚拟化分析、协议逆向、风控与检测对抗、恶意 SDK 隐私分析、符号执行与 LLM 辅助逆向。研究通常强调可复现实验与数据集，弥补工业界工具黑盒的不足。</p>
-<h2 id="sec-6">TK06.6 趋势</h2>
-<p>几点比较清楚的趋势：</p>
+
+<h2 id="sec-1">TK06.1 为什么要先学历史：每个工具都是被逼出来的</h2>
+<p>初学者常见的困惑是「工具太多了」。jadx、apktool、Frida、Xposed、unidbg、eBPF……它们看起来毫无关系。其实只要知道它们各自在回答什么问题，整个技术栈就会立刻清晰：</p>
 <ul>
-<li>**服务端权威**：核心校验与风控上云，客户端保护更多是提高攻击成本。</li>
-<li>**检测从痕迹转向行为与结构**：静态字符串扫描价值下降，时序、内存结构、行为一致性成为重点。</li>
-<li>**AI 双向使用**：防御方用 AI 做检测与代码混淆，研究方用 AI 做语义标注与自动化，但都需要可验证的闭环。</li>
-<li>**工具链更新加快**：Frida、unidbg、脱壳工具与壳的版本更新是持续对抗。</li>
-<li>**合规与隐私增强**：安全研究与产品设计都要在合法合规框架内进行。</li>
+<li>为什么会有 <strong>apktool / smali</strong>？因为最早 APK 的代码只有 dex，没有源码，想改逻辑只能改字节码。</li>
+<li>为什么会有 <strong>加固与脱壳</strong>？因为静态改包太容易，开发者把 dex 藏起来，迫使分析者转向内存。</li>
+<li>为什么会有 <strong>Frida / Xposed</strong>？因为很多值和逻辑只在运行时出现，或者重新打包会触发签名校验。</li>
+<li>为什么会有 <strong>Zygisk / LSPosed / KernelSU</strong>？因为传统 Root 和 Xposed 越来越容易被检测到。</li>
+<li>为什么会有 <strong>Play Integrity / Key Attestation</strong>？因为软件层面的 Hook 可以隐藏，越来越多的风控转向硬件和系统完整性证明。</li>
 </ul>
-<h2 id="sec-7">TK06.7 学习建议</h2>
-<p>跟历史学的是“问题如何被解决”的思维，而不是记住具体壳的名字。把每个阶段的技术与今天的工具对应起来，你会更容易理解为什么某些方法现在仍然有效、为什么某些已经失效。</p>
+<p>所以读历史不是为了考试，而是为了获得一种判断力：<strong>看到一个新工具，先问它在防谁、它依赖哪一层的漏洞或机制</strong>。这比死记功能列表有用得多。</p>
+
+<h2 id="sec-2">TK06.2 2008–2012：Dalvik、smali 与「改包时代」</h2>
+<p>Android 早期应用主要用 Java 编写，但 APK 里不直接装 <code>.class</code>，而是编译成 <strong>Dalvik 字节码</strong>，打包在 <code>classes.dex</code> 里，由 Dalvik 虚拟机解释执行。那个年代的逆向流程非常质朴：</p>
+<ol>
+<li>用 <code>apktool d</code> 把 APK 解成资源目录和 <code>smali/</code> 目录；</li>
+<li>在 smali 里搜索关键字符串或方法名，找到判断逻辑；</li>
+<li>改掉关键指令，例如把返回 false 改成返回 true；</li>
+<li>用 <code>apktool b</code> 回编，再签名安装。</li>
+</ol>
+<p>下面是一段典型的「会员判断」smali 片段，目标是让 <code>isVip()</code> 永远返回 true。原逻辑可能是：</p>
+<div class="code">
+<div class="code-title">修改前的 smali（示意）</div>
+<pre><code>.method public isVip()Z
+    .locals 1
+    const/4 v0, 0x0      # 0 表示 false
+    return v0
+.end method</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<div class="code">
+<div class="code-title">把寄存器改成 0x1 后回编、签名、安装</div>
+<pre><code>.method public isVip()Z
+    .locals 1
+    const/4 v0, 0x1      # 1 表示 true
+    return v0
+.end method
+
+# 回编并签名
+apktool b app_dec -o app_patched.apk
+apksigner sign --ks my.keystore app_patched.apk</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>这一代人很快发现两个问题：第一，重新签名后，APK 的签名和原厂不一致，服务端或本地只要比较签名就能发现；第二，App 的 Java 代码完全明文躺在 dex 里，核心算法、密钥、接口签名逻辑都能被直接读走。于是攻防双方开始进入下一轮。</p>
+
+<h2 id="sec-3">TK06.3 2012–2015：加固登场，壳与脱壳的第一轮较量</h2>
+<p>为了保护 dex 和资源，商业加固方案开始出现。最早的一代加固思路很直接：<strong>把真实的 dex 加密，放一个只有壳代码的 dex 在外层</strong>。安装包安装后，系统先运行壳的代码；壳在启动时解密真实 dex，再把它加载进内存。</p>
+<p>这类壳通常会替换 <code>Application</code> 或利用 <code>attachBaseContext</code> 做初始化，因为越早执行，越能在业务代码运行前完成解密和修复。对分析者来说，直接反编译 APK 只能看到壳的几百个类，真实业务代码消失了。</p>
+<p>但这里存在一个绕不开的事实：<strong>代码最终必须变成可执行的形式</strong>。不管壳怎么加密，运行时总要把 dex 或方法体还原到内存里。于是「脱壳」出现了，早期常见思路包括：</p>
+<ul>
+<li><strong>内存 dump</strong>：App 跑起来后，扫描进程内存，把完整 dex 文件搜出来并写回磁盘；</li>
+<li><strong>主动调用</strong>：通过 Hook 关键加载点，让壳自己把类加载出来，再保存；</li>
+<li><strong>修复</strong>：dump 出来的 dex 可能缺失头部或部分结构，需要修复后再用 jadx 打开。</li>
+</ul>
+<p>这一段历史对应教材里的「加固壳、整体加密、抽取壳、自定义 linker」等概念。第一次接触时很容易被名词吓到，其实它们都在争夺同一件事：<strong>让代码晚一点暴露，还是让它在运行时暴露出来</strong>。</p>
+<div class="tbl"><table>
+<thead><tr><th>加固形态</th><th>核心做法</th><th>分析者面对的难点</th></tr></thead><tbody>
+<tr><td>整体加密壳</td><td>dex 整体加密，运行时解密加载</td><td>静态看不到业务代码，需要内存 dump</td></tr>
+<tr><td>抽取壳</td><td>把方法体抽走，运行时回填</td><td>dump 到的 dex 方法体为空，需要主动调用或回填</td></tr>
+<tr><td>自定义 linker</td><td>自己实现 so 加载流程</td><td>系统 linker 记录不可信，so 被隐藏</td></tr>
+<tr><td>VMP / 指令虚拟化</td><td>把字节码转成自定义虚拟机指令</td><td>反编译失效，需要还原 Handler 或做动态跟踪</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-4">TK06.4 2015–2018：动态 Hook 的黄金年代</h2>
+<p>重新打包会改签名，静态读代码又遇到加固，分析者的注意力自然转向「在运行时改行为」。这一阶段两个工具影响最大：<strong>Xposed</strong> 和 <strong>Frida</strong>。</p>
+<p>Xposed 通过替换 Android 运行时的一部分方法调用机制，让开发者可以写模块，在目标方法执行前后插入逻辑。它的优点是写起来像普通 Java 代码，适合长期驻留；缺点是依赖系统版本和 ROM，安装和兼容成本高。早期的 Root 方案也以 Magisk 为代表，它通过「无系统修改」的方式管理 Root 和模块，让测试环境更容易恢复。</p>
+<p>Frida 则把 Hook 带进了脚本时代。它通过注入一个 agent 到目标进程，让你可以用 JavaScript 调用 Native API、读写内存、Hook Java 和 C 函数。下面这段代码就是那个年代最经典的演示：让某个检查方法直接返回「通过」。</p>
+<div class="code">
+<div class="code-title">Frida 改返回值的经典写法</div>
+<pre><code>Java.perform(function () {
+  var Check = Java.use('com.demo.app.RootCheck');
+  Check.isRooted.implementation = function () {
+    console.log('[+] isRooted called, force return false');
+    return false;
+  };
+});</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>动态 Hook 的优势是「不改安装包」，因此签名不变、代码也不需要脱壳就能观察调用；它还能直接看到运行时拼出来的字符串和参数。防守方很快开始检测：有没有 Root、有没有 Xposed 类、端口是否被 Frida 占用、进程名和线程名有没有异常、APK 文件是否被改动。Google 的 SafetyNet 也开始把「设备是否通过兼容性/完整性检查」做成服务给风控使用。</p>
+
+<h2 id="sec-5">TK06.5 2018–2021：检测对抗与隐藏工程的成形</h2>
+<p>当检测变多，逆向工程就不再是「找到一个 Hook 点」那么简单，而变成了<strong>隐藏工程</strong>：你要让目标进程看起来像一个完全正常的手机环境。</p>
+<p>这一阶段的技术关键词包括：</p>
+<ul>
+<li><strong>ART Hook 框架</strong>：LSPosed、LSPlant 等方案让 Java 层 Hook 能适配新版 ART，减少对系统版本的依赖。</li>
+<li><strong>Zygisk</strong>：在 zygote fork 出新进程的时机注入，比传统模块更早、更隐蔽地影响所有 App 进程。</li>
+<li><strong>KernelSU / 内核 Root</strong>：把 Root 能力放到内核层，改变用户态可见痕迹。</li>
+<li><strong>隐藏与反检测</strong>：修改 <code>/proc/self/maps</code>、隐藏模块文件、重命名线程、处理端口和 socket、对抗调试与内存扫描。</li>
+<li><strong>硬件证明</strong>：Play Integrity、Key Attestation 把设备完整性判断逐步移向 TEE 和硬件密钥，纯软件伪装越来越难。</li>
+</ul>
+<p>理解这一段的关键，是意识到检测和隐藏是「同一枚硬币的两面」：检测方在找「哪些东西不该出现在这个进程里」，隐藏方则尽量让所有异常都消失。这场较量没有一劳永逸的赢家，只有成本不断上升。</p>
+
+<h2 id="sec-6">TK06.6 2021–至今：内核、TEE、VMP、风控与 AI</h2>
+<p>近几年的技术演进更明显地从「单点工具」走向「全链路」：</p>
+<ul>
+<li><strong>内核观测</strong>：eBPF、KPM、内核模块被用于观察进程、文件、DEX 加载和 Hook 行为，因为它们站在比用户态 Hook 更底层的位置。</li>
+<li><strong>硬件与系统完整性</strong>：TEE、Key Attestation、Play Integrity 让「设备是否可信」由硬件和云端共同判断，不再只依赖 App 本地几行检测代码。</li>
+<li><strong>风控与业务结合</strong>：服务端开始综合设备指纹、行为序列、请求频率和协议特征判断风险，即使本地 Hook 成功，异常请求仍可能被拦。</li>
+<li><strong>虚拟化保护（VMP）</strong>：把关键逻辑翻译成自定义字节码，让反编译器和普通 Hook 都更难直接看懂。</li>
+<li><strong>AI 辅助分析</strong>：大模型能帮助总结伪代码、解释混淆逻辑、生成脚本，但它不会自动保证结论正确，最终仍要靠动态验证和人为判断。</li>
+</ul>
+<p>注意这里的「AI」更多是<strong>分析效率工具</strong>，不是一键破解。它可以帮你读懂一段反编译代码、帮你写 Frida 脚本、帮你整理检测清单，但目标 App 的真实行为、版本差异和对抗逻辑，仍然需要你自己用工具验证。</p>
+
+<h2 id="sec-7">TK06.7 把演进压缩成一条主线</h2>
 <figure class="flow" data-key="tk06_flow">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -275,16 +347,46 @@
     <div class="flow-node"><span class="flow-num">4</span><span class="flow-text">趋势：行为/结构检测、AI 辅助、合规强化</span></div>
   </div>
 </figure>
-<p>保持动手验证的习惯：每个阶段都做几个小实验，比只看文章更能形成长期记忆。</p>
-<h2 id="sec-8">TK06.8 本章自测</h2>
+<p>把上面几个阶段放在同一张表里，会更容易看清每一代攻防的关系：</p>
+<div class="tbl"><table>
+<thead><tr><th>阶段</th><th>防守方在做什么</th><th>分析方的新办法</th><th>对应学习重点</th></tr></thead><tbody>
+<tr><td>早期</td><td>代码明文、只看签名</td><td>apktool / smali 改包</td><td>APK 结构、smali、重打包</td></tr>
+<tr><td>加固兴起</td><td>加密 dex、上壳</td><td>内存 dump、主动调用脱壳</td><td>dex 结构、壳加载流程</td></tr>
+<tr><td>动态时代</td><td>签名校验、基础 Root 检测</td><td>Xposed / Frida 运行时 Hook</td><td>ART、Java Hook、Frida</td></tr>
+<tr><td>对抗时代</td><td>多维检测、完整性校验</td><td>隐藏工程、内核 Root、模块化</td><td>检测面、隐藏、SELinux</td></tr>
+<tr><td>当前</td><td>风控、TEE、VMP、内核监控</td><td>eBPF/内核观测、协议复现、AI 辅助</td><td>内核基础、协议、合规与验证</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-8">TK06.8 历史留下的四条规律（也是学习方法）</h2>
+<ol>
+<li><strong>代码最终必须运行。</strong> 不管是加密、抽取还是 VMP，目标逻辑在某个时刻必须以某种形式被 CPU 执行。理解运行时机制，比记某个壳的特征更持久。</li>
+<li><strong>攻防是成本螺旋。</strong> 每增加一层保护，分析成本就上升，但通常也会带来更多可观测的异常点。检测越复杂，暴露的特征也越多。</li>
+<li><strong>工具会过时，基础不会。</strong> apktool 的版本会变、Frida 的 API 会变、壳会更新，但 ELF、dex、ART、Binder、linker、SELinux 这些底层机制变化很慢。基础扎实的人换工具只需几天。</li>
+<li><strong>合法授权是前提。</strong> 真实业务 App 的逆向、抓包和绕过可能涉及用户协议、著作权和网络安全法律。把技术练在靶场、CTF 和自写 App 上，是长期可持续的做法。</li>
+</ol>
+
+<h2 id="sec-9">TK06.9 初学者怎么按时间线补课</h2>
+<p>不建议一上来就啃 VMP 或内核 Exploit。按下面的顺序学，每一层都能直接复用上一层：</p>
+<div class="tbl"><table>
+<thead><tr><th>顺序</th><th>先学什么</th><th>学完能做到</th><th>对应章节</th></tr></thead><tbody>
+<tr><td>1</td><td>APK 结构、dex、smali、签名</td><td>解开普通 App，读 Java 逻辑，改简单判断</td><td>第三部 AB01–AB06</td></tr>
+<tr><td>2</td><td>加固壳加载与 dex 内存 dump</td><td>看懂壳的大致结构，会做基础脱壳</td><td>第十部 D01–D07 / SH01–SH06</td></tr>
+<tr><td>3</td><td>ART 与 Java Hook 原理、Frida</td><td>运行时观察方法、改参数和返回值</td><td>第五部 / 第六部</td></tr>
+<tr><td>4</td><td>Native ELF、linker、ARM64</td><td>分析 so、hook native 函数、理解地址</td><td>第二部</td></tr>
+<tr><td>5</td><td>检测面与隐藏工程</td><td>知道为什么被检测、如何逐项排查</td><td>第十四部</td></tr>
+<tr><td>6</td><td>内核、TEE、VMP、协议风控</td><td>处理高级对抗与完整业务链路</td><td>第七至十三部、第十七部</td></tr>
+</tbody></table></div>
+
+<h2 id="sec-10">TK06.10 本章自测</h2>
 <ul>
-<li>早期 Android 加固的主要思路是什么？</li>
-<li>抽取壳和定制 linker 分别解决什么问题？</li>
-<li>现代企业壳通常包含哪些保护能力？</li>
-<li>为什么越来越多保护转向服务端？</li>
-<li>学习加固历史的意义是什么？</li>
+<li>第一代加固通常把真实 dex 藏在哪里？为什么运行时仍然会被找到？</li>
+<li>为什么「重新打包」会自然引来签名校验？动态 Hook 为什么能避开这个问题？</li>
+<li>列出三种防守方常用的检测维度，以及对应的隐藏思路。</li>
+<li>为什么 2021 年以后「设备完整性」越来越依赖硬件和云端？</li>
+<li>用一句话解释：为什么说「代码最终必须运行」是逆向分析的根本前提？</li>
+<li>如果你只能先学一章，应该先学加固还是先学 APK/dex 基础？为什么？</li>
 </ul>
-<aside class="note"><span class="note-tag">要点</span><div>看懂加固的演进，就知道今天的对抗为什么难在“结构、行为与服务端”，也更容易判断一个新保护属于哪一代技术。</div></aside>
+<aside class="note"><span class="note-tag">要点</span><div>Android 加固与逆向的历史，就是一部「隐藏—暴露—再隐藏」的循环史。记住每一代技术在解决什么问题，比记住某个工具的名字更重要；基础层（dex、ART、ELF、linker、Binder）建立起来后，新工具只是换了一层外壳。</div></aside>
 </article>
 <div class="pager"><a href="tk01-tools.html"><span class="dir">上一讲</span>TK01 Android 逆向工具链地图</a><a href="15-scrcpy.html" style="text-align:right"><span class="dir">下一讲</span>15 Android 自动化</a></div>
 </main>

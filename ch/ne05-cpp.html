@@ -221,57 +221,145 @@
 <main class="content">
 <article class="chapter">
 <div class="ch-head"><span class="ch-no">NE05</span><h1>C++ 逆向：RTTI、虚表与结构体恢复</h1><p class="ch-en">看懂 this、vptr、name mangling 和 STL 的常见长相</p></div>
-<p class="lead">C++ 编译器在二进制里留下大量元数据：名称修饰、RTTI、虚表、异常表，也同时做了大量内联和优化。逆 C++ so 的关键不是背语法，而是识别人工布局：对象里第一个指针是什么、调用虚函数走哪张表、STL 容器在内存里长什么样。</p>
+<p class="lead">C++ 编译器在二进制里留下不少元数据：名称修饰、RTTI、虚表、异常表；同时也做了大量内联和优化。逆 C++ so 的关键不是背语法，而是认「对象布局」：对象里第一个指针是什么、虚函数走哪张表、STL 容器在内存里长什么样。</p>
 <aside class="plain"><span class="plain-tag">说人话</span><div>
-C++ 对象像一张桌子：桌面上第一格放着“我属于哪个类、我有哪些方法”的说明书指针（vptr），后面才是成员变量。找到说明书，就能顺藤摸瓜把类还原出来。
+<p>C++ 和 C 的一个重要区别是「对象」：一个对象不只是一堆变量，它还可能带一张「能力表」（虚表），记录调用某个虚函数时该跳到哪个实现。编译器会把这张表的地址放在对象内存的最前面，所以你在反汇编里会经常看到「先取对象开头的指针，再按偏移取函数地址，然后跳过去」这种固定套路。</p>
+<p>另一个不同是函数名会被「打码」（name mangling）：<code>Signer::sign(char const*)</code> 会被编码成一串 <code>_ZN6Signer4signEPKc</code>。因为 C++ 支持重载，编译器必须把参数类型也编进名字里。用 <code>c++filt</code> 就能把名字翻回来。</p>
 </div></aside>
+
 <h2 id="sec-1">NE05.1 名称修饰：先让名字变回人话</h2>
-<p>Itanium C++ ABI 的名称修饰规则把命名空间、类名、参数类型编码进符号，例如 <code>_ZN3Foo3barEi</code> 对应 <code>Foo::bar(int)</code>。<code>c++filt</code> 可以直接还原；IDA/Ghidra 通常会自动 demangle，但遇到模板和 lambda 时仍建议用命令行确认。</p>
+<p>拿到 C++ 的 so，先看符号表里有没有可读名字。用 <code>nm -C</code> 或 <code>readelf | c++filt</code> 可以自动反修饰（demangle）：</p>
 <div class="code">
-<div class="code-title">名称还原</div>
-<pre><code>c++filt _ZN3Foo3barEi
-# 查看导出符号的原始名与还原名
-nm -D --defined-only libfoo.so | c++filt</code></pre>
+<div class="code-title">反修饰 C++ 符号</div>
+<pre><code>readelf -sW --dyn-syms libsigner.so | c++filt | grep -i sign
+# 可能输出：
+#   Signer::sign(char const*)
+#   std::__ndk1::basic_string&lt;char, ...&gt;::basic_string()
+
+# 也可以直接用 c++filt 查单个符号
+echo '_ZN6Signer4signEPKc' | c++filt
+# Signer::sign(char const*)</code></pre>
 <button class="copy" type="button">复制</button>
 </div>
-<h2 id="sec-2">NE05.2 对象布局：vptr 与成员</h2>
-<p>多态类对象开头通常是指向虚表（vtable）的指针 vptr；虚表里按声明顺序存放虚函数地址，前面常带 offset-to-top 和 RTTI 指针（Itanium ABI 下通常位于 vtable 负偏移）。单继承简单直接，多继承会有多个 vptr 和 this 指针调整，反编译里的 <code>this + 8</code> 等偏移就是调整后的子对象。</p>
-<p>识别对象时，先看构造函数：给对象前几个字段赋虚表地址、其余字段清零或赋值。找到 vtable 后，用交叉引用找所有“取 vtable 地址”的地方，通常就是该类的构造函数。</p>
-<h2 id="sec-3">NE05.3 RTTI 与虚表恢复</h2>
-<p>RTTI 包含 <code>type_info</code>（类名、继承信息）和虚表里的 typeinfo 指针。没有 strip RTTI 时，在字符串窗口搜类名或 <code>N10__cxxabiv1</code> 相关符号，能快速定位类及其虚表。strip 后仍可通过构造函数写入 vtable 的引用反推。</p>
-<p>Ghidra 里可以手动创建 vtable 结构体：把每个槽位定义成函数指针，应用后反编译器会把 <code>*(code **)(*obj + 0x10)</code> 显示成更直观的成员调用。IDA 里同样可以用结构体偏移和类型推断。</p>
-<h2 id="sec-4">NE05.4 STL 容器的常见长相</h2>
-<div class="tbl"><table>
-<thead><tr><th>容器</th><th>典型内存布局</th><th>逆向特征</th></tr></thead><tbody>
-<tr><td>std::string</td><td>短串内联缓冲 + 指针/长度/容量（SSO）</td><td>小字符串不额外分配，对象内含字符数组</td></tr>
-<tr><td>std::vector</td><td>begin/end/cap 三个指针</td><td>连续内存，push_back 时可能出现 2 倍扩容</td></tr>
-<tr><td>std::map/set</td><td>红黑树节点</td><td>节点含父/左/右指针和颜色位，查找走循环</td></tr>
-<tr><td>std::unordered_map</td><td>桶数组 + 链表节点</td><td>哈希计算后取模桶数，遍历桶</td></tr>
-<tr><td>std::shared_ptr</td><td>对象指针 + 控制块指针</td><td>引用计数在控制块，析构时减计数</td></tr>
-</tbody></table></div>
-<p>不要死记布局：libc++ 与 libstdc++ 实现不同，优化级别也会改变布局。结合构造函数/析构函数里的分配大小和循环特征判断更可靠。</p>
-<h2 id="sec-5">NE05.5 模板、lambda 与内联</h2>
-<p>模板在编译期实例化，符号里会出现 <code>IiE</code> 等实例化参数，函数体被复制多份；lambda 常变成匿名类或直接内联成代码。逆向上不要纠结“这是模板还是宏”，按实际逻辑读即可。</p>
-<p>大量 <code>std::</code> 模板与内联会让调用图很碎。建议先识别业务边界（JNI 入口、网络、加解密），把模板工具函数折叠成注释，避免在 STL 实现里迷路。</p>
-<h2 id="sec-6">NE05.6 异常、RTTI 剥离与优化</h2>
-<p>C++ 异常依赖 <code>.eh_frame</code>/LSDA 做栈展开，异常路径在正常流程里很少走，反编译器有时会把它显示成奇怪的分支。看到 <code>_Unwind_Resume</code>、<code>__cxa_throw</code> 可以暂时忽略。若编译时关闭 RTTI（<code>-fno-rtti</code>）或 strip 掉类型信息，就回到 vtable 写入点和构造函数反推类。</p>
-<p>优化会内联小函数、消除临时对象、把虚调用去虚化；这时静态看到的实现可能比源码更“散”，需要结合动态 trace 验证实际路径。</p>
-<h2 id="sec-7">NE05.7 练习：从一个虚表还原类层次</h2>
-<ol>
-<li>在字符串/符号里找候选类名，定位其 <code>typeinfo</code> 与 vtable。</li>
-<li>交叉引用找构造函数，记录 vptr 写入偏移和各成员初始化。</li>
-<li>在 vtable 中逐个创建函数，根据参数中的 this 偏移判断单/多继承。</li>
-<li>搜索 <code>dynamic_cast</code> 或析构调用，补全派生类关系。</li>
-<li>用 Frida 在构造函数下断，打印对象内存，验证字段偏移。</li>
-</ol>
-<h2 id="sec-8">NE05.8 本章自测</h2>
+<p>常见的修饰规则不要求你会手写，但能认出来会快很多：</p>
 <ul>
-<li>Itanium ABI 下 vptr 通常在对象什么位置？vtable 负数偏移常放什么？</li>
-<li>没有符号和 RTTI 时，如何找到某个类的虚表？</li>
-<li>std::string 的 SSO 优化会如何影响内存布局判断？</li>
-<li>多继承下为什么会出现 this 指针调整？</li>
-<li>优化后的 C++ 反编译为什么经常比源码“多”或“少”逻辑？</li>
+<li><code>_ZN</code> 开头通常是嵌套名字（namespace / class），里面的数字表示名字长度；</li>
+<li><code>_ZTV</code> 是 vtable（虚表），<code>_ZTI</code> 是 typeinfo（RTTI 信息），<code>_ZTS</code> 是类型名字符串；</li>
+<li><code>P</code> 表示指针，<code>K</code> 表示 const，<code>c</code> 是 char，<code>i</code> 是 int；</li>
+<li>导出到 Java 的 JNI 函数则是 C 风格名字，例如 <code>Java_com_demo_Native_sign</code>，不会被 C++ 名称修饰（否则 Java 找不到）。</li>
 </ul>
+<p>如果 <code>readelf</code> 里只有 <code>Java_...</code> 导出，业务类函数都在内部，那它们可能没有动态符号。这时不要只依赖名字，要从导出函数往下跟调用，或者通过虚表/RTTI 反推类结构。</p>
+
+<h2 id="sec-2">NE05.2 对象布局：this、vptr 与成员</h2>
+<p>在 ARM64 上，C++ 非静态成员函数会隐式传递 <code>this</code> 指针，通常放在 <code>x0</code>（ARM32 是 <code>r0</code>）。如果类有虚函数，编译器通常会在对象内存的最开头放一个指向虚表的指针（<code>vptr</code>），然后是各个成员变量。</p>
+<p>看一个具体例子：</p>
+<div class="code">
+<div class="code-title">简单 C++ 类</div>
+<pre><code>class Signer {
+public:
+    virtual const char* name() const;   // 虚函数
+    virtual int sign(const char* in, char* out);
+private:
+    int version_;        // 4 字节
+    const char* key_;    // 指针，8 字节（ARM64）
+    int key_len_;        // 4 字节
+};</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>在 ARM64 上，这个对象的内存布局大致是：</p>
+<div class="tbl"><table>
+<thead><tr><th>偏移</th><th>内容</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>+0x00</code></td><td><code>vptr</code></td><td>指向虚表（vtable）的指针</td></tr>
+<tr><td><code>+0x08</code></td><td><code>key_</code></td><td>8 字节指针</td></tr>
+<tr><td><code>+0x10</code></td><td><code>key_len_</code></td><td>4 字节</td></tr>
+<tr><td><code>+0x14</code></td><td>padding</td><td>为了 8 字节对齐补的空位</td></tr>
+<tr><td><code>+0x18</code></td><td><code>version_</code></td><td>具体顺序取决于声明和编译器</td></tr>
+</tbody></table></div>
+<p>注意：成员顺序和填充取决于编译器和实际声明顺序，上表只是示意，不要死记。分析时你可以从函数里看 <code>[x0 + 0x08]</code>、<code>[x0 + 0x10]</code> 的访问模式反推字段。在 IDA 里新建结构体、按偏移填字段，然后把 <code>x0</code> 改成结构体指针，伪代码立刻会好读很多。</p>
+<p>如果类有多重继承，布局会更复杂：可能有多个 <code>vptr</code>，析构函数也可能是非虚的。新手先掌握单继承的对象布局，遇到复杂类再查 C++ ABI 文档。另一个常见优化是<strong>空基类优化</strong>（EBO）和成员重排，因此「源码里的顺序」不一定等于「二进制里的顺序」。</p>
+
+<h2 id="sec-3">NE05.3 RTTI 与虚表恢复</h2>
+<p>虚表本质上是一个函数指针数组，通常位于只读数据段（<code>.data.rel.ro</code>、<code>.rodata</code> 等）。对象开头的 <code>vptr</code> 指向它。调用虚函数时会出现典型的三步：</p>
+<div class="code">
+<div class="code-title">ARM64 虚函数调用模式（示意）</div>
+<pre><code>ldr x8, [x0]          ; 取对象开头的 vptr
+ldr x9, [x8, #0x10]   ; 取虚表偏移 0x10 处的函数指针
+blr x9                ; 调用该函数</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>在 IDA/Ghidra 里找到这种模式，就可以去看 <code>vptr</code> 指向的数据，把连续的函数指针建成数组或结构体。如果符号没被剥离，你会直接看到类似 <code>vtable for Signer</code> 的符号；即使被 strip，也可以通过交叉引用找到「谁把这个地址赋给了对象开头的字段」。</p>
+<p><strong>RTTI</strong>（Run-Time Type Information）是编译器为多态类型生成的类型信息。典型的虚表布局是：先放两个特殊槽位（offset-to-top 和 typeinfo 指针），后面才是虚函数指针。因此虚表符号地址通常指向第一个虚函数槽，而 <code>typeinfo</code> 指针可以通过 <code>vtable - 8</code> 找到；再顺着 typeinfo 的 name 字段，可以读到类的名字符串（<code>.name</code>，常见前缀如 <code>6Signer</code>）。</p>
+<div class="code">
+<div class="code-title">查看类的 RTTI 与虚表符号</div>
+<pre><code>readelf -sW libsigner.so | c++filt | grep -E "_ZTV|_ZTI|_ZTS"
+# 输出可能包含：
+#   vtable for Signer
+#   typeinfo for Signer
+#   typeinfo name for Signer</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>很多发布版会用 <code>-fno-rtti</code> 或 <code>-fvisibility=hidden</code> 去掉 RTTI 并把符号藏起来，这时虚表仍然存在（只要有多态），只是没有名字。你可以结合构造函数里写入的地址、虚函数调用点和字符串交叉引用来命名类。</p>
+
+<h2 id="sec-4">NE05.4 STL 容器的常见长相</h2>
+<p>Android 的 C++ 标准库通常是 <code>libc++</code>（NDK 下命名空间如 <code>std::__ndk1</code>）。STL 容器在内存里没有「魔法」，就是几个指针和长度字段的组合。熟悉几种常见结构，看伪代码会顺畅很多：</p>
+<div class="tbl"><table>
+<thead><tr><th>类型</th><th>典型内存结构（示意）</th><th>如何识别</th></tr></thead><tbody>
+<tr><td><code>std::string</code></td><td>短字符串直接存在对象内；长字符串包含数据指针、长度、容量等字段</td><td>函数里出现「小于某长度用对象内缓冲区，否则用堆指针」的分支</td></tr>
+<tr><td><code>std::vector&lt;T&gt;</code></td><td>三个指针：<code>begin</code>、<code>end</code>、<code>capacity_end</code></td><td>连续内存遍历；<code>end - begin</code> 除以元素大小得到长度</td></tr>
+<tr><td><code>std::map</code></td><td>红黑树节点，节点里有左右指针、颜色、键值对</td><td>指针跳转多、循环沿着左右子树走</td></tr>
+<tr><td><code>std::unordered_map</code></td><td>桶数组 + 节点链表</td><td>先对 key 算哈希，再按桶索引找链表</td></tr>
+</tbody></table></div>
+<p>注意不同 NDK 版本、不同 ABI 下 <code>std::string</code> 布局可能变化，<strong>不要死背固定偏移</strong>，而是结合调用点行为判断：一个函数如果先把某个长度和 0x16/0x17 比较，再决定用栈上缓冲区还是堆指针，很可能就是 <code>std::string</code> 的 SSO（短字符串优化）逻辑。遇到 <code>std::vector</code> 时，记住三个指针分别表示开始、结束和容量结束，就能解释很多循环条件。</p>
+
+<h2 id="sec-5">NE05.5 模板、lambda 与内联</h2>
+<p>C++ 的模板和 lambda 是新手逆向时容易迷路的地方，因为编译器会把它们「展开」：</p>
+<ul>
+<li><strong>模板函数</strong>：编译后是具体类型的函数，反修饰后名字里可能带长长的模板参数，如 <code>std::__ndk1::vector&lt;unsigned char&gt;::push_back</code>；</li>
+<li><strong>lambda</strong>：通常编译成一个匿名类，重载了 <code>operator()</code>，很多时候直接被内联进调用者；</li>
+<li><strong>内联</strong>：小函数、getter/setter、简单加密轮函数经常被完全内联，符号表里找不到独立函数，只能从代码模式识别。</li>
+</ul>
+<p>所以不要执着于「找到那个函数」。如果调用点出现了一段重复出现的算术/循环模式，它很可能就是被内联的算法。遇到模板容器时，可以先在符号表里搜 <code>std::</code> 相关的名字，确认类型和操作，再回到调用点看数据流。</p>
+
+<h2 id="sec-6">NE05.6 异常、RTTI 剥离与优化</h2>
+<p>C++ 异常机制会生成额外的段和调用：<code>.eh_frame</code>、<code>.gcc_except_table</code>、<code>_Unwind_Resume</code>、<code>__cxa_throw</code> 等。即使代码里没有显式 <code>try/catch</code>，标准库调用也可能带异常路径。看到这些符号时，先确认它们是不是标准库/编译器运行时行为，不要误判为业务逻辑。</p>
+<p>在安全敏感的 so 里，常会看到为了减小体积或增加分析难度而做的选项：<code>-fno-exceptions</code>、<code>-fno-rtti</code>、<code>-fvisibility=hidden</code>、<code>strip</code>。它们带来的影响是：</p>
+<ul>
+<li>没有 RTTI 名字，虚表仍然存在但更难命名；</li>
+<li>异常路径消失，控制流图会更干净，但错误处理可能变成返回错误码；</li>
+<li>符号不可见，只能从导出函数、字符串、虚表和调用关系反推。</li>
+</ul>
+<p>优化还会带来内联、循环展开、<code>switch</code> 变成跳转表、常量传播等现象。读优化代码时，先关注「输入从哪里来、输出到哪里去、有没有循环和比较」，不要逐条指令翻译。</p>
+
+<h2 id="sec-7">NE05.7 练习：从一个虚表还原类层次</h2>
+<p>假设你在只读数据里找到一处地址，内容像这样（ARM64，8 字节指针）：</p>
+<div class="code">
+<div class="code-title">某虚表附近的数据（示意）</div>
+<pre><code>0x4000: 0x00000000  ; offset to top
+0x4008: 0x4100      ; 指向 typeinfo（如果有 RTTI）
+0x4010: 0x1800      ; &amp;Signer::name()
+0x4018: 0x1900      ; &amp;Signer::sign()
+0x4020: 0x1a00      ; &amp;Signer::~Signer()</code></pre>
+<button class="copy" type="button">复制</button>
+</div>
+<p>还原步骤：</p>
+<ol>
+<li>在 IDA 里跳到 <code>0x4010</code>，确认 <code>0x1800</code> 附近确实是函数入口；对每个指针按 <kbd>D</kbd> 转成数据，或按 <kbd>X</kbd> 看谁引用了这张表。</li>
+<li>找哪些构造函数把 <code>0x4000 + 0x10 = 0x4010</code> 写进对象第一个字段（ARM64 上通常是 <code>adrp + add</code> 得到地址后 <code>str</code> 到 <code>[x0]</code>）。这能确认「哪个类使用这张表」。</li>
+<li>如果有 <code>0x4100</code> 的 typeinfo，按结构读出 name 指针，再跳到 name 字符串看类名；在 IDA 里可以手动建结构体来读。</li>
+<li>如果类有继承，子类虚表里会包含父类虚函数指针、覆盖后的函数指针，以及自己的新虚函数；按函数指针出现的顺序可以大致判断继承层次。</li>
+<li>回到调用点，用「<code>ldr vptr; ldr [vptr + offset]; blr</code>」的模式确认虚函数槽位，给每个槽位命名。</li>
+</ol>
+
+<h2 id="sec-8">NE05.8 常见坑与本章自测</h2>
+<div class="tbl"><table>
+<thead><tr><th>现象</th><th>可能原因</th><th>处理办法</th></tr></thead><tbody>
+<tr><td>符号是 <code>_ZN...</code> 看不懂</td><td>名称修饰</td><td>用 <code>c++filt</code> / <code>nm -C</code> 反修饰</td></tr>
+<tr><td>虚表里有负偏移指针</td><td>RTTI 槽位 / 多重继承</td><td>先按 C++ ABI 的 vtable 布局理解，再结合构造函数确认</td></tr>
+<tr><td>找不到类名/虚表符号</td><td>被 strip 或关闭 RTTI</td><td>从构造函数写入地址、调用点和字符串反推</td></tr>
+<tr><td>以为对象第一个字段是数据</td><td>其实是 <code>vptr</code></td><td>看它是否被用作虚表基址，以及是否参与 <code>[vptr+off]</code> 调用</td></tr>
+<tr><td>STL 布局对不上</td><td>libc++ 版本/ABI 不同</td><td>按行为识别，不背固定偏移</td></tr>
+<tr><td>看不到某函数</td><td>被内联或模板展开</td><td>在调用点找重复代码模式，或在符号表搜模板实例</td></tr>
+</tbody></table></div>
 <figure class="flow" data-key="ne05_cpp">
   <figcaption class="flow-head">
     <span class="flow-badge">流程图</span>
@@ -290,7 +378,16 @@ nm -D --defined-only libfoo.so | c++filt</code></pre>
     <div class="flow-node"><span class="flow-num">5</span><span class="flow-text">动态打印对象内存验证布局</span></div>
   </div>
 </figure>
-<aside class="note"><span class="note-tag">要点</span><div>C++ 逆向的抓手是对象布局而不是语法：先用名称修饰和 RTTI 找类，再从构造函数和 vtable 写入点恢复对象，最后用动态内存观察验证字段。STL 和模板只需识别常见模式，不必逐行抠实现。</div></aside>
+<p><strong>本章自测：</strong></p>
+<ul>
+<li><code>_ZN6Signer4signEPKc</code> 反修饰后是什么？<code>_ZTV</code> 通常代表什么符号？</li>
+<li>ARM64 下 C++ 成员函数的 <code>this</code> 通常放在哪个寄存器？如果类有虚函数，对象开头通常是什么？</li>
+<li>虚函数调用在 ARM64 汇编里通常有哪三步？</li>
+<li>如果 so 关闭了 RTTI 且 strip 了符号，你还能通过什么线索恢复类名和虚表？</li>
+<li><code>std::vector</code> 的三个指针分别是什么？如何用它算元素个数？</li>
+<li>为什么不能死记 <code>std::string</code> 的固定内存布局？</li>
+</ul>
+<aside class="note"><span class="note-tag">要点</span><div>C++ 逆向先抓「名字」和「布局」：用 <code>c++filt</code> 让符号可读，用 <code>this + vptr + 虚表</code> 理解多态调用，用偏移访问反推结构体，用行为而不是固定偏移识别 STL。模板和内联会让函数消失，但关键算法仍会在调用点留下代码模式。</div></aside>
 </article>
 <div class="pager"><a href="ne04-ida-ghidra.html"><span class="dir">上一讲</span>NE04 IDA / Ghidra：so 静态分析工作流</a><a href="ne06-native-hook.html" style="text-align:right"><span class="dir">下一讲</span>NE06 Native Hook 进阶：inline、PLT/GOT 与 DBI</a></div>
 </main>
